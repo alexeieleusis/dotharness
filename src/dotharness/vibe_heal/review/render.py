@@ -115,7 +115,7 @@ def build_fallback_body(report: ReviewResult) -> str:
         for res in file_review.resolved_duplications:
             lines.append(
                 f"- **Possible missed update** ({file_review.file_path}) - "
-                f"lines {res.main_from_line}-{res.main_to_line} in main were duplicated; "
+                f"lines {res.main_from_line}-{res.main_to_line} in `{report.base_branch}` were duplicated; "
                 f"{len(res.other_locations)} other instance(s) may need updating"
             )
     files_with_coverage = [fr for fr in report.files if fr.coverage_pct is not None]

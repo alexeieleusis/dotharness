@@ -608,7 +608,7 @@ class TestFallback:
         body = _posts(mock_run)[1]["body"]
         assert "SonarQube fallback review (commit abcdef1)" in body
         assert "- **Duplication** (a.py lines 3-9) duplicated in 1 other location(s)" in body
-        assert "- **Possible missed update** (a.py) - lines 1-4 in main were duplicated; 2 other instance(s)" in body
+        assert "- **Possible missed update** (a.py) - lines 1-4 in `main` were duplicated; 2 other instance(s)" in body
 
     async def test_fallback_includes_coverage_table(self, mocker) -> None:
         report = ReviewResult(
