@@ -1151,7 +1151,9 @@ class TestReviewCommand:
         assert "GitHub" not in result.stdout
         assert re.search(r"\bgh\b", result.stdout) is None
         # Rich wraps help text inside a bordered table; drop the borders before matching.
-        normalised = " ".join(result.stdout.replace("│", " ").split())
+        # CI forces colour, so strip ANSI escape codes too.
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+        normalised = " ".join(plain.replace("│", " ").split())
         assert "only applies with --post" in normalised
         assert "override auto-detection" in normalised
 
