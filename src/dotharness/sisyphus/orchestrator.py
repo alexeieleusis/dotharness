@@ -135,6 +135,8 @@ PREWORK_INPUT_FILE = "prework-input.json"  # same schema as the refactor input; 
 _REFACTOR_INPUT_KEYS = ("set", "files", "tests", "evidence", "fallback", "head_before")
 
 BRANCH_CREATED_KEY = "branch-created"
+NO_CODE_HOST_NOTE = "no code host configured: pull request skipped"
+NO_PR_DONE = "no pull request (no code host)"
 PR_NUMBER_KEY = "pr-number"  # additive: the PR number, so the branch cleanup can ask the code host about it by number
 
 _STOP_CHECKPOINTS = {
@@ -408,7 +410,7 @@ class _Run:
         options: OrchestratorOptions,
         agent_runner: AgentRunner,
         subprocess_runner: SubprocessRunner,
-        pr_client: PullRequestClient,
+        pr_client: PullRequestClient | None,
         clock: Callable[[], float],
         label_remover: LabelRemover | None = None,
     ) -> None:
@@ -423,7 +425,7 @@ class _Run:
         self.opt = options
         self.agent = agent_runner
         self.sh = subprocess_runner
-        self.gh = pr_client
+        self.gh = pr_client  # None means the project declares no code host: every pull request step is skipped
         self.label_remover = label_remover
         self.clock = clock
         self.repo = Path(config.project.repo_dir).expanduser()
@@ -703,7 +705,7 @@ class _Run:
                 item=self.item,
                 branch=self.branch,
                 base=self.opt.base_branch,
-                pr_lookup=self.gh.pr_state,
+                pr_lookup=self.gh.pr_state if self.gh is not None else None,
                 pr_ref=str(stored_pr) if stored_pr else None,
             )
         except Exception as exc:  # a failed cleanup never turns a clean finish into an error
@@ -1135,6 +1137,11 @@ class _Run:
         if not ahead.isdigit() or int(ahead) == 0:
             return
         await self.push_branch(self.prework_branch, needs_rebase=False, extra_created=(self.prework_branch,))
+        if self.gh is None:
+            self.note(NO_CODE_HOST_NOTE)
+            self.rec.base_branch = self.prework_branch
+            self.rec.save()
+            return
         self.prework_pr = await self.find_or_open_pr(
             self.prework_branch,
             self.opt.base_branch,
@@ -1381,6 +1388,8 @@ class _Run:
         self, branch: str, base: str, title_fn: Callable[[], str], body_fn: Callable[[], Awaitable[str]]
     ) -> PullRequest:
         """Reuse the open PR for ``branch`` or open one against ``base``; a host failure stops at C8."""
+        if self.gh is None:  # callers skip the pull request steps first; this guards the type
+            raise OrchestratorError("no code host configured: cannot open a pull request")
         try:
             pr = await self.gh.find_pr(branch)
             if pr is None:
@@ -1392,6 +1401,8 @@ class _Run:
     # -- PR + gate
 
     async def pr_number(self) -> int:
+        if self.gh is None:
+            raise OrchestratorError("no code host configured: there is no pull request number")
         if self.pr is None:
             try:
                 self.pr = await self.gh.find_pr(self.branch)
@@ -1407,6 +1418,10 @@ class _Run:
             self.write_item_config()
             read_build_commands(self.spf)
             read_gate_entries(self.spf)
+            if self.gh is None:
+                await self.gate()
+                self.note(NO_CODE_HOST_NOTE)
+                return
             self.pr = await self.find_or_open_pr(
                 self.branch, self.effective_base, self.build_pr_title, self.build_pr_body
             )
@@ -1473,7 +1488,7 @@ class _Run:
 
     async def prework_link(self) -> str:
         """The feature PR body's one back-link line, or ``""`` when the item is not stacked or the PR cannot be found."""
-        if self.rec.base_branch != self.prework_branch:
+        if self.gh is None or self.rec.base_branch != self.prework_branch:
             return ""
         pr = self.prework_pr
         if pr is None:
@@ -1549,16 +1564,17 @@ class _Run:
         :meth:`build_gate_plan`. A failing command is recorded in ``gate_failure`` and noted; the remaining commands
         are skipped and nothing is raised, so the run still completes.
         """
-        number = await self.pr_number()
+        number = await self.pr_number() if self.gh is not None else None
         plan, reason = await self.build_gate_plan()
         if reason is not None:
-            self.note(f"gate not run for PR #{number}: {reason}")
+            self.note(f"gate not run for PR #{number}: {reason}" if number is not None else f"gate not run: {reason}")
             return
         head_sha = await self.rev_parse_head()  # the commit the gate tests; not re-read after the commands run
         if await self.run_gate_plan(plan):
             return
         self.gated = True
-        self.write_gate_record_for(number, head_sha)
+        if number is not None:  # no pull request means no number to key the gate record
+            self.write_gate_record_for(number, head_sha)
         if self.rec.retries.get(GATE_FAILED_KEY):
             self.rec.retries[GATE_FAILED_KEY] = 0
             self.rec.save()
@@ -1571,7 +1587,7 @@ async def run_item(
     *,
     agent_runner: AgentRunner,
     subprocess_runner: SubprocessRunner,
-    pr_client: PullRequestClient,
+    pr_client: PullRequestClient | None = None,
     label_remover: LabelRemover | None = None,
     clock: Callable[[], float] = time.monotonic,
     today: datetime | None = None,
@@ -1652,6 +1668,11 @@ def _report(run: _Run) -> DigestReport:
         if run.cleanup_done:
             evidence.append(run.cleanup_done)
         done = (DoneEntry(f"{run.item}: draft PR #{run.pr.number} opened", tuple(evidence)),)
+    elif run.gh is None and run.settled() and not run.was_abandoned:
+        evidence = [f"branch {run.branch}", _gate_evidence(run)]
+        if run.cleanup_done:
+            evidence.append(run.cleanup_done)
+        done = (DoneEntry(f"{run.item}: {NO_PR_DONE}", tuple(evidence)),)
     elif run.cleanup_done:
         done = (DoneEntry(f"{run.item}: local branch removed", (run.cleanup_done,)),)
     deviations = list(run.notes)

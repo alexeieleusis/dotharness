@@ -501,8 +501,6 @@ async def _run_one(
     cand: Candidate, config: SisyphusConfig, services: Services, options: OrchestratorOptions, state: _RunState
 ) -> None:
     assert config.project.workspace_dir  # noqa: S101
-    # Phase 03 teaches the run to skip the PR stage when there is no code host.
-    assert services.pr_client is not None  # noqa: S101
     try:
         result = await run_item(
             cand.ref,
