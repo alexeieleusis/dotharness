@@ -73,7 +73,7 @@ class BackendBase:
         """No pre-flight check."""
 
     def monitor_cwd(self, options: Any) -> bool:
-        """No cwd monitor."""
+        """No cwd monitor. Overrides may read ``options`` to decide."""
         return False
 
 
