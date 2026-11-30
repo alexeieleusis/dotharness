@@ -143,7 +143,9 @@ This is a documented deviation from the design goal G1. A read timeout raises `C
 
 | Key | Type | Default |
 |---|---|---|
-| `backend` | string, `claude` or `opencode` | none |
+| `backend` | string, `claude`, `opencode` or `pi` | none |
+
+`pi` runs `pi --print --no-session` (no permission system, so it can run any tool). The registered names are the single source of the accepted values; see "Adding a backend" in `docs/contributing.md`.
 
 ### `[limits]`
 

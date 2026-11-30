@@ -8,6 +8,10 @@ kill signals and prompt delivery. This document records the comparison, one deci
 difference, and the contract for I-3, I-4 and I-5. Comparison inputs live under `tools/`
 and are read only: nothing under `tools/` is changed by #164.
 
+The layer later gained a `Backend` Protocol, a registry and the `pi` backend (#286). The
+comparison and decision tables below describe the original `claude` and `opencode` copies and are
+historical; "Backend registry and Pi (#286)" states the current contract and where it differs.
+
 ## Copies compared
 
 | Copy | Where | Backends | Prompt delivery | Timeout / kill | Result on failure |
@@ -67,14 +71,69 @@ Changes from pr-review worth knowing:
 - pr-review `backend.py`: replaced in I-3 by a synchronous adapter over `launch_sync` (see "I-3 adapter contract"). pr-review `runners/common.py` `run_cmd` (generic `gh`/`git` runner, not a backend launcher) is rebuilt in I-3 as a sync wrapper over `subprocess_runner.run` (see "I-3 `run_cmd` replacement").
 - vibe-heal `ai_tools/`: migrated in the next leaf of #164.
 
+## Backend registry and Pi (#286)
+
+Status: implemented in #286. Code: `src/dotharness/backends/`.
+
+`launch` no longer branches on a backend name. Each coding-agent CLI is one object that satisfies the
+`Backend` Protocol (`backends/__init__.py`) and is registered once:
+
+| Member | Meaning |
+| --- | --- |
+| `name` | `BackendName`, a `StrEnum` (`claude`, `opencode`, `pi`) and the registry key. `str` compatible. |
+| `executable` | The binary, resolved on `PATH`. |
+| `survivor_process_name` | Name for the `pgrep -x` check after a timeout-kill; `None` skips the check. |
+| `options_type` | The frozen options dataclass; default-constructible. `launch` raises `TypeError` for options of another type. |
+| `build_command(text, options)` | The argv for the prompt, or for the reference to the prompt file. |
+| `prompt_reference(path)` | The text that points the backend at the prompt file. |
+| `before_run(options, cwd, env)` | Async pre-flight check, run once before the first attempt; raise to refuse the run. |
+| `monitor_cwd(options)` | Synchronous predicate: whether the run is killed when the child's real cwd diverges. |
+
+`BackendBase` supplies no-op `before_run` and `monitor_cwd`. The registry API is `register`, `get`
+(raises `ValueError` listing the registered names), `names` (registration order) and `describe_names`
+(prose such as `'claude', 'opencode' or 'pi'` for messages). `ai_backend.BACKEND_NAMES` is
+`backends.names()` and `ai_backend.select_backend` is `backends.get(name).name`. The config validators of
+pr-review, spec-prism-flow and sisyphus and the vibe_heal factory read the registry too, so adding a backend does not
+touch them. The steps are in "Adding a backend" in `docs/contributing.md`. `dotharness.backends.testing` holds a
+conformance suite that `tests/backends/test_backend_conformance.py` runs over every registered backend. A test asserts that
+`BackendName` and the registry agree. There is no plugin system and no interface version number: all backends live in this package.
+
+- `claude` and `opencode`: argv, defaults and guards are unchanged. The opencode guards (`watch_cwd`,
+  `assert_no_opencode_plugins`) are now the opencode backend's `monitor_cwd` and `before_run` hooks.
+- `pi` (`PiOptions`: `model`, `thinking`, `no_session`, `no_context_files`, `no_tools`, all off by default; no
+  permission field because Pi has no permission system). `build_pi_command` always emits `pi --print`, maps each field to
+  `--model`, `--thinking`, `--no-session`, `--no-context-files` and `--no-tools`, and puts the prompt after `--`. It has no
+  `before_run` or `monitor_cwd` hook, and `survivor_process_name` is `None`: a running Pi shows as plain `pi` in `ps`, so a
+  by-name check would match unrelated sessions. There is no version floor.
+- Prompt file delivery: `prompt_reference` is `@<absolute path>` for Pi (Pi reads the file as its prompt), and
+  stays the sentence `Read <path> and follow the instructions exactly.` for claude and opencode (claude needs
+  `--dangerously-skip-permissions` to read a file outside cwd through `@path`, and the `@path` form was not verified
+  for opencode). Prompt files stay under `~/.local/share/dotharness/tmp`.
+- Consumer profiles stay per consumer (they are not unified). Every Pi profile in pr-review, spec-prism-flow
+  and sisyphus passes `PiOptions(no_session=True)`, so a run leaves no Pi session file. `repo.opencode_dir` is
+  ignored for Pi: cwd scopes it.
+- Context files (decision D-14): the pr-review and spec-prism-flow Pi profiles do not set `no_context_files`, so Pi
+  reads the context files of the repository it runs in (such as `AGENTS.md`), as opencode does. Those files are
+  instructions for the model and come from the target repository, so a review of an untrusted repository lets that
+  repository influence the review prompt. Set `no_context_files` in the profile to stop this.
+- vibe_heal (decision D-12): vibe_heal runs every backend unrestricted. The Claude restrictions
+  `--permission-mode acceptEdits` and `--allowedTools Edit,Read` were removed, so the vibe_heal Claude argv is now
+  `claude --print <prompt> --output-format json`. Pi runs `pi --print` with no tool limit (only `no_tools` could restrict it, and
+  vibe_heal does not set it). Pi has no permission system, so it can run shell commands. This is an accepted risk.
+- The one generic vibe_heal tool, `BackendTool`, replaces `ClaudeCodeTool`, `OpenCodeTool` and `AIToolType`. `claude-code` is a
+  permanent alias of `claude` in `AI_TOOL` and `--ai-tool`.
+- The log rule is unchanged: nothing new logs argv, env or prompt text.
+
 ## Contract for I-3, I-4 and I-5
 
+The signatures below are from I-2; the registry changes only the `backend` and `backend_options` types (now any registered name and `BackendOptions`, which includes `PiOptions`).
+
 ```python
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, launch, launch_sync
+from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, PiOptions, launch, launch_sync
 from dotharness.subprocess_runner import RunResult, run
 
 async def launch(
-    backend: str,            # "claude" or "opencode"; anything else raises ValueError
+    backend: str,            # a registered name ("claude", "opencode" or "pi"); anything else raises ValueError
     prompt: str,
     *,
     cwd: str | Path,         # required; also becomes PWD in the child
@@ -87,13 +146,13 @@ async def launch(
     retry_on_nonzero: bool = False,    # retry also after a non-zero exit; timeouts are always retried
     expected_repo_name: str | None = None,      # "owner/repo"
     harness_repo_root: str | Path | None = None,
-    backend_options: ClaudeOptions | OpencodeOptions | None = None,  # type must match `backend`; TypeError otherwise
+    backend_options: ClaudeOptions | OpencodeOptions | PiOptions | None = None,  # type must match `backend`; TypeError otherwise
 ) -> RunResult
 ```
 
 `ClaudeOptions` (`print_mode`, `print_flag`, `skip_permissions`, `permission_mode`, `disable_slash_commands`,
 `output_format`, `allowed_tools`) and `OpencodeOptions` (`standalone`, `auto`, `opencode_dir`, `model`,
-`monitor_cwd`, `check_plugins`) are frozen dataclasses. Every flag is off by default.
+`monitor_cwd`, `check_plugins`) and `PiOptions` (`model`, `thinking`, `no_session`, `no_context_files`, `no_tools`) are frozen dataclasses. Every flag is off by default.
 
 `launch_sync` has the same signature and calls `launch` through `asyncio.run`. It must not
 be called from a running event loop. It is documented for the sync tools (I-3, I-4, I-5)
@@ -111,12 +170,12 @@ and is not wired into any of them yet.
   `skip_permissions=True, disable_slash_commands=True`. pr-review opencode =
   `standalone=True, auto=True, monitor_cwd=True, check_plugins=True`. vibe-heal claude =
   `print_flag="--print", output_format="json", permission_mode="acceptEdits",
-  allowed_tools="Edit,Read"`.
+  allowed_tools="Edit,Read"` (the vibe-heal restrictions were removed in #286, see "Backend registry and Pi (#286)"; it now passes `print_flag="--print", output_format="json"` only).
 - Prompt file outside cwd: verified with a real `claude --print --permission-mode acceptEdits --allowedTools Edit,Read` run (cwd = a repo, prompt under `~/.local/share/dotharness/tmp`): the `Read` is not denied, because `--allowedTools Read` pre-approves it for any path. So no `add_dirs` parameter and no prompt file in cwd. I-3/I-4/I-5 copy the reference mappings as written. A caller that omits `Read` from `allowed_tools` and has no `skip_permissions` would be denied. Opt-in live test: `DOTHARNESS_LIVE_CLAUDE=1 pytest tests/test_ai_backend.py -k outside_cwd`.
 - Cancelling the task kills the process group and removes the prompt file.
 - Neither argv nor env is logged or placed in exception text. Callers must keep to this.
 - Not provided: lock files, `gh`, config loading. `build_subprocess_env` lives in `subprocess_runner.py` (F-DUP-7).
-- Decision D-6: the Claude timeout in vibe-heal is one value, 1200 s (`CLAUDE_TIMEOUT_SECONDS` in `ClaudeCodeTool`). It is passed to the launcher, which enforces it, and printed in the timeout message. The old 300 s constructor default and the literal 600 s wrapper are removed. `ClaudeCodeTool` and `OpenCodeTool` call `launch` only. Their prompt files now live under `~/.local/share/dotharness/tmp` instead of the working tree.
+- Decision D-6: the Claude timeout in vibe-heal is one value, 1200 s (`CLAUDE_TIMEOUT_SECONDS` in `vibe_heal/ai_tools/claude_code.py`, now the default of every backend). It is passed to the launcher, which enforces it, and printed in the timeout message. The old 300 s constructor default and the literal 600 s wrapper are removed. The vibe-heal tools call `launch` only (since #286 through the one `BackendTool`). Their prompt files now live under `~/.local/share/dotharness/tmp` instead of the working tree.
 
 ## I-3 adapter contract and hardening map
 
@@ -333,7 +392,7 @@ checkpoint (Phase 03) next to this manual inventory, which is the other input.
 | F-DUP-7 | Env building: `def build_subprocess_env` in `pr_review/runners/common.py`, imported by 12 modules, all under `pr_review`. Other env merges: `sisyphus/subproc.py` `{**os.environ, **env}`, `vibe_heal/git/branch_analyzer.py` `{**os.environ, "GIT_TERMINAL_PROMPT": "0"}`. | apply now (Phase 05): move `build_subprocess_env` to the shared layer; `pr_review/runners/common.py` re-exports nothing. The two inline merges are covered by F-DUP-9. |
 | F-DUP-8 | Special cases kept outside the shared runner, each justified: `pr_review/scheduler.py` and `pr_review/cli.py` `subprocess.run(["crontab", ...])` and `launchctl` (fixed argv, sync, no timeout needed, setup commands run once interactively); `scripts/pr-comments.py` (standalone stdlib script run as a child process, `src/dotharness/scripts/pr-comments.py`, must not import `dotharness`); `sisyphus/intake.py` `_git` (D-17) and `sisyphus/cli.py` `run_token_cmd` default `run=subprocess.run` (D-18) (D-18). `vibe_heal/git/manager.py` and `vibe_heal/git/branch_analyzer.py` are no longer special cases: converted to async and routed through `subprocess_runner.run` in Phase 12 (D-16 closed). | no action (justified), grep-allowed `subprocess.run` files: `pr_review/scheduler.py`, `pr_review/cli.py`, `sisyphus/intake.py`, `sisyphus/cli.py`, `scripts/pr-comments.py`. |
 | F-DUP-9 | Subprocess invocation outside the runner: `subprocess.run` in `git_utils.py` (`git_toplevel`), `vibe_heal/git/branch_analyzer.py` (`_run_git`, `stdin=subprocess.DEVNULL`), `vibe_heal/git/manager.py` (pre-commit hook), `sisyphus/intake.py` (`def _git`), `sisyphus/cli.py` (`run_token_cmd(... run: Callable = subprocess.run)`). `create_subprocess_exec` in `vibe_heal/review/github.py` (`_post_json`) and `vibe_heal/ai_tools/utils.py` (`async def run_command`, a third `run_command` next to `sisyphus/subproc.py` and `run_cmd`). `vibe_heal/sonarqube/analysis_runner.py` already uses `run`. | apply now: core modules and `vibe_heal` Phase 07; `pr_review`, `spec_prism_flow`, `sisyphus` Phase 08. Justified exceptions are listed in F-DUP-8. Landed (Phase 07): `git_toplevel` (sync bridge `asyncio.run(run(...))`, only called outside an event loop; async since Phase 17) and `vibe_heal/ai_tools/utils.py` `run_command` (now `await run(..., cwd=Path.cwd(), timeout=math.inf)`; `not_found` re-raised as `FileNotFoundError`; callers keep their own `asyncio.timeout`) go through `subprocess_runner.run`. `repo_guard.py` and `vibe_heal/sonarqube/analysis_runner.py` were already routed (D-14). `vibe_heal/review/github.py` `_post_json` now goes through `run(cmd, timeout=60, stdin=json.dumps(payload))`: `timed_out` maps to `GitHubTimeoutError` (same message), `not_found` re-raises `FileNotFoundError`, non-zero exit keeps the `stderr — stdout` `GitHubReviewError` text; the 12 tests that patched `asyncio.create_subprocess_exec` now patch `github.run`, with the same asserted argv, payload and error mapping. `vibe_heal/git/manager.py` and `vibe_heal/git/branch_analyzer.py` were special cases (D-16) until Phase 12 routed them through `run` (async, callers await). Behaviour differences accepted via I-3 (D-15) and logged: stdin `/dev/null` (was inherited) for `git_toplevel` and `run_command` (`_post_json` already piped stdin), 5 s SIGTERM grace before SIGKILL on cancel (was immediate kill), lenient UTF-8 decode (was strict, also `_post_json`), `PermissionError` surfaces as `FileNotFoundError`, post-exit SIGKILL sweep of the process group, timeout message text of `git_toplevel` differs, `_post_json` kill now SIGTERM then SIGKILL of the group instead of `process.kill`. Phase 08 (D-17, D-18, D-19): no call in `pr_review`, `spec_prism_flow`, `sisyphus` or the pr-comments script was routed; each stays a justified special case in F-DUP-8. Reasons: crontab/launchctl need `check=True` raising and text stdin, which `RunResult` lacks, and routing would impose the I-3 stdin and grace changes on interactive setup commands; the clipboard call needs bytes stdin, `TimeoutExpired` handling and a 3 s bound; `intake._git` returns raw bytes that feed content hashing while `RunResult.stdout` is `str` decoded with `errors="replace"`, so non-UTF-8 paths from `git status -z` would not round-trip (D-17); `run_token_cmd`'s injectable `run=subprocess.run` is a test-facing interface (D-18); `sisyphus/orchestrator.py` has no `subprocess.run` and `default_subprocess_runner` already delegates to `sisyphus/subproc.run_command` over `run` (D-19, no occurrence). `scripts/pr-comments.py` at the repo root does not exist, only `src/dotharness/scripts/pr-comments.py`: the duplicate is already gone, nothing deleted. |
-| F-DUP-10 | Backend selection: validation of `claude`/`opencode` repeated in `pr_review/config.py` (`if backend not in ("opencode", "claude")`), `pr_review/backend.py` (`raise ValueError(f"Unknown backend`), `spec_prism_flow/config.py` (`def parse_backend`), `sisyphus/config.py` (`AGENT_BACKENDS = ("claude", "opencode")`); `vibe_heal/ai_tools/factory.py` selects by `AIToolType` and builds its own tools over `launch`. Dispatch itself is central in `ai_backend.py`. | apply now (Phase 10): one backend-name tuple and validator in `ai_backend.py`; `vibe_heal` factory stays (it selects tool classes, not backends): no action (justified) for the factory. **Landed (Phase 10)**: `ai_backend.BACKEND_NAMES` is the one tuple; `pr_review/config.py`, `pr_review/backend.py`, `spec_prism_flow/config.parse_backend` test membership in it and `sisyphus/config.AGENT_BACKENDS` is an alias; accepted values, defaults and messages unchanged. Messages stay local (they differ per caller), so `select_backend` is not used by them. No behaviour difference found. |
+| F-DUP-10 | Backend selection: validation of `claude`/`opencode` repeated in `pr_review/config.py` (`if backend not in ("opencode", "claude")`), `pr_review/backend.py` (`raise ValueError(f"Unknown backend`), `spec_prism_flow/config.py` (`def parse_backend`), `sisyphus/config.py` (`AGENT_BACKENDS = ("claude", "opencode")`); `vibe_heal/ai_tools/factory.py` selects by `AIToolType` and builds its own tools over `launch`. Dispatch itself is central in `ai_backend.py`. | apply now (Phase 10): one backend-name tuple and validator in `ai_backend.py`; `vibe_heal` factory stays (it selects tool classes, not backends): no action (justified) for the factory. **Landed (Phase 10)**: `ai_backend.BACKEND_NAMES` is the one tuple; `pr_review/config.py`, `pr_review/backend.py`, `spec_prism_flow/config.parse_backend` test membership in it and `sisyphus/config.AGENT_BACKENDS` is an alias; accepted values, defaults and messages unchanged. Messages stay local (they differ per caller), so `select_backend` is not used by them. No behaviour difference found. **Superseded (#286)**: the tuple became the backend registry (`dotharness.backends`, `BackendName`); the four validators and the vibe_heal factory (now registry driven, `AIToolType` removed) read it and the config messages name the registered backends (`describe_names()`), so a new backend needs no edit in them. |
 
 AC3 allowed files (finding IDs), per pattern over `src/dotharness`:
 

@@ -1,13 +1,13 @@
 # vibe_heal
 
 AI-powered SonarQube issue remediation that automatically fixes your code quality problems using
-Claude Code or opencode. `vibe_heal` is one of the tools in `dotharness`. It was migrated from the
+Claude Code, opencode or Pi. `vibe_heal` is one of the tools in `dotharness`. It was migrated from the
 standalone vibe-heal repository in I-2 (#164). See the [migration ledger](migration-ledger.md) for
 module status.
 
 !!! note "Removed in I-2"
     The migration removed the Aider and Gemini CLI backends. The AI backends are now
-    `claude-code` and `opencode`.
+    `claude`, `opencode` and `pi`. `claude-code`, the earlier name of `claude`, is still accepted.
 
 ## Pages
 
@@ -31,10 +31,19 @@ This installs the `vibe_heal` command. You can also run `uv run python -m dothar
 
 ### 2. Install an AI tool
 
-Install either [Claude Code](https://docs.claude.com/claude-code) or
-[opencode](https://opencode.ai). `vibe_heal` auto-detects them (Claude Code first, then opencode).
-Pick one explicitly with `--ai-tool claude-code` or `--ai-tool opencode`, or `AI_TOOL=` in the
-environment file.
+Install one of [Claude Code](https://docs.claude.com/claude-code),
+[opencode](https://opencode.ai) or Pi (`pi`). `vibe_heal` auto-detects them in that order
+(Claude Code, then opencode, then Pi). Pick one explicitly with `--ai-tool claude`,
+`--ai-tool opencode` or `--ai-tool pi`, or `AI_TOOL=` in the environment file. `claude-code` is a
+permanent alias of `claude`, so existing `--ai-tool claude-code` and `AI_TOOL=claude-code` settings
+keep working.
+
+!!! warning "The AI tool runs unrestricted"
+    `vibe_heal` does not limit what the AI tool may do, for any backend. Claude Code no longer
+    runs with `--permission-mode acceptEdits --allowedTools Edit,Read` (removed in #286), and Pi has
+    no permission system, so it can run any tool and shell command. Run `vibe_heal` only in a
+    repository where that is acceptable, and keep the working tree clean so that you can review
+    and revert each fix commit.
 
 ### 3. Configure the SonarQube connection
 
@@ -94,8 +103,9 @@ SONARQUBE_TOKEN=your_token_here
 SONARQUBE_PROJECT_KEY=your_project_key
 
 # AI tool (optional; auto-detected if not set)
-# AI_TOOL=claude-code
+# AI_TOOL=claude      # "claude-code" is accepted as an alias
 # AI_TOOL=opencode
+# AI_TOOL=pi
 
 # Context enrichment (optional)
 # CODE_CONTEXT_LINES=5
