@@ -14,6 +14,7 @@ from dotharness.code_host.errors import ConfigurationError
 from dotharness.code_host.factory import HostSelection, create_code_host
 from dotharness.code_host.interfaces import CodeHost
 from dotharness.paths import data_dir
+from dotharness.pr_review import schedule_view
 from dotharness.pr_review import state as state_mod
 from dotharness.pr_review.config import HarnessConfig, load_config
 from dotharness.pr_review.runners import (
@@ -510,23 +511,11 @@ def schedule_list() -> None:
     rows = []
     result = subprocess.run(["crontab", "-l"], capture_output=True, text=True)  # noqa: S607
     if result.returncode == 0:
-        for entry in find_harness_cron_entries(result.stdout):
-            rows.append({
-                "command": entry["command"],
-                "slug": entry["slug"],
-                "scheduler": "cron",
-                "interval": f"{entry['interval_seconds'] // 3600}h"
-                if entry["interval_seconds"] % 3600 == 0
-                else f"{entry['interval_seconds'] // 60}m",
-                "config": entry["config_path"],
-            })
+        rows.extend(schedule_view.cron_row(entry) for entry in find_harness_cron_entries(result.stdout))
     launchd_dir = Path.home() / "Library/LaunchAgents"
-    for plist in launchd_dir.glob("com.harness.*.plist"):
-        label = plist.stem.replace("com.harness.", "")
-        rows.append({"command": label, "slug": "", "scheduler": "launchd", "interval": "?", "config": str(plist)})
+    rows.extend(schedule_view.launchd_row(plist) for plist in launchd_dir.glob("com.harness.*.plist"))
     if not rows:
         typer.echo("No harness schedules found.")
         return
-    typer.echo(f"{'COMMAND':<22} {'SLUG':<22} {'SCHEDULER':<10} {'EVERY':<8} CONFIG")
-    for r in rows:
-        typer.echo(f"{r['command']:<22} {r['slug']:<22} {r['scheduler']:<10} {r['interval']:<8} {r['config']}")
+    for line in schedule_view.render_table(rows):
+        typer.echo(line)
