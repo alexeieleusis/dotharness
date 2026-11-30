@@ -33,7 +33,13 @@ from dotharness.ai_backend import launch
 from dotharness.cli_common import fail
 from dotharness.code_host import Capability, CodeHost, ConfigurationError
 from dotharness.code_host.declarations import REMOVE_LABEL
-from dotharness.code_host.errors import AuthenticationError, CodeHostError, CodeHostTimeoutError, TokenCommandError
+from dotharness.code_host.errors import (
+    AuthenticationError,
+    CodeHostError,
+    CodeHostTimeoutError,
+    RepositoryNotDetectedError,
+    TokenCommandError,
+)
 from dotharness.code_host.factory import HostSelection, create_code_host
 from dotharness.sisyphus.agent import Launcher, make_agent_runner
 from dotharness.sisyphus.archive import archive_item, check_archive_dir, resolve_archive_dir
@@ -251,6 +257,33 @@ def _resolve_label_remover(
     return HostLabelRemover(repo)
 
 
+def _check_repository_resolves(repo: HostRepository) -> None:
+    """Startup check: fail early when the host names no repository for the clone (host-neutral, uses ``current()``).
+
+    Only :class:`RepositoryNotDetectedError` fails startup, as a ``ConfigurationError``; any other host error (auth,
+    network, timeout) is swallowed so the stage that needs the repository raises it as before. A failed call is not
+    cached by ``HostRepository``; a success is, so no second ``current()`` call is made. Skipped when an event loop is
+    already running, because ``asyncio.run`` cannot nest.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        return
+    try:
+        asyncio.run(repo.ref())
+    except RepositoryNotDetectedError as exc:
+        msg = (
+            f"the code host cannot resolve a repository for this clone ({exc}). Fix the `origin` remote or the "
+            "host CLI (`gh`), or, if no pull-request host is used, declare no code host "
+            "with `[project] code_host = false` (valid only with a non-host tracker)"
+        )
+        raise ConfigurationError(msg) from exc
+    except CodeHostError:  # policy: auth/network/timeout surface at the stage that needs the repository
+        return
+
+
 def default_services(config: SisyphusConfig) -> Services:
     """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``."""
     repo_dir = Path(config.project.repo_dir or ".").expanduser()
@@ -270,6 +303,8 @@ def default_services(config: SisyphusConfig) -> Services:
         if config.agent.backend
         else _no_backend
     )
+
+    _check_repository_resolves(repo)  # after the tracker and runner, so their configuration errors come first
 
     async def repo_info() -> str | None:
         """The repository default branch, or ``None`` if it cannot be read (policy: Repository failure degrades)."""

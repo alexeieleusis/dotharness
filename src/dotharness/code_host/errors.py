@@ -58,3 +58,11 @@ class UnsupportedCapabilityError(CodeHostError):
 
 class ConfigurationError(CodeHostError):
     """The code-host setup is unusable (missing repository identity, bad option)."""
+
+
+class RepositoryNotDetectedError(CodeHostError):
+    """Neither the host CLI nor the ``origin`` remote names a repository for the clone.
+
+    Retrying cannot help; the setup (the remote, or the choice of code host) must change. Callers detect this case by
+    type, never by message text.
+    """

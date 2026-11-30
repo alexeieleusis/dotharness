@@ -7,10 +7,11 @@ No test runs an agent, the harness, gh, spec-prism-flow or ``git push``.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import shlex
 import sys
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from dotharness.code_host import (
     ConfigurationError,
     UnsupportedCapabilityError,
 )
+from dotharness.code_host.errors import AuthenticationError, CodeHostTimeoutError, RepositoryNotDetectedError
 from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.sisyphus import cli
 from dotharness.sisyphus.agent import AgentError, make_agent_runner
@@ -1037,6 +1039,67 @@ async def test_default_services_repo_info_and_pr_state(tmp_path: Path, monkeypat
         await services.pr_state(cr.number)
 
 
+async def _await(awaitable: Awaitable[Any]) -> Any:
+    return await awaitable
+
+
+def _current_calls(fake: InMemoryCodeHost) -> list[Any]:
+    return [call for call in fake.calls if "Repository.current" in str(call)]
+
+
+def test_default_services_startup_check_calls_current_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = InMemoryCodeHost()
+    services = _fake_host_services(tmp_path, monkeypatch, fake)
+    assert len(_current_calls(fake)) == 1
+    assert services.repo_info is not None
+    asyncio.run(_await(services.repo_info()))  # the cached ref is reused: no second current() call
+    assert len(_current_calls(fake)) == 1
+
+
+def test_default_services_unresolvable_repository_is_a_configuration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = InMemoryCodeHost()
+    fake.fail_always("Repository.current", RepositoryNotDetectedError("Could not detect GitHub owner/repo"))
+    with pytest.raises(ConfigurationError) as info:
+        _fake_host_services(tmp_path, monkeypatch, fake)
+    message = str(info.value)
+    assert "code_host = false" in message
+    assert "origin" in message
+    assert "gh" in message
+    assert "Could not detect GitHub owner/repo" in message
+    assert len(_current_calls(fake)) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [AuthenticationError("no auth"), CodeHostTimeoutError("timed out"), CodeHostError("network down")],
+    ids=["auth", "timeout", "network"],
+)
+def test_default_services_other_host_errors_do_not_fail_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: CodeHostError
+) -> None:
+    fake = InMemoryCodeHost()
+    fake.fail_next("Repository.current", error)
+    services = _fake_host_services(tmp_path, monkeypatch, fake)
+    assert isinstance(services.pr_client, cli.HostPullRequestClient)
+    # The failure was not cached: the stage that needs the repository calls current() again and succeeds here.
+    assert services.repo_info is not None
+    asyncio.run(_await(services.repo_info()))
+    assert len(_current_calls(fake)) == 2
+
+
+def test_services_exits_1_when_the_repository_is_unresolvable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = InMemoryCodeHost()
+    fake.fail_always("Repository.current", RepositoryNotDetectedError("Could not detect GitHub owner/repo"))
+    monkeypatch.setenv("LINEAR_API_KEY", "k")
+    env = make_env(tmp_path)
+    monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (fake.code_host(), None))
+    with pytest.raises(typer.Exit) as exc:
+        cli._services(None, load_config(env.config))
+    assert exc.value.exit_code == 1
+
+
 def test_default_services_github_kind_needs_work_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = _github_config(tmp_path)
     fake = InMemoryCodeHost(capabilities=frozenset(Capability) - {Capability.CHECKS, Capability.WORK_ITEMS})
@@ -1137,6 +1200,7 @@ def test_default_services_file_kind_builds_file_tracker(tmp_path: Path, monkeypa
         'kind = "linear"\nassignee = "me@x.io"\npick_state = "Todo"', f'kind = "file"\ndir = "{tmp_path / "inbox"}"'
     )
     env.config.write_text(text)
+    monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (InMemoryCodeHost().code_host(), None))
     services = cli.default_services(load_config(env.config))
     assert isinstance(services.tracker, cli.FileTracker)
 
