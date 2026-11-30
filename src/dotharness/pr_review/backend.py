@@ -19,7 +19,7 @@ import subprocess
 from pathlib import Path
 
 from dotharness import backends
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, launch
+from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, launch
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import IdentityCheck, RepoIdentityError
 
@@ -71,9 +71,12 @@ class Backend:
         # Flag mapping per the I-2 "Contract for I-3, I-4 and I-5". The guards are opt-in in the shared layer, so they
         # are passed explicitly; max_retries is passed explicitly too (adapter default 1, shared default 0).
         if self.backend_name == "opencode":
-            options: ClaudeOptions | OpencodeOptions = OpencodeOptions(
+            options: BackendOptions = OpencodeOptions(
                 standalone=True, auto=True, opencode_dir=opencode_dir, monitor_cwd=True, check_plugins=True
             )
+        elif self.backend_name == "pi":
+            # cwd scopes Pi, so opencode_dir is ignored. Context files stay on: Pi reads the target repo's, like opencode.
+            options = PiOptions(no_session=True)
         else:
             options = ClaudeOptions(skip_permissions=True, disable_slash_commands=True)
         if self.harness_repo_root is None:

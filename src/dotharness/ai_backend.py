@@ -1,4 +1,4 @@
-"""Shared async launcher for the coding-agent CLIs registered in ``dotharness.backends`` (``claude``, ``opencode``).
+"""Shared async launcher for the coding-agent CLIs registered in ``dotharness.backends`` (``claude``, ``opencode``, ``pi``).
 
 One entry point, ``launch``, builds the command for the named backend, delivers the prompt through a temp file,
 runs the command with ``subprocess_runner.run`` (group SIGTERM, grace, SIGKILL; also on cancellation) and returns
@@ -34,7 +34,7 @@ from dotharness import backends
 from dotharness.backends import Backend, BackendName
 from dotharness.backends.claude import ClaudeOptions, build_claude_command
 from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
-from dotharness.backends.pi import PiOptions
+from dotharness.backends.pi import PiOptions, build_pi_command
 from dotharness.opencode_guards import (
     BackendCwdDivergedError,
     MonitorState,
@@ -60,6 +60,7 @@ __all__ = [
     "RunResult",
     "build_claude_command",
     "build_opencode_command",
+    "build_pi_command",
     "launch",
     "select_backend",
 ]

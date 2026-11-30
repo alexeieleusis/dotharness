@@ -28,7 +28,7 @@ def test_get_returns_registered_backend() -> None:
 
 
 def test_get_unknown_raises_existing_message_format() -> None:
-    with pytest.raises(ValueError, match=r"^Unknown backend: 'codex' \(expected one of: claude, opencode\)$"):
+    with pytest.raises(ValueError, match=r"^Unknown backend: 'codex' \(expected one of: claude, opencode, pi\)$"):
         backends.get("codex")
 
 
@@ -47,7 +47,7 @@ def test_register_adds_and_names_lists_it(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_describe_names_reads_as_prose(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert backends.describe_names() == "'claude' or 'opencode'"
+    assert backends.describe_names() == "'claude', 'opencode' or 'pi'"
     monkeypatch.setattr(backends, "names", lambda: ("a", "b", "c"))
     assert backends.describe_names() == "'a', 'b' or 'c'"
     monkeypatch.setattr(backends, "names", lambda: ("a",))
@@ -92,11 +92,12 @@ async def test_opencode_before_run_checks_plugins_only_when_asked(monkeypatch: p
     assert calls == [("/w", {"K": "v"})]
 
 
-def test_prompt_reference_keeps_the_sentence_form() -> None:
-    for name in backends.names():
-        assert (
-            backends.get(name).prompt_reference(Path("/t/p.md")) == "Read /t/p.md and follow the instructions exactly."
-        )
+def test_prompt_reference_per_backend() -> None:
+    # R-16: only Pi passed W0 for the @path form; claude and opencode keep the sentence.
+    sentence = "Read /t/p.md and follow the instructions exactly."
+    assert backends.get("claude").prompt_reference(Path("/t/p.md")) == sentence
+    assert backends.get("opencode").prompt_reference(Path("/t/p.md")) == sentence
+    assert backends.get("pi").prompt_reference(Path("/t/p with space/p.md")) == "@/t/p with space/p.md"
 
 
 async def test_survivor_check_is_skipped_without_a_process_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,14 +126,14 @@ def test_consumer_messages_name_the_registered_backends(tmp_path: Path) -> None:
     from dotharness.spec_prism_flow.config import ConfigError as SpecError
     from dotharness.spec_prism_flow.config import parse_backend
 
-    with pytest.raises(PrConfigError, match="must be 'claude' or 'opencode'"):
+    with pytest.raises(PrConfigError, match="must be 'claude', 'opencode' or 'pi'"):
         _parse_harness_section({"backend": "bogus"})
-    with pytest.raises(SpecError, match="must be 'claude' or 'opencode'"):
+    with pytest.raises(SpecError, match="must be 'claude', 'opencode' or 'pi'"):
         parse_backend("bogus", "agent.backend")
     with pytest.raises(ConfigError, match="to run an agent") as run_exc:
         agent.make_agent_runner("bogus", tmp_path, timeout_minutes=1)
-    assert "'claude' or 'opencode'" in str(run_exc.value)
-    with pytest.raises(ConfigError, match="'claude' or 'opencode' to present stop texts"):
+    assert "'claude', 'opencode' or 'pi'" in str(run_exc.value)
+    with pytest.raises(ConfigError, match="'claude', 'opencode' or 'pi' to present stop texts"):
         present._options("bogus")
     assert backends.names() == AGENT_BACKENDS
 
@@ -140,5 +141,5 @@ def test_consumer_messages_name_the_registered_backends(tmp_path: Path) -> None:
 def test_pr_review_adapter_rejects_unknown_backend_via_registry() -> None:
     from dotharness.pr_review.backend import Backend
 
-    with pytest.raises(ValueError, match=r"Unknown backend: 'bogus' \(expected one of: claude, opencode\)"):
+    with pytest.raises(ValueError, match=r"Unknown backend: 'bogus' \(expected one of: claude, opencode, pi\)"):
         Backend("bogus", 1, [], {})

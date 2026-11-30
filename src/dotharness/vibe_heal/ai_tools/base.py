@@ -24,6 +24,7 @@ TOOL_ALIASES: dict[str, BackendName] = {"claude-code": BackendName.CLAUDE}
 _DISPLAY_NAMES: dict[str, str] = {
     BackendName.CLAUDE: "Claude Code",
     BackendName.OPENCODE: "OpenCode",
+    BackendName.PI: "Pi",
 }
 
 

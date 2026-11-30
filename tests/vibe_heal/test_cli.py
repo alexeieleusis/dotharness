@@ -1413,8 +1413,8 @@ class TestAiToolChoices:
         assert mock_config.ai_tool == BackendName.OPENCODE
 
     def test_enum_has_only_supported_tools(self) -> None:
-        """The registered backends (config and --ai-tool names) are exactly claude and opencode."""
-        assert {str(name) for name in backends.names()} == {"claude", "opencode"}
+        """The registered backends (config and --ai-tool names) are exactly claude, opencode and pi."""
+        assert {str(name) for name in backends.names()} == {"claude", "opencode", "pi"}
 
     @pytest.mark.parametrize(("args", "orchestrator"), _AI_TOOL_COMMANDS)
     def test_claude_code_alias_is_accepted(self, args: list[str], orchestrator: str) -> None:

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from dotharness import backends
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult, launch
+from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, PiOptions, RunResult, launch
 from dotharness.sisyphus.config import ConfigError
 
 
@@ -35,7 +35,7 @@ def make_agent_runner(
     """Agent runner for the configured backend, run in ``cwd`` (the dedicated clone).
 
     ``claude`` runs with ``--dangerously-skip-permissions`` (accepted risk: the boundary is the dedicated clone and
-    the push guard); ``opencode`` runs ``opencode run <prompt>`` with no extra options. ``run`` is the injectable
+    the push guard); ``opencode`` runs ``opencode run <prompt>`` with no extra options; ``pi`` runs ``pi --print --no-session``. ``run`` is the injectable
     launcher (default ``launch``; tests pass a fake with the same signature). A run past ``timeout_minutes``,
     a backend that cannot start or a non-zero exit raises :class:`AgentError`, so a hung agent stops at a checkpoint
     and the clone lock is released. Errors raised by the shared layer itself (``ValueError``, ``TypeError``) propagate.
@@ -45,6 +45,8 @@ def make_agent_runner(
         options = ClaudeOptions(skip_permissions=True)
     elif backend == "opencode":
         options = OpencodeOptions()
+    elif backend == "pi":
+        options = PiOptions(no_session=True)
     else:
         raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to run an agent")
 

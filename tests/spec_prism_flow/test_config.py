@@ -209,8 +209,8 @@ x = 1
 def test_invalid_backend_messages_are_exact(tmp_path):
     with pytest.raises(ConfigError) as agent_exc:
         load_config(_write(tmp_path, MINIMAL_TOML + '\n[agent]\nbackend = "bogus"\n'))
-    assert str(agent_exc.value) == "Invalid agent.backend 'bogus': must be 'claude' or 'opencode'"
+    assert str(agent_exc.value) == "Invalid agent.backend 'bogus': must be 'claude', 'opencode' or 'pi'"
 
     with pytest.raises(ConfigError) as pr_exc:
         load_config(_write(tmp_path, MINIMAL_TOML + '\n[prose_review]\nbackend = "bogus"\n'))
-    assert str(pr_exc.value) == "Invalid prose_review.backend 'bogus': must be 'claude' or 'opencode'"
+    assert str(pr_exc.value) == "Invalid prose_review.backend 'bogus': must be 'claude', 'opencode' or 'pi'"

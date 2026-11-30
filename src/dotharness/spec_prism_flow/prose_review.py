@@ -9,7 +9,7 @@ import logging
 from importlib import resources
 from pathlib import Path
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, launch
+from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, launch
 from dotharness.git_utils import git_toplevel
 from dotharness.spec_prism_flow.config import ProseReviewConfig
 
@@ -41,10 +41,13 @@ def _build_prompt(skill_path: Path, relative_target: Path) -> str:
     )
 
 
-def _backend_options(backend: str, target_toplevel: Path) -> ClaudeOptions | OpencodeOptions:
+def _backend_options(backend: str, target_toplevel: Path) -> BackendOptions:
     if backend == "opencode":
         # Deliberately no auto=True: asymmetric with the Claude options.
         return OpencodeOptions(standalone=True, opencode_dir=target_toplevel)
+    if backend == "pi":
+        # cwd (the target's toplevel) scopes Pi; context files stay on, like opencode.
+        return PiOptions(no_session=True)
     return ClaudeOptions(skip_permissions=True, disable_slash_commands=True)
 
 

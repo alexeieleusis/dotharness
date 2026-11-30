@@ -27,7 +27,7 @@ from typing import Any
 import typer
 
 from dotharness import backends
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult
+from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, RunResult
 from dotharness.opencode_guards import OpencodePluginError
 from dotharness.sisyphus.agent import Launcher
 from dotharness.sisyphus.config import ConfigError
@@ -194,11 +194,13 @@ def guard(record: StopRecord, output: str) -> str | None:
 # -------------------------------------------------------------------- call
 
 
-def _options(backend: str | None) -> ClaudeOptions | OpencodeOptions:
+def _options(backend: str | None) -> BackendOptions:
     if backend == "claude":
         return ClaudeOptions(disable_slash_commands=True, skip_permissions=False, allowed_tools=None)
     if backend == "opencode":
         return OpencodeOptions(check_plugins=True)
+    if backend == "pi":
+        return PiOptions(no_session=True)
     raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to present stop texts")
 
 

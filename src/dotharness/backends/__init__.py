@@ -5,7 +5,7 @@ per-run hooks it has. ``launch`` and the config modules ask this registry instea
 adding a backend is one module plus one ``register`` call. Names live in ``BackendName``, the single typed place for
 the permitted values; ``tests/backends`` asserts the registry and the enum agree.
 
-Importing this package registers the built-in backends (``claude``, ``opencode``).
+Importing this package registers the built-in backends (``claude``, ``opencode``, ``pi``).
 """
 
 from collections.abc import Mapping
@@ -19,6 +19,7 @@ class BackendName(StrEnum):
 
     CLAUDE = "claude"
     OPENCODE = "opencode"
+    PI = "pi"
 
 
 class Backend(Protocol):
@@ -111,7 +112,7 @@ def describe_names() -> str:
 
 
 # Imported last: each module registers its backend, using the names defined above.
-from dotharness.backends import claude, opencode  # noqa: E402, F401
+from dotharness.backends import claude, opencode, pi  # noqa: E402, F401
 
 __all__ = [
     "Backend",
