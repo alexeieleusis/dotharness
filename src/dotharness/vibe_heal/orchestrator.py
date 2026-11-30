@@ -24,6 +24,22 @@ from dotharness.vibe_heal.utils import display_fix_summary
 logger = logging.getLogger(__name__)
 
 
+def select_code_context(source_lines: list, issue_line: int, context_lines: int) -> list:
+    """Select the source lines within ``context_lines`` of ``issue_line`` (1-based, inclusive).
+
+    Args:
+        source_lines: Source lines, each exposing a ``line`` number
+        issue_line: Line number of the issue
+        context_lines: Number of lines of context on each side
+
+    Returns:
+        Lines in the window, in their original order (possibly empty)
+    """
+    start_line = max(1, issue_line - context_lines)
+    end_line = issue_line + context_lines
+    return [line for line in source_lines if start_line <= line.line <= end_line]
+
+
 class VibeHealOrchestrator:
     """Orchestrates the fix workflow."""
 
@@ -253,10 +269,7 @@ class VibeHealOrchestrator:
         if not issue.line:
             return None
 
-        context_lines = self.config.code_context_lines
-        start_line = max(1, issue.line - context_lines)
-        end_line = issue.line + context_lines
-        code_context = [line for line in source_lines if start_line <= line.line <= end_line]
+        code_context = select_code_context(source_lines, issue.line, self.config.code_context_lines)
 
         if not code_context:
             return None
