@@ -8,7 +8,7 @@ from pytest_mock import MockerFixture
 from dotharness.ai_backend import ClaudeOptions
 from dotharness.subprocess_runner import RunResult
 from dotharness.vibe_heal.ai_tools import ClaudeCodeTool
-from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS
+from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS, parse_modified_files
 from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue
 
 LAUNCH = "dotharness.vibe_heal.ai_tools.claude_code.launch"
@@ -214,10 +214,9 @@ class TestClaudeCodeTool:
             '{"toolUses": [{"name": "Edit", "parameters": {"file_path": "a.py"}},'
             ' {"name": "Read", "parameters": {"file_path": "b.py"}}]}'
         )
-        assert ClaudeCodeTool()._parse_modified_files(output, "t.py") == ["a.py"]
+        assert parse_modified_files(output, "t.py") == ["a.py"]
 
     def test_parse_modified_files_falls_back_to_target(self) -> None:
         """Invalid JSON or no tool uses assume the target file was modified."""
-        tool = ClaudeCodeTool()
-        assert tool._parse_modified_files("not json", "t.py") == ["t.py"]
-        assert tool._parse_modified_files("{}", "t.py") == ["t.py"]
+        assert parse_modified_files("not json", "t.py") == ["t.py"]
+        assert parse_modified_files("{}", "t.py") == ["t.py"]

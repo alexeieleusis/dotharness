@@ -35,6 +35,14 @@ class ClaudeCodeTool(AITool):
         """
         self.timeout = timeout
 
+    @property
+    def _not_found_message(self) -> str:
+        return CLAUDE_NOT_FOUND_MESSAGE
+
+    @property
+    def _display_name(self) -> str:
+        return "Claude"
+
     def is_available(self) -> bool:
         """Check if Claude CLI is installed.
 
@@ -66,14 +74,10 @@ class ClaudeCodeTool(AITool):
         # Import here to avoid circular dependency
         from dotharness.vibe_heal.ai_tools.prompts import create_fix_prompt
 
-        precheck_failure = self._precheck(file_path)
-        if precheck_failure is not None:
-            return precheck_failure
-
         # Create prompt with enriched context
         prompt = create_fix_prompt(issue, file_path, rule=rule, code_context=code_context, external_docs=external_docs)
 
-        return await self._invoke_guarded(prompt, file_path)
+        return await self._guarded_fix(prompt, file_path)
 
     async def fix_duplication(
         self,
@@ -89,45 +93,9 @@ class ClaudeCodeTool(AITool):
         Returns:
             Result of the fix attempt
         """
-        precheck_failure = self._precheck(file_path)
-        if precheck_failure is not None:
-            return precheck_failure
+        return await self._guarded_fix(prompt, file_path)
 
-        return await self._invoke_guarded(prompt, file_path)
-
-    def _precheck(self, file_path: str) -> FixResult | None:
-        """Return a failure result if Claude is unavailable or the file is missing, else None."""
-        if not self.is_available():
-            return FixResult(
-                success=False,
-                error_message=CLAUDE_NOT_FOUND_MESSAGE,
-            )
-
-        # Verify file exists
-        if not Path(file_path).exists():
-            return FixResult(
-                success=False,
-                error_message=f"File not found: {file_path}",
-            )
-        return None
-
-    async def _invoke_guarded(self, prompt: str, file_path: str) -> FixResult:
-        """Invoke Claude, converting any exception into a failed FixResult."""
-        try:
-            result = await self._invoke_claude(prompt, file_path)
-        except Exception as e:
-            return FixResult(
-                success=False,
-                error_message=f"Error invoking Claude: {e}",
-            )
-        else:
-            return result
-
-    def _parse_modified_files(self, json_output: str, file_path: str) -> list[str]:
-        """Parse JSON output to extract modified files (delegates to :func:`parse_modified_files`)."""
-        return parse_modified_files(json_output, file_path)
-
-    async def _invoke_claude(
+    async def _invoke(
         self,
         prompt: str,
         file_path: str,
@@ -168,7 +136,7 @@ class ClaudeCodeTool(AITool):
             # Parse JSON response to extract information
             return FixResult(
                 success=True,
-                files_modified=self._parse_modified_files(result.stdout, file_path),
+                files_modified=parse_modified_files(result.stdout, file_path),
                 ai_response=result.stdout,
             )
         return FixResult(

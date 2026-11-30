@@ -2,10 +2,12 @@
 
 from abc import ABC, abstractmethod
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dotharness.vibe_heal.ai_tools.models import FixResult
+
 if TYPE_CHECKING:
-    from dotharness.vibe_heal.ai_tools.models import FixResult
     from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue, SonarQubeRule, SourceLine
 
 
@@ -58,7 +60,7 @@ class AITool(ABC):
         rule: "SonarQubeRule | None" = None,
         code_context: "list[SourceLine] | None" = None,
         external_docs: "list[str] | None" = None,
-    ) -> "FixResult":
+    ) -> FixResult:
         """Attempt to fix a SonarQube issue.
 
         Args:
@@ -77,7 +79,7 @@ class AITool(ABC):
         self,
         prompt: str,
         file_path: str,
-    ) -> "FixResult":
+    ) -> FixResult:
         """Attempt to fix code duplication.
 
         Args:
@@ -87,3 +89,37 @@ class AITool(ABC):
         Returns:
             Result of the fix attempt
         """
+
+    @property
+    def _display_name(self) -> str:
+        """Human-readable tool name used in error messages."""
+        return self.tool_type.display_name
+
+    @property
+    @abstractmethod
+    def _not_found_message(self) -> str:
+        """Message reported when the tool's CLI is not installed."""
+
+    @abstractmethod
+    async def _invoke(self, prompt: str, file_path: str) -> FixResult:
+        """Run the tool's CLI with the prompt and return the outcome."""
+
+    def _precheck(self, file_path: str) -> FixResult | None:
+        """Return a failure result if the tool is unavailable or the file is missing, else None."""
+        if not self.is_available():
+            return FixResult(success=False, error_message=self._not_found_message)
+
+        if not Path(file_path).exists():
+            return FixResult(success=False, error_message=f"File not found: {file_path}")
+        return None
+
+    async def _guarded_fix(self, prompt: str, file_path: str) -> FixResult:
+        """Precheck, then invoke the tool, converting any exception into a failed FixResult."""
+        precheck_failure = self._precheck(file_path)
+        if precheck_failure is not None:
+            return precheck_failure
+
+        try:
+            return await self._invoke(prompt, file_path)
+        except Exception as e:
+            return FixResult(success=False, error_message=f"Error invoking {self._display_name}: {e}")
