@@ -69,6 +69,9 @@ from dotharness.code_host.prompts import (
     HOST_RESOLVE_THREAD_CMD,
 )
 from dotharness.code_host.reference_gh import gh_argv
+
+# The underscore names are kept as extracted from this module so existing call sites and patch targets stay unchanged;
+# ``reference_parse`` is private to ``code_host`` and ``reference`` is its only importer.
 from dotharness.code_host.reference_parse import (
     _change_request,
     _commit_info,

@@ -35,13 +35,14 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
+def _try_parse_time(value: object) -> datetime | None:
+    """The timezone-aware ISO timestamp in ``value``, or None when it is not a parseable string."""
+    return _try_parse_time(value)
+
+
 def _parse_time(value: object) -> datetime:
-    if isinstance(value, str):
-        try:
-            return _aware(datetime.fromisoformat(value))
-        except ValueError:
-            pass
-    return datetime.fromtimestamp(0, tz=UTC)
+    parsed = _try_parse_time(value)
+    return parsed if parsed is not None else datetime.fromtimestamp(0, tz=UTC)
 
 
 def _parse_time_strict(value: object, what: str) -> datetime:
@@ -49,11 +50,9 @@ def _parse_time_strict(value: object, what: str) -> datetime:
 
     Used where a wrong timestamp would silently mislead a time-ordered decision (comments, commits).
     """
-    if isinstance(value, str):
-        try:
-            return _aware(datetime.fromisoformat(value))
-        except ValueError:
-            pass
+    parsed = _try_parse_time(value)
+    if parsed is not None:
+        return parsed
     msg = f"{what} has a missing or unparseable timestamp"
     raise CodeHostError(msg)
 
@@ -222,12 +221,7 @@ def _rest_comment(row: Mapping[str, Any]) -> Comment:
 
 def _parse_time_optional(value: object) -> datetime | None:
     """A timestamp, or None when absent, null or unparseable (the host does not report it)."""
-    if isinstance(value, str):
-        try:
-            return _aware(datetime.fromisoformat(value))
-        except ValueError:
-            return None
-    return None
+    return _try_parse_time(value)
 
 
 def _rest_reaction(row: Mapping[str, Any]) -> Reaction:
