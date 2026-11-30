@@ -336,6 +336,43 @@ def _parse_digest(raw: Any) -> DigestConfig:
     return DigestConfig() if template is None else DigestConfig(path_template=template)
 
 
+def _parse_project(raw: Any) -> ProjectConfig:
+    t = _table(
+        raw,
+        "project",
+        ("repo_dir", "workspace_dir", "brief_path_template", "base_branch", "repo_name"),
+    )
+    project = ProjectConfig(
+        repo_dir=_str(t, "project", "repo_dir"),
+        workspace_dir=_str(t, "project", "workspace_dir"),
+        brief_path_template=_str(t, "project", "brief_path_template"),
+        base_branch=_str(t, "project", "base_branch"),
+        repo_name=_str(t, "project", "repo_name"),
+    )
+    if project.repo_name is not None:
+        _resolve_repo_name(project.repo_name)  # fail at load time on an invalid slug
+    return project
+
+
+def _parse_agent(raw: Any) -> AgentConfig:
+    t = _table(raw, "agent", ("backend",))
+    return AgentConfig(backend=_choice(_str(t, "agent", "backend"), "agent", "backend", AGENT_BACKENDS))
+
+
+def _parse_knowledge(raw: Any) -> KnowledgeConfig:
+    t = _table(raw, "knowledge", ("sizing_file", "conventions_path"))
+    return KnowledgeConfig(
+        sizing_file=_str(t, "knowledge", "sizing_file"),
+        conventions_path=_str(t, "knowledge", "conventions_path"),
+    )
+
+
+def _parse_archive(raw: Any) -> ArchiveConfig:
+    t = _table(raw, "archive", ("dir",))
+    archive_dir = _str(t, "archive", "dir")
+    return ArchiveConfig() if archive_dir is None else ArchiveConfig(dir=archive_dir)
+
+
 def _parse(data: dict[str, Any]) -> SisyphusConfig:
     top = (
         "project",
@@ -356,60 +393,17 @@ def _parse(data: dict[str, Any]) -> SisyphusConfig:
     if "project" not in data:
         raise ConfigError("missing required [project] table")
 
-    t = _table(
-        data["project"],
-        "project",
-        ("repo_dir", "workspace_dir", "brief_path_template", "base_branch", "repo_name"),
-    )
-    project = ProjectConfig(
-        repo_dir=_str(t, "project", "repo_dir"),
-        workspace_dir=_str(t, "project", "workspace_dir"),
-        brief_path_template=_str(t, "project", "brief_path_template"),
-        base_branch=_str(t, "project", "base_branch"),
-        repo_name=_str(t, "project", "repo_name"),
-    )
-    if project.repo_name is not None:
-        _resolve_repo_name(project.repo_name)  # fail at load time on an invalid slug
-    source = _parse_source(data["source"]) if "source" in data else SourceConfig()
-
-    agent = AgentConfig()
-    if "agent" in data:
-        t = _table(data["agent"], "agent", ("backend",))
-        agent = AgentConfig(backend=_choice(_str(t, "agent", "backend"), "agent", "backend", AGENT_BACKENDS))
-
-    limits = _parse_limits(data["limits"]) if "limits" in data else LimitsConfig()
-    presentation = _parse_presentation(data["presentation"]) if "presentation" in data else PresentationConfig()
-
-    digest = _parse_digest(data["digest"]) if "digest" in data else DigestConfig()
-
-    knowledge = KnowledgeConfig()
-    if "knowledge" in data:
-        t = _table(data["knowledge"], "knowledge", ("sizing_file", "conventions_path"))
-        knowledge = KnowledgeConfig(
-            sizing_file=_str(t, "knowledge", "sizing_file"),
-            conventions_path=_str(t, "knowledge", "conventions_path"),
-        )
-
-    archive = ArchiveConfig()
-    if "archive" in data:
-        t = _table(data["archive"], "archive", ("dir",))
-        archive_dir = _str(t, "archive", "dir")
-        if archive_dir is not None:
-            archive = ArchiveConfig(dir=archive_dir)
-    refactor = _parse_refactor(data)
-    prework = _parse_prework(data)
-
     return SisyphusConfig(
-        project=project,
-        source=source,
-        agent=agent,
-        limits=limits,
-        presentation=presentation,
-        digest=digest,
-        knowledge=knowledge,
-        archive=archive,
-        refactor=refactor,
-        prework=prework,
+        project=_parse_project(data["project"]),
+        source=_parse_source(data["source"]) if "source" in data else SourceConfig(),
+        agent=_parse_agent(data["agent"]) if "agent" in data else AgentConfig(),
+        limits=_parse_limits(data["limits"]) if "limits" in data else LimitsConfig(),
+        presentation=_parse_presentation(data["presentation"]) if "presentation" in data else PresentationConfig(),
+        digest=_parse_digest(data["digest"]) if "digest" in data else DigestConfig(),
+        knowledge=_parse_knowledge(data["knowledge"]) if "knowledge" in data else KnowledgeConfig(),
+        archive=_parse_archive(data["archive"]) if "archive" in data else ArchiveConfig(),
+        refactor=_parse_refactor(data),
+        prework=_parse_prework(data),
     )
 
 
