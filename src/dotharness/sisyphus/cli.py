@@ -38,6 +38,16 @@ from dotharness.code_host.factory import HostSelection, create_code_host
 from dotharness.sisyphus.agent import Launcher, make_agent_runner
 from dotharness.sisyphus.archive import archive_item, check_archive_dir, resolve_archive_dir
 from dotharness.sisyphus.cleanup import PrInfo
+from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay importable from here)
+    BASE_SOURCE_CONFIG,
+    BASE_SOURCE_FALLBACK,
+    BASE_SOURCE_FLAG,
+    BASE_SOURCE_HOST,
+    DEFAULT_BASE_BRANCH,
+    _resolve_base,
+    _resume_command,
+    _resume_template,
+)
 from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
 from dotharness.sisyphus.config import uses_host_items as _uses_host_items
 from dotharness.sisyphus.digest import (
@@ -97,7 +107,6 @@ from dotharness.sisyphus.stoprecord import (
     build_abandoned_record,
     build_stop_record,
     clear_stop_record,
-    fill_resume_template,
     is_abandoned,
     read_stop_record,
     read_stop_text,
@@ -105,9 +114,6 @@ from dotharness.sisyphus.stoprecord import (
     write_stop_record,
     write_stop_text,
 )
-
-DEFAULT_BASE_BRANCH = "main"
-
 
 # ------------------------------------------------------------- real services
 
@@ -330,35 +336,6 @@ def _summarise(result: RunResult) -> str:
     if result.pr is not None:
         return f"{result.item}: draft PR #{result.pr.number} {result.pr.url}".rstrip()
     return f"{result.item}: done"
-
-
-def _resume_template(config_path: str | Path, base: str | None) -> str:
-    cmd = f"sisyphus resume {{item}} --config {shlex.quote(str(Path(config_path).resolve()))}"
-    return f"{cmd} --base {shlex.quote(base)}" if base else cmd
-
-
-def _resume_command(config_path: str | Path, item: str, base: str | None = None, *, again: bool = False) -> str:
-    return fill_resume_template(_resume_template(config_path, base), item, again=again)
-
-
-BASE_SOURCE_FLAG = "--base flag"
-BASE_SOURCE_CONFIG = "[project].base_branch"
-BASE_SOURCE_HOST = "host default branch"
-BASE_SOURCE_FALLBACK = "final fallback"
-
-
-def _resolve_base(flag: str | None, configured: str | None, default_branch: str | None) -> tuple[str, str]:
-    """The one resolver of the PR base: ``--base`` > ``[project].base_branch`` > host default > ``main``.
-
-    Returns the base and the name of the link that produced it.
-    """
-    if flag:
-        return flag, BASE_SOURCE_FLAG
-    if configured:
-        return configured, BASE_SOURCE_CONFIG
-    if default_branch:
-        return default_branch, BASE_SOURCE_HOST
-    return DEFAULT_BASE_BRANCH, BASE_SOURCE_FALLBACK
 
 
 async def _resolve_options(
