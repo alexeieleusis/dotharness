@@ -33,7 +33,12 @@ from dotharness.ai_backend import launch
 from dotharness.cli_common import fail
 from dotharness.code_host import Capability, CodeHost, ConfigurationError
 from dotharness.code_host.declarations import REMOVE_LABEL
-from dotharness.code_host.errors import AuthenticationError, CodeHostError, CodeHostTimeoutError, TokenCommandError
+from dotharness.code_host.errors import (
+    AuthenticationError,
+    CodeHostError,
+    CodeHostTimeoutError,
+    TokenCommandError,
+)
 from dotharness.code_host.factory import HostSelection, create_code_host
 from dotharness.sisyphus.agent import Launcher, make_agent_runner
 from dotharness.sisyphus.archive import archive_item, check_archive_dir, resolve_archive_dir
@@ -195,9 +200,10 @@ class Services:
     """Everything ``run`` and ``intake`` touch outside the process. Tests build fakes of these."""
 
     tracker: TrackerClient
-    lookup: PullRequestLookup
-    pr_client: PullRequestClient
     agent_runner: AgentRunner
+    # `None` for both means no code host (`[project] code_host = false`): no PR lookup and no PR client.
+    lookup: PullRequestLookup | None = None
+    pr_client: PullRequestClient | None = None
     subprocess_runner: SubprocessRunner = default_subprocess_runner
     clock: Callable[[], float] = time.monotonic
     lock_dir: Path | None = None
@@ -251,25 +257,42 @@ def _resolve_label_remover(
     return HostLabelRemover(repo)
 
 
+def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
+    if config.agent.backend:
+        return make_agent_runner(config.agent.backend, repo_dir, timeout_minutes=config.limits.max_run_minutes)
+    return _no_backend
+
+
+def _non_host_tracker(work_item: WorkItemSource | None) -> TrackerClient | None:
+    """The Linear or file tracker for ``work_item``, or ``None`` when the items are host-backed (or unconfigured)."""
+    if work_item is not None and work_item.kind == "linear":
+        return LinearTracker(os.environ.get("LINEAR_API_KEY", ""))
+    if work_item is not None and work_item.kind == "file":
+        return FileTracker()
+    return None
+
+
+def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
+    """``code_host = false``: Linear or file tracker and the agent runner; no host call of any kind."""
+    tracker = _non_host_tracker(config.source.work_item)
+    if tracker is None:  # config load rejects this combination; guard against hand-built configs
+        raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
+    return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
+
+
 def default_services(config: SisyphusConfig) -> Services:
     """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``."""
     repo_dir = Path(config.project.repo_dir or ".").expanduser()
+    if config.project.no_code_host:
+        return _host_free_services(config, repo_dir)
     host, _token = create_host(config, repo_dir)
     work_item = config.source.work_item
     _require_work_items(host, work_item)
     repo = HostRepository(host)
     label_remover = _resolve_label_remover(host, work_item, repo)
-    if work_item is not None and work_item.kind == "linear":
-        tracker: TrackerClient = LinearTracker(os.environ.get("LINEAR_API_KEY", ""))
-    elif work_item is not None and work_item.kind == "file":
-        tracker = FileTracker()
-    else:  # host-backed: exactly when _uses_host_items(work_item)
-        tracker = HostIssueTracker(repo)
-    runner = (
-        make_agent_runner(config.agent.backend, repo_dir, timeout_minutes=config.limits.max_run_minutes)
-        if config.agent.backend
-        else _no_backend
-    )
+    # host-backed exactly when _uses_host_items(work_item)
+    tracker = _non_host_tracker(work_item) or HostIssueTracker(repo)
+    runner = _make_runner(config, repo_dir)
 
     async def repo_info() -> str | None:
         """The repository default branch, or ``None`` if it cannot be read (policy: Repository failure degrades)."""
@@ -310,8 +333,11 @@ def _require(config: SisyphusConfig, *keys: str) -> None:
 
 
 def _services(factory: ServicesFactory | None, config: SisyphusConfig) -> Services:
+    """Build services (an injected factory is called as-is)."""
     try:
-        return (factory or default_services)(config)
+        if factory is not None:
+            return factory(config)
+        return default_services(config)
     except (ConfigError, PickError, ConfigurationError) as exc:
         fail(f"config error: {exc}")
 

@@ -37,7 +37,7 @@ sisyphus archive --config <file>
      whose front matter is invalid (see "Ticket files and the producer") is skipped with a one-line note on
      stderr. Finished ticket files stay in place: they are skipped because the item has a run record, not
      because the file is removed.
-5. Runs each item through the orchestrator (intake, plan, prework, build, refactor, push, open PR) and
+5. Runs each item through the orchestrator (intake, plan, prework, build, refactor, push, open PR; with `[project] code_host = false` the open-PR stage is skipped, see [No code host](#no-code-host)) and
    stops at the first checkpoint (C1..C8). Before starting each further item it checks `max_run_minutes`. Once
    exceeded it starts nothing else and notes it under "Limits hit" (exit 0).
    An item is finished when its draft PR is open: "draft PR open, handed to the human". Nothing runs after
@@ -340,7 +340,9 @@ What it does, in order:
    and it does not carry a closing keyword. Sisyphus does nothing else to it: no label, no reviewer request, no
    ready-for-review, no merge. The pre-work PR body does not link to the feature PR. If a PR for the branch is
    already open it is reused, so a re-run opens no second one. With no commits nothing is pushed and no PR opens.
-   A failing push or host call stops at C8.
+   A failing push or host call stops at C8. With `[project] code_host = false` the branch is still pushed and still
+   becomes the stored base, but no PR is opened: the step adds the digest note `no code host configured: pull request skipped`
+   (the same single note covers the feature PR). A failing push still stops at C8.
 
 ### Stacked feature PR
 
@@ -349,7 +351,8 @@ branch is then cut from `origin/<item-branch>-prework`, and the build, the refac
 phase list and the feature PR all use that branch as their base. The feature PR is opened against the pre-work
 branch and its body gains one line, `Stacked on the pre-work PR: <link>`. With no pre-work commits the base stays
 the resolved base (`--base`, then `[project].base_branch`, then the host default branch, then `main`) and the
-body has no such line.
+body has no such line. With no code host the pre-work branch is still pushed and still stored as the base, so the feature
+branch is stacked on it as above; there is no PR, so the body line does not exist.
 
 The push guard still protects the resolved base and the default branch, never the pre-work branch. A resume uses
 the stored effective base, not a freshly resolved one. When the `prework` stage runs again it clears the stored base
@@ -384,6 +387,27 @@ is clean is not given to the agent again, and the gate and the PR step run once 
 and the effective base in the run record carries the stack into the build. `sisyphus resume REF --config F
 --reset-retries` at a stopped prework gives that stage a fresh budget of 3. To force a fresh agent pass for a group,
 delete its `prework-<set>.md` file, as for the refactor stage.
+
+## No code host
+
+Set `[project] code_host = false` (see [Configuration](configuration.md#project)) when the project has no code
+host Sisyphus can talk to. The run then makes no code-host call. Intake, plan, pre-work, build, refactor and push run
+as usual, and the work item comes from Linear or ticket files.
+
+- **Open-PR stage.** It still validates the gate configuration and runs the gate plan, then completes. It does not
+  look for or open a PR and does not stop at C8. The digest gets one line under deviations:
+  `no code host configured: pull request skipped`. The line appears once per item, even across a resume.
+- **Gate.** A failing gate is still recorded (`gate failed`) and the run still completes. No gate record file is
+  written, because there is no PR number to key it by.
+- **Pre-work PR step.** The pre-work branch is pushed and stored as the base; no PR opens. A failing push still
+  stops at C8.
+- **Done entry.** The finished item is listed under Done as `<item>: no pull request (no code host)`. This is not the
+  same entry as `<item>: local branch removed`. `sisyphus status` treats the item as finished, as for an item with a PR.
+  No PR number is stored, so `status --check-prs` has nothing to look up.
+- **Branch cleanup.** It runs as before. The two git proofs still apply. The merged-PR proof has no host to ask, so a
+  branch that only that proof could delete is kept.
+
+An `origin` that accepts pushes is still required.
 
 ## Refactor stage: input files and known limits
 

@@ -20,6 +20,7 @@ from dotharness.code_host.errors import (
     CodeHostTimeoutError,
     ConfigurationError,
     NoChangeRequestError,
+    RepositoryNotDetectedError,
     TokenCommandError,
     UnsupportedCapabilityError,
 )
@@ -326,8 +327,10 @@ class TestRepositoryCurrent:
 
     async def test_raises_when_undetectable(self, mocker) -> None:
         _stub(mocker, lambda cmd, kw: RunResult(1, "", ""))
-        with pytest.raises(CodeHostError, match="Could not detect GitHub owner/repo"):
+        with pytest.raises(RepositoryNotDetectedError, match="Could not detect GitHub owner/repo") as info:
             await _host().repository.current()
+        assert isinstance(info.value, CodeHostError)
+        assert not isinstance(info.value, ConfigurationError)  # callers catching ConfigurationError must not see it
 
     async def test_raises_when_remote_is_not_github(self, mocker) -> None:
         def handler(cmd, kw):

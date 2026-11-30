@@ -616,3 +616,50 @@ def test_prework_absent_defaults_enabled(tmp_path: Path) -> None:
     cfg = load_config(write(tmp_path, MIN))
     assert cfg.prework.enabled is True
     assert PreworkConfig.__dataclass_params__.frozen
+
+
+def test_code_host_absent_and_true_mean_a_code_host(tmp_path: Path) -> None:
+    for text in (MIN, "[project]\ncode_host = true\n"):
+        project = load_config(write(tmp_path, text)).project
+        assert project.no_code_host is False
+    assert load_config(write(tmp_path, MIN)).project.code_host is None
+    assert load_config(write(tmp_path, "[project]\ncode_host = true\n")).project.code_host is True
+
+
+@pytest.mark.parametrize("tracker", ["linear", "file"])
+def test_code_host_false_valid_with_non_host_tracker(tmp_path: Path, tracker: str) -> None:
+    extra = 'dir = "d"\n' if tracker == "file" else ""
+    text = f'[project]\ncode_host = false\n[source.work_item]\nkind = "{tracker}"\n{extra}'
+    project = load_config(write(tmp_path, text)).project
+    assert project.code_host is False
+    assert project.no_code_host is True
+
+
+def test_code_host_false_without_work_item_is_an_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"\[project\] code_host = false.*\[source\.work_item\].*absent"):
+        load_config(write(tmp_path, "[project]\ncode_host = false\n"))
+
+
+@pytest.mark.parametrize("kind", ["host", "github"])
+def test_code_host_false_with_host_backed_tracker_is_an_error(tmp_path: Path, kind: str) -> None:
+    text = f'[project]\ncode_host = false\n[source.work_item]\nkind = "{kind}"\n'
+    with pytest.raises(ConfigError, match=rf'\[project\] code_host = false.*\[source\.work_item\].*kind = "{kind}"'):
+        load_config(write(tmp_path, text))
+
+
+def test_code_host_false_with_source_host_is_an_error(tmp_path: Path) -> None:
+    text = '[project]\ncode_host = false\n[source.work_item]\nkind = "linear"\n[source.host]\ntoken_cmd = "x"\n'
+    with pytest.raises(ConfigError, match=r"\[project\] code_host = false.*\[source\.host\]"):
+        load_config(write(tmp_path, text))
+
+
+def test_code_host_must_be_boolean(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"code_host"):
+        load_config(write(tmp_path, '[project]\ncode_host = "no"\n'))
+
+
+def test_source_host_name_none_is_an_ordinary_name(tmp_path: Path) -> None:
+    cfg = load_config(write(tmp_path, MIN + '[source.host]\nname = "none"\n'))
+    assert cfg.source.host is not None
+    assert cfg.source.host.name == "none"
+    assert cfg.project.no_code_host is False

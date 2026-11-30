@@ -152,6 +152,7 @@ class World:
         self.source: WorkItemSource | None = None
         self.label_calls: list[tuple[int, str]] = []
         self.label_error: Exception | None = None
+        self.no_host = False  # no code host: pr_client=None, every host call and every `gh` argv is a failure
         self.no_label_remover = False  # pass label_remover=None (host cannot remove a label)
         # config
         self.limits = LimitsConfig()
@@ -235,6 +236,8 @@ class World:
         if a[0] == "make":
             self.events.append(f"gate:{' '.join(a)}@{cwd.name if cwd else None}")
             return CommandResult(self.gate_rc, "", "gate failed" if self.gate_rc else "")
+        if a[0] == "gh":
+            raise AssertionError(f"gh must not run without a code host: {a}")
         raise AssertionError(f"unexpected command {a}")
 
     def _git(self, a: list[str]) -> CommandResult:  # noqa: C901
@@ -250,7 +253,9 @@ class World:
         if sub == "rev-parse" and len(a) == 2 and a[1].startswith("origin/"):
             return CommandResult(0, f"{self.origin_heads[a[1][7:]]}\n")
         if sub == "rev-parse" and a[1] == "--verify":
-            present = self.branch_exists or (self.branch_present_after_pr and self.existing_pr is not None)
+            present = self.branch_exists or (
+                self.branch_present_after_pr and (self.existing_pr is not None or (self.no_host and self._pushed()))
+            )
             return CommandResult(0 if present else 1)
         if sub == "rev-parse" and a[1].startswith("refs/heads/"):
             return CommandResult(0, f"{SHA1}\n")
@@ -290,7 +295,8 @@ class World:
         if sub == "ls-remote":
             return CommandResult(0, f"{SHA1}\trefs/heads/{a[-1]}\n" if self.remote_exists else "")
         if sub == "merge-base":
-            return CommandResult(self.ancestor_rc if self.existing_pr is None else self.ancestor_rc_after_pr)
+            after_pr = self.existing_pr is not None or (self.no_host and self._pushed())
+            return CommandResult(self.ancestor_rc_after_pr if after_pr else self.ancestor_rc)
         if sub == "push":
             self.events.append(f"git {' '.join(a)}")
             return CommandResult(self.push_rc, "", "denied" if self.push_rc else "")
@@ -309,18 +315,24 @@ class World:
             return CommandResult(self.ff_rc)
         raise AssertionError(f"unexpected git {a}")
 
+    def _pushed(self) -> bool:
+        return any(e.startswith("git push") for e in self.events)
+
     async def find_pr(self, branch: str) -> PullRequest | None:
+        assert not self.no_host, "find_pr called without a code host"
         self.find_calls += 1
         self.events.append("find_pr")
         return self.existing_pr
 
     async def pr_state(self, ref: str) -> PrInfo | None:
+        assert not self.no_host, "pr_state called without a code host"
         self.pr_state_refs.append(ref)
         if self.pr_state_error:
             raise self.pr_state_error
         return self.pr_info
 
     async def open_pr(self, branch: str, base: str, title: str, body: str) -> PullRequest:
+        assert not self.no_host, "open_pr called without a code host"
         self.events.append("open_pr")
         if self.client_error:
             raise self.client_error
@@ -343,7 +355,7 @@ class World:
             lock_held=lock_held,
             agent_runner=self.agent,
             subprocess_runner=self.shell,
-            pr_client=self,
+            pr_client=None if self.no_host else self,
             label_remover=None if self.no_label_remover else self,
             clock=self.clock,
             today=TODAY,
@@ -2824,3 +2836,110 @@ async def test_bad_scope_ends_the_run_with_an_error_stop_record_and_no_agent_for
     assert stop is not None
     assert stop.checkpoint is None
     assert "prework" in stop.detail
+
+
+# ------------------------------------------------------------ no code host (pull request steps skipped)
+
+NO_HOST_NOTE = "no code host configured: pull request skipped"
+
+
+async def test_no_host_run_completes_with_one_note_and_no_pr_state(world: World) -> None:
+    world.no_host = True
+    result = await world.run()
+    assert result.completed
+    assert result.pr is None
+    assert result.stages_run[-1] == "open-pr"
+    assert world.find_calls == 0
+    assert world.opened == []
+    rec = RunRecord.open(world.tmp / "ws", ITEM)
+    assert rec.checkpoint is None
+    assert orchestrator.PR_NUMBER_KEY not in rec.retries
+    digest = world.digest_text()
+    assert digest.count(NO_HOST_NOTE) == 1
+    assert f"{ITEM}: no pull request (no code host)" in digest
+    assert "draft PR" not in digest
+    assert "local branch removed" not in digest
+
+
+async def test_no_host_gate_still_runs_but_writes_no_gate_record(world: World) -> None:
+    world.no_host = True
+    await world.run()
+    assert [e for e in world.events if e.startswith("gate")] == ["gate:make check@pkg", "gate:make test@pkg"]
+    assert _gate_record_paths() == []
+    assert "gate passed" in world.digest_text()
+
+
+async def test_no_host_gate_failure_is_still_a_recorded_failure(world: World) -> None:
+    world.no_host = True
+    world.gate_rc = 1
+    result = await world.run()
+    assert result.completed
+    rec = RunRecord.open(world.tmp / "ws", ITEM)
+    assert rec.retries.get(orchestrator.GATE_FAILED_KEY) == 1
+    digest = world.digest_text()
+    assert "gate failed" in digest
+    assert digest.count(NO_HOST_NOTE) == 1
+    assert _gate_record_paths() == []
+
+
+async def test_no_host_gate_not_run_note_has_no_pr_number(world: World) -> None:
+    world.no_host = True
+    world.changed = ""
+    await world.run()
+    digest = world.digest_text()
+    assert "gate not run" in digest
+    assert "PR #" not in digest
+
+
+async def test_no_host_invalid_gate_config_still_fails_before_the_skip(world: World) -> None:
+    world.no_host = True
+    (world.repo / ".spec-prism-flow.toml").write_text('[build]\ncommands = ["make check"]\n[[build.gate]]\nbogus = 1\n')
+    with pytest.raises(OrchestratorError):
+        await world.run()
+
+
+async def test_no_host_note_is_never_repeated_across_a_resume(world: World) -> None:
+    world.no_host = True
+    await world.run()
+    await world.run()
+    assert world.digest_text().count(NO_HOST_NOTE) <= 1
+
+
+async def test_no_host_status_check_prs_sees_no_pr_number(world: World) -> None:
+    from dotharness.sisyphus.cli import _pr_closed
+
+    world.no_host = True
+    await world.run()
+    rec = RunRecord.open(world.tmp / "ws", ITEM)
+
+    async def boom(number: int) -> str:
+        raise AssertionError("no lookup without a PR number")
+
+    assert await _pr_closed(rec, None, boom) is False
+
+
+async def test_no_host_cleanup_deletes_the_branch_when_git_proves_the_merge(world: World) -> None:
+    world.no_host = True
+    _cleanup_ready(world)  # proof (1) is git only: the pushed head is an ancestor of origin/<branch>
+    result = await world.run()
+    assert result.completed
+    assert ["branch", "-d", branch_name(ITEM)] in world.branch_cmds
+    digest = world.digest_text()
+    assert f"{ITEM}: no pull request (no code host)" in digest
+
+
+async def test_no_host_cleanup_keeps_branch_when_only_a_pr_lookup_could_prove_it(world: World) -> None:
+    world.no_host = True
+    world.ancestor_rc_after_pr = 1  # proofs 1 and 2 fail; proof 3 needs a lookup, which does not exist
+    _cleanup_ready(world)
+    result = await world.run()
+    assert result.completed
+    assert not any(c[:2] == ["branch", "-d"] for c in world.branch_cmds)
+    assert world.pr_state_refs == []
+
+
+async def test_no_host_push_failure_still_stops_at_c8(world: World) -> None:
+    world.no_host = True
+    world.push_rc = 1
+    result = await world.run()
+    _assert_stop(world, result, Checkpoint.C8)

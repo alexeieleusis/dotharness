@@ -37,6 +37,7 @@ default is listed.
 | `workspace_dir` | string | none |
 | `brief_path_template` | string | none |
 | `base_branch` | string | none (the repository default branch, else `main`) |
+| `code_host` | bool | absent (a code host is used) |
 
 `base_branch` is the PR base branch, also the branch the intake clone starts from. Precedence: `sisyphus run --base <branch>`,
 then `[project].base_branch`, then the repository default branch as the code host declares it, then `main` (the
@@ -51,6 +52,14 @@ another unmerged branch).
 The key is per tool. `pr_review` has `[repo].base_branch` and `vibe_heal` has `DOTHARNESS_BASE_BRANCH`; they are
 not shared. For a repository that uses several tools, set the same short name (for example `develop`, not
 `origin/develop`) in each. A mismatch is not detected.
+
+`code_host = false` declares that the project has no code host. Sisyphus then builds no host client and
+makes no code-host call. The open-PR stage and the pre-work PR step are skipped, with one digest line:
+`no code host configured: pull request skipped`. An absent key or `true` keeps the host. The key needs a tracker that
+does not live on the host (`kind = "linear"` or `"file"`): `kind = "host"` or `"github"`, or no `[source.work_item]`,
+is a config error, and so is a `[source.host]` table next to `code_host = false` (it would configure a host that is
+never used). Pushing to `origin` still works as before: an `origin` that accepts pushes remains a precondition. See
+[No code host](usage.md#no-code-host).
 
 In `brief_path_template`, `<item-id>` is the folded stem of the work-item reference: the reference is
 ASCII-lower-cased and escaped, substituted as `template.replace("<item-id>", encode_item(item))`. For example
@@ -114,7 +123,7 @@ declare one of them. The table shows what Sisyphus does at each call site.
 |---|---|---|---|
 | `pick_items` candidate listing and linked/open-PR check (`host` kind, or its alias `github`) | WorkItems | stop | design (DEC-22) |
 | Label removal (finish and `abandon`) | WorkItems | warn (digest note or one stderr line, never a stop) | design (DEC-22) |
-| `find_pr`, `open_pr` in the open-PR stage | ChangeRequests | stop (a host error is a C8 stop) | inferred |
+| `find_pr`, `open_pr` in the open-PR stage | ChangeRequests | stop (a host error is a C8 stop); with `[project] code_host = false` the stage is skipped and no host call is made | inferred |
 | `pr_state` in branch cleanup | ChangeRequests | degrade (a failed lookup keeps the branch with a note) | inferred |
 | `status --check-prs` state lookup | ChangeRequests | warn (one `warning:` line to stderr, item shown) | inferred |
 | default-branch lookup for intake | Repository | degrade (any failure returns `None`) | inferred |

@@ -76,11 +76,14 @@ def G(name: str, files: tuple[str, ...] = ("a.py",), tests: tuple[str, ...] = ()
 
 
 class Env:
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, no_host: bool = False) -> None:
         self.world = World(tmp_path)
+        self.world.no_host = no_host
         w = self.world
         self.fake = Fake()
-        self.run = orchestrator._Run(ITEM, w.config(), w.options(), w.agent, self.fake, w, w.clock, w)
+        self.run = orchestrator._Run(
+            ITEM, w.config(), w.options(), w.agent, self.fake, None if no_host else w, w.clock, w
+        )
         self.groups: list[StackGroup] = []
         self.agent_calls: list[dict[str, Any]] = []
         self.on_agent: Callable[[str], None] = lambda s: None
@@ -478,4 +481,44 @@ async def test_push_failure_stops_at_c8_without_a_pr_or_a_stored_base(env: Env) 
     stop = await _stop(env)
     assert stop.checkpoint is Checkpoint.C8
     assert env.world.opened == []
+    assert env.run.rec.base_branch is None
+
+
+# ------------------------------------------------------------ no code host
+
+
+async def test_no_host_pushes_stores_the_base_and_notes_once_without_a_pr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path, monkeypatch, no_host=True)
+    env.groups = [G("generic")]
+    env.fake.commits = 1
+    await env.run.stage_prework()
+    await env.run.stage_prework()
+    assert ("git", "push", "origin", env.run.prework_branch) in env.fake.calls
+    assert env.run.prework_pr is None
+    assert env.run.rec.base_branch == env.run.prework_branch
+    assert env.run.notes.count(orchestrator.NO_CODE_HOST_NOTE) == 1
+    assert env.world.find_calls == 0
+    assert env.world.opened == []
+
+
+async def test_no_host_push_failure_still_stops_at_c8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = Env(tmp_path, monkeypatch, no_host=True)
+    env.groups = [G("generic")]
+    env.fake.commits = 1
+    env.fake.push_rc = 1
+    stop = await _stop(env)
+    assert stop.checkpoint is Checkpoint.C8
+    assert env.run.rec.base_branch is None
+
+
+async def test_no_host_no_commits_makes_no_push_no_note_and_keeps_the_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = Env(tmp_path, monkeypatch, no_host=True)
+    env.groups = [G("generic")]
+    await env.run.stage_prework()
+    assert not [c for c in env.fake.calls if c[:2] == ("git", "push")]
+    assert env.run.notes.count(orchestrator.NO_CODE_HOST_NOTE) == 0
     assert env.run.rec.base_branch is None

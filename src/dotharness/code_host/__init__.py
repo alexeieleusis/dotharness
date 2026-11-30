@@ -15,6 +15,7 @@ from dotharness.code_host.errors import (
     CodeHostTimeoutError,
     ConfigurationError,
     NoChangeRequestError,
+    RepositoryNotDetectedError,
     TokenCommandError,
     UnsupportedCapabilityError,
 )
@@ -84,6 +85,7 @@ __all__ = [
     "NoChangeRequestError",
     "OperationTimeouts",
     "Repository",
+    "RepositoryNotDetectedError",
     "RepositoryRef",
     "Review",
     "ReviewDecision",

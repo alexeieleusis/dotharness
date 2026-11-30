@@ -34,6 +34,7 @@ from dotharness.code_host.errors import (
     CodeHostTimeoutError,
     ConfigurationError,
     NoChangeRequestError,
+    RepositoryNotDetectedError,
     TokenCommandError,
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
@@ -580,7 +581,7 @@ class _Repository:
                 return RepositoryRef(owner_repo)
 
         msg = "Could not detect GitHub owner/repo"
-        raise CodeHostError(msg)
+        raise RepositoryNotDetectedError(msg)
 
     async def resolve(self, identity: str) -> RepositoryRef:  # NOSONAR python:S7503 - implements an async protocol
         """Identity is ``owner/repo``. Raises ConfigurationError for any other shape. Runs no command."""
