@@ -23,7 +23,8 @@ def _toml_key(key: str) -> str:
 
 
 def _toml_string(value: str) -> str:
-    return json.dumps(value).replace("\x7f", "\\u007f")  # a JSON string is a valid TOML basic string
+    # ensure_ascii=False keeps non-BMP characters raw: JSON would emit UTF-16 surrogate pairs, which TOML rejects
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _toml_value(value: object) -> str:
