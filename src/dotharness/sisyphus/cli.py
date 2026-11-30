@@ -724,7 +724,7 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir", "brief_path_template")
     assert config.project.repo_dir and config.project.workspace_dir  # noqa: S101
-    services = _services(factory, config)
+    services = _services(factory, config, check_repository=True)
     if not config.agent.backend and factory is None:
         fail("config error: [agent] backend is not set")
     try:
