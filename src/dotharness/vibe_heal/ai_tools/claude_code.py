@@ -66,32 +66,14 @@ class ClaudeCodeTool(AITool):
         # Import here to avoid circular dependency
         from dotharness.vibe_heal.ai_tools.prompts import create_fix_prompt
 
-        if not self.is_available():
-            return FixResult(
-                success=False,
-                error_message=CLAUDE_NOT_FOUND_MESSAGE,
-            )
-
-        # Verify file exists
-        if not Path(file_path).exists():
-            return FixResult(
-                success=False,
-                error_message=f"File not found: {file_path}",
-            )
+        precheck_failure = self._precheck(file_path)
+        if precheck_failure is not None:
+            return precheck_failure
 
         # Create prompt with enriched context
         prompt = create_fix_prompt(issue, file_path, rule=rule, code_context=code_context, external_docs=external_docs)
 
-        # Invoke Claude
-        try:
-            result = await self._invoke_claude(prompt, file_path)
-        except Exception as e:
-            return FixResult(
-                success=False,
-                error_message=f"Error invoking Claude: {e}",
-            )
-        else:
-            return result
+        return await self._invoke_guarded(prompt, file_path)
 
     async def fix_duplication(
         self,
@@ -107,6 +89,14 @@ class ClaudeCodeTool(AITool):
         Returns:
             Result of the fix attempt
         """
+        precheck_failure = self._precheck(file_path)
+        if precheck_failure is not None:
+            return precheck_failure
+
+        return await self._invoke_guarded(prompt, file_path)
+
+    def _precheck(self, file_path: str) -> FixResult | None:
+        """Return a failure result if Claude is unavailable or the file is missing, else None."""
         if not self.is_available():
             return FixResult(
                 success=False,
@@ -119,8 +109,10 @@ class ClaudeCodeTool(AITool):
                 success=False,
                 error_message=f"File not found: {file_path}",
             )
+        return None
 
-        # Invoke Claude with the duplication prompt
+    async def _invoke_guarded(self, prompt: str, file_path: str) -> FixResult:
+        """Invoke Claude, converting any exception into a failed FixResult."""
         try:
             result = await self._invoke_claude(prompt, file_path)
         except Exception as e:
@@ -130,6 +122,10 @@ class ClaudeCodeTool(AITool):
             )
         else:
             return result
+
+    def _parse_modified_files(self, json_output: str, file_path: str) -> list[str]:
+        """Parse JSON output to extract modified files (delegates to :func:`parse_modified_files`)."""
+        return parse_modified_files(json_output, file_path)
 
     async def _invoke_claude(
         self,
@@ -181,75 +177,78 @@ class ClaudeCodeTool(AITool):
             ai_response=result.stdout,
         )
 
-    def _parse_modified_files(self, json_output: str, file_path: str) -> list[str]:
-        """Parse JSON output to extract modified files.
 
-        Args:
-            json_output: JSON output from Claude CLI
-            file_path: The file we asked Claude to fix
+def parse_modified_files(json_output: str, file_path: str) -> list[str]:
+    """Parse JSON output to extract modified files.
 
-        Returns:
-            List of modified file paths
-        """
-        try:
-            data = json.loads(json_output)
-        except json.JSONDecodeError:
-            # If JSON parsing fails, assume the file was modified
-            return [file_path]
+    Args:
+        json_output: JSON output from Claude CLI
+        file_path: The file we asked Claude to fix
 
-        # Extract modified files from tool uses
-        modified_files = self._extract_modified_files_from_data(data)
-
-        # If we found specific modified files, return them
-        if modified_files:
-            return list(modified_files)
-
-        # Otherwise, assume the target file was modified if JSON was valid
+    Returns:
+        List of modified file paths
+    """
+    try:
+        data = json.loads(json_output)
+    except json.JSONDecodeError:
+        # If JSON parsing fails, assume the file was modified
         return [file_path]
 
-    def _extract_modified_files_from_data(self, data: dict | list) -> set[str]:
-        """Extract modified files from Claude CLI JSON data.
+    # Extract modified files from tool uses
+    modified_files = extract_modified_files_from_data(data)
 
-        Args:
-            data: Parsed JSON data from Claude CLI
+    # If we found specific modified files, return them
+    if modified_files:
+        return list(modified_files)
 
-        Returns:
-            Set of modified file paths
-        """
-        modified_files: set[str] = set()
+    # Otherwise, assume the target file was modified if JSON was valid
+    return [file_path]
 
-        if not isinstance(data, dict):
-            return modified_files
 
-        # Check for 'toolUses' or similar fields that indicate Edit/Write operations
-        tool_uses = data.get("toolUses", [])
-        for tool_use in tool_uses:
-            file_path = self._extract_file_path_from_tool_use(tool_use)
-            if file_path:
-                modified_files.add(file_path)
+def extract_modified_files_from_data(data: dict | list) -> set[str]:
+    """Extract modified files from Claude CLI JSON data.
 
+    Args:
+        data: Parsed JSON data from Claude CLI
+
+    Returns:
+        Set of modified file paths
+    """
+    modified_files: set[str] = set()
+
+    if not isinstance(data, dict):
         return modified_files
 
-    def _extract_file_path_from_tool_use(self, tool_use: dict | list) -> str | None:
-        """Extract file path from a tool use entry.
+    # Check for 'toolUses' or similar fields that indicate Edit/Write operations
+    tool_uses = data.get("toolUses", [])
+    for tool_use in tool_uses:
+        file_path = extract_file_path_from_tool_use(tool_use)
+        if file_path:
+            modified_files.add(file_path)
 
-        Args:
-            tool_use: Tool use dictionary
+    return modified_files
 
-        Returns:
-            File path if found, None otherwise
-        """
-        if not isinstance(tool_use, dict):
-            return None
 
-        tool_name = tool_use.get("name", "")
-        # Edit and Write tools modify files
-        if tool_name not in ("Edit", "Write"):
-            return None
+def extract_file_path_from_tool_use(tool_use: dict | list) -> str | None:
+    """Extract file path from a tool use entry.
 
-        # Extract file_path parameter if present
-        params = tool_use.get("parameters", {})
-        if isinstance(params, dict) and "file_path" in params:
-            return cast(str, params["file_path"])
+    Args:
+        tool_use: Tool use dictionary
 
+    Returns:
+        File path if found, None otherwise
+    """
+    if not isinstance(tool_use, dict):
         return None
+
+    tool_name = tool_use.get("name", "")
+    # Edit and Write tools modify files
+    if tool_name not in ("Edit", "Write"):
+        return None
+
+    # Extract file_path parameter if present
+    params = tool_use.get("parameters", {})
+    if isinstance(params, dict) and "file_path" in params:
+        return cast(str, params["file_path"])
+
+    return None
