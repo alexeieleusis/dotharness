@@ -201,9 +201,10 @@ class Services:
     """Everything ``run`` and ``intake`` touch outside the process. Tests build fakes of these."""
 
     tracker: TrackerClient
-    lookup: PullRequestLookup
-    pr_client: PullRequestClient
     agent_runner: AgentRunner
+    # `None` for both means no code host (`[project] code_host = false`): no PR lookup and no PR client.
+    lookup: PullRequestLookup | None = None
+    pr_client: PullRequestClient | None = None
     subprocess_runner: SubprocessRunner = default_subprocess_runner
     clock: Callable[[], float] = time.monotonic
     lock_dir: Path | None = None
@@ -284,9 +285,29 @@ def _check_repository_resolves(repo: HostRepository) -> None:
         return
 
 
+def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
+    if config.agent.backend:
+        return make_agent_runner(config.agent.backend, repo_dir, timeout_minutes=config.limits.max_run_minutes)
+    return _no_backend
+
+
+def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
+    """``code_host = false``: Linear or file tracker and the agent runner; no host call of any kind."""
+    work_item = config.source.work_item
+    if work_item is not None and work_item.kind == "linear":
+        tracker: TrackerClient = LinearTracker(os.environ.get("LINEAR_API_KEY", ""))
+    elif work_item is not None and work_item.kind == "file":
+        tracker = FileTracker()
+    else:  # config load rejects this combination; guard against hand-built configs
+        raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
+    return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
+
+
 def default_services(config: SisyphusConfig) -> Services:
     """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``."""
     repo_dir = Path(config.project.repo_dir or ".").expanduser()
+    if config.project.no_code_host:
+        return _host_free_services(config, repo_dir)
     host, _token = create_host(config, repo_dir)
     work_item = config.source.work_item
     _require_work_items(host, work_item)
@@ -298,11 +319,7 @@ def default_services(config: SisyphusConfig) -> Services:
         tracker = FileTracker()
     else:  # host-backed: exactly when _uses_host_items(work_item)
         tracker = HostIssueTracker(repo)
-    runner = (
-        make_agent_runner(config.agent.backend, repo_dir, timeout_minutes=config.limits.max_run_minutes)
-        if config.agent.backend
-        else _no_backend
-    )
+    runner = _make_runner(config, repo_dir)
 
     _check_repository_resolves(repo)  # after the tracker and runner, so their configuration errors come first
 
@@ -484,6 +501,8 @@ async def _run_one(
     cand: Candidate, config: SisyphusConfig, services: Services, options: OrchestratorOptions, state: _RunState
 ) -> None:
     assert config.project.workspace_dir  # noqa: S101
+    # Phase 03 teaches the run to skip the PR stage when there is no code host.
+    assert services.pr_client is not None  # noqa: S101
     try:
         result = await run_item(
             cand.ref,

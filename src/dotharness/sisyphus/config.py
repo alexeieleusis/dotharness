@@ -43,6 +43,13 @@ class ProjectConfig:
     brief_path_template: str | None = None
     base_branch: str | None = None
     repo_name: str | None = None
+    # `false` declares "no code host"; `None` and `true` both mean a code host is used.
+    code_host: bool | None = None
+
+    @property
+    def no_code_host(self) -> bool:
+        """True when the config declares ``[project] code_host = false``."""
+        return self.code_host is False
 
     @property
     def repo_slug(self) -> str:
@@ -340,7 +347,7 @@ def _parse_project(raw: Any) -> ProjectConfig:
     t = _table(
         raw,
         "project",
-        ("repo_dir", "workspace_dir", "brief_path_template", "base_branch", "repo_name"),
+        ("repo_dir", "workspace_dir", "brief_path_template", "base_branch", "repo_name", "code_host"),
     )
     project = ProjectConfig(
         repo_dir=_str(t, "project", "repo_dir"),
@@ -348,6 +355,7 @@ def _parse_project(raw: Any) -> ProjectConfig:
         brief_path_template=_str(t, "project", "brief_path_template"),
         base_branch=_str(t, "project", "base_branch"),
         repo_name=_str(t, "project", "repo_name"),
+        code_host=_bool(t, "project", "code_host"),
     )
     if project.repo_name is not None:
         _resolve_repo_name(project.repo_name)  # fail at load time on an invalid slug
@@ -373,6 +381,21 @@ def _parse_archive(raw: Any) -> ArchiveConfig:
     return ArchiveConfig() if archive_dir is None else ArchiveConfig(dir=archive_dir)
 
 
+def _check_code_host(project: ProjectConfig, source: SourceConfig) -> None:
+    """``code_host = false`` must not contradict a host-backed tracker or a ``[source.host]`` table."""
+    if not project.no_code_host:
+        return
+    if source.host is not None:
+        raise ConfigError("[project] code_host = false conflicts with [source.host]; remove [source.host]")
+    work_item = source.work_item
+    if uses_host_items(work_item):
+        described = "absent" if work_item is None else f'kind = "{work_item.written_kind or work_item.kind}"'
+        raise ConfigError(
+            f"[project] code_host = false needs a tracker that is not the code host, but [source.work_item] is "
+            f'{described}; set [source.work_item] kind = "linear" or "file"'
+        )
+
+
 def _parse(data: dict[str, Any]) -> SisyphusConfig:
     top = (
         "project",
@@ -393,9 +416,13 @@ def _parse(data: dict[str, Any]) -> SisyphusConfig:
     if "project" not in data:
         raise ConfigError("missing required [project] table")
 
+    project = _parse_project(data["project"])
+    source = _parse_source(data["source"]) if "source" in data else SourceConfig()
+    _check_code_host(project, source)
+
     return SisyphusConfig(
-        project=_parse_project(data["project"]),
-        source=_parse_source(data["source"]) if "source" in data else SourceConfig(),
+        project=project,
+        source=source,
         agent=_parse_agent(data["agent"]) if "agent" in data else AgentConfig(),
         limits=_parse_limits(data["limits"]) if "limits" in data else LimitsConfig(),
         presentation=_parse_presentation(data["presentation"]) if "presentation" in data else PresentationConfig(),

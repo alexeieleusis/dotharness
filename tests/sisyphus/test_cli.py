@@ -1039,6 +1039,52 @@ async def test_default_services_repo_info_and_pr_state(tmp_path: Path, monkeypat
         await services.pr_state(cr.number)
 
 
+def _no_host_config(tmp_path: Path, tracker: str = "linear") -> SisyphusConfig:
+    env = make_env(tmp_path)
+    text = env.config.read_text().replace("[project]\n", "[project]\ncode_host = false\n", 1)
+    if tracker == "file":
+        text = text.replace(
+            'kind = "linear"\nassignee = "me@x.io"\npick_state = "Todo"', f'kind = "file"\ndir = "{tmp_path / "items"}"'
+        )
+    env.config.write_text(text)
+    return load_config(env.config)
+
+
+@pytest.mark.parametrize("tracker", ["linear", "file"])
+def test_default_services_no_code_host_makes_no_host_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: str
+) -> None:
+    monkeypatch.setenv("LINEAR_API_KEY", "k")
+    cfg = _no_host_config(tmp_path, tracker)
+    fake = InMemoryCodeHost()
+
+    def boom(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("code host touched")
+
+    monkeypatch.setattr(cli, "create_host", boom)
+    monkeypatch.setattr(cli, "HostRepository", boom)
+    monkeypatch.setattr(cli, "_check_repository_resolves", boom)
+    monkeypatch.setattr(cli, "default_subprocess_runner", boom)
+    services = cli.default_services(cfg)
+    assert services.lookup is None
+    assert services.pr_client is None
+    assert services.repo_info is None
+    assert services.pr_state is None
+    assert services.label_remover is None
+    assert isinstance(services.tracker, cli.LinearTracker if tracker == "linear" else cli.FileTracker)
+    assert _current_calls(fake) == []
+
+
+async def test_resolve_options_no_code_host_uses_default_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LINEAR_API_KEY", "k")
+    monkeypatch.setattr(cli, "create_host", lambda *_a, **_k: pytest.fail("code host touched"))
+    cfg = _no_host_config(tmp_path)
+    services = cli.default_services(cfg)
+    options = await cli._resolve_options(cfg, services, None)
+    assert options.base_branch == "main"
+    assert options.default_branch is None
+
+
 async def _await(awaitable: Awaitable[Any]) -> Any:
     return await awaitable
 
