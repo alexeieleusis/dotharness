@@ -37,7 +37,12 @@ def _aware(value: datetime) -> datetime:
 
 def _try_parse_time(value: object) -> datetime | None:
     """The timezone-aware ISO timestamp in ``value``, or None when it is not a parseable string."""
-    return _try_parse_time(value)
+    if isinstance(value, str):
+        try:
+            return _aware(datetime.fromisoformat(value))
+        except ValueError:
+            pass
+    return None
 
 
 def _parse_time(value: object) -> datetime:
