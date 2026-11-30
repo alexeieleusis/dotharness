@@ -57,6 +57,41 @@ class SpecPrismFlowConfig:
     prose_review: ProseReviewConfig = field(default_factory=ProseReviewConfig)
 
 
+def _expand_optional(raw: str | None) -> Path | None:
+    return Path(raw).expanduser() if raw else None
+
+
+def _parse_agent(data: dict) -> AgentConfig:
+    a = data.get("agent", {})
+    return AgentConfig(backend=parse_backend(a.get("backend", DEFAULT_AGENT_BACKEND), "agent.backend"))
+
+
+def _parse_plan(data: dict) -> PlanConfig:
+    p = data.get("plan", {})
+    if not p.get("workspace_dir"):
+        raise ConfigError("plan.workspace_dir is required")  # noqa: TRY003
+    if not p.get("phase_dir"):
+        raise ConfigError("plan.phase_dir is required")  # noqa: TRY003
+    return PlanConfig(
+        workspace_dir=Path(p["workspace_dir"]).expanduser(),
+        phase_dir=Path(p["phase_dir"]).expanduser(),
+        conventions_path=_expand_optional(p.get("conventions_path")),
+    )
+
+
+def _parse_harness(data: dict) -> HarnessSection:
+    h = data.get("harness", {})
+    return HarnessSection(knowledge_dir=_expand_optional(h.get("knowledge_dir")) or default_knowledge_dir())
+
+
+def _parse_prose_review(data: dict) -> ProseReviewConfig:
+    pr = data.get("prose_review", {})
+    return ProseReviewConfig(
+        enabled=pr.get("enabled", False),
+        backend=parse_backend(pr.get("backend", DEFAULT_AGENT_BACKEND), "prose_review.backend"),
+    )
+
+
 def load_config(path: Path) -> SpecPrismFlowConfig:
     """Load the config. Unknown keys and tables (e.g. legacy ``[build]``, ``[review]``, ``[vibe_heal]``) are ignored."""
     if not path.exists():
@@ -67,31 +102,9 @@ def load_config(path: Path) -> SpecPrismFlowConfig:
     except TOMLDecodeError as e:
         raise ConfigError(f"Invalid TOML in config file: {e}") from None  # noqa: TRY003
 
-    a = data.get("agent", {})
-    agent = AgentConfig(backend=parse_backend(a.get("backend", DEFAULT_AGENT_BACKEND), "agent.backend"))
-
-    p = data.get("plan", {})
-    if not p.get("workspace_dir"):
-        raise ConfigError("plan.workspace_dir is required")  # noqa: TRY003
-    if not p.get("phase_dir"):
-        raise ConfigError("plan.phase_dir is required")  # noqa: TRY003
-    raw_conventions_path = p.get("conventions_path")
-    plan = PlanConfig(
-        workspace_dir=Path(p["workspace_dir"]).expanduser(),
-        phase_dir=Path(p["phase_dir"]).expanduser(),
-        conventions_path=Path(raw_conventions_path).expanduser() if raw_conventions_path else None,
+    return SpecPrismFlowConfig(
+        agent=_parse_agent(data),
+        plan=_parse_plan(data),
+        harness=_parse_harness(data),
+        prose_review=_parse_prose_review(data),
     )
-
-    h = data.get("harness", {})
-    raw_knowledge_dir = h.get("knowledge_dir")
-    harness = HarnessSection(
-        knowledge_dir=Path(raw_knowledge_dir).expanduser() if raw_knowledge_dir else default_knowledge_dir(),
-    )
-
-    pr = data.get("prose_review", {})
-    prose_review = ProseReviewConfig(
-        enabled=pr.get("enabled", False),
-        backend=parse_backend(pr.get("backend", DEFAULT_AGENT_BACKEND), "prose_review.backend"),
-    )
-
-    return SpecPrismFlowConfig(agent=agent, plan=plan, harness=harness, prose_review=prose_review)
