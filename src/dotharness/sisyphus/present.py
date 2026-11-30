@@ -57,9 +57,8 @@ class PresentResult:
 # ------------------------------------------------------------------ prompt
 
 
-def skill_body() -> str:
-    """Body of the asd-ste100 skill, front matter (``name/description/version``) removed."""
-    text = Path(str(resources.files("dotharness") / _SKILL_RELATIVE_PATH)).read_text(encoding="utf-8")
+def strip_front_matter(text: str) -> str:
+    """``text`` without a leading ``---`` front-matter block, trimmed of surrounding newlines."""
     lines = text.splitlines()
     if lines and lines[0].strip() == "---":
         for index in range(1, len(lines)):
@@ -67,6 +66,12 @@ def skill_body() -> str:
                 lines = lines[index + 1 :]
                 break
     return "\n".join(lines).strip("\n")
+
+
+def skill_body() -> str:
+    """Body of the asd-ste100 skill, front matter (``name/description/version``) removed."""
+    text = Path(str(resources.files("dotharness") / _SKILL_RELATIVE_PATH)).read_text(encoding="utf-8")
+    return strip_front_matter(text)
 
 
 def _item_block(record: StopRecord) -> str:
