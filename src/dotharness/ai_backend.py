@@ -34,6 +34,7 @@ from dotharness import backends
 from dotharness.backends import Backend, BackendName
 from dotharness.backends.claude import ClaudeOptions, build_claude_command
 from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
+from dotharness.backends.pi import PiOptions
 from dotharness.opencode_guards import (
     BackendCwdDivergedError,
     MonitorState,
@@ -55,6 +56,7 @@ __all__ = [
     "BackendOptions",
     "ClaudeOptions",
     "OpencodeOptions",
+    "PiOptions",
     "RunResult",
     "build_claude_command",
     "build_opencode_command",
@@ -75,7 +77,7 @@ GROUP_EXIT_POLL_SECONDS = 1.0
 _PGREP_TIMEOUT_SECONDS = 10.0
 
 
-BackendOptions = ClaudeOptions | OpencodeOptions
+BackendOptions = ClaudeOptions | OpencodeOptions | PiOptions
 
 
 def select_backend(name: str) -> BackendName:
@@ -307,7 +309,7 @@ async def launch(
     ``OpencodeOptions.monitor_cwd`` kills the run if its real cwd diverges; ``OpencodeOptions.check_plugins``
     raises ``OpencodePluginError`` when ``opencode plugin list`` reports plugins.
 
-    ``backend_options`` is the backend's options type (``ClaudeOptions`` or ``OpencodeOptions``; default: all flags
+    ``backend_options`` is the backend's options type (``ClaudeOptions``, ``OpencodeOptions`` or ``PiOptions``; default: all flags
     off); the type must match ``backend`` or ``TypeError`` is raised. See the module docstring for the result and error convention.
     """
     selected = backends.get(backend)
