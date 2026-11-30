@@ -302,7 +302,7 @@ class CleanupPrOrchestrator:
             raise BranchNotFoundError(msg)
 
         if not dry_run and not self.ai_tool.is_available():
-            msg = f"{self.ai_tool.tool_type.display_name} is not available"
+            msg = f"{self.ai_tool.display_name} is not available"
             raise RuntimeError(msg)
 
         # Strict clean working tree (untracked files are fine), checked once up front.
@@ -763,7 +763,7 @@ class CleanupPrOrchestrator:
             self._mark_failures(result, 1)
             return 0
 
-        message = build_main_duplication_commit_message(fresh_task, self.ai_tool.tool_type.display_name)
+        message = build_main_duplication_commit_message(fresh_task, self.ai_tool.display_name)
         try:
             sha = await self.git_manager.create_commit(message, None, include_untracked=True)
         except Exception as e:

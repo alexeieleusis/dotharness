@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from dotharness.vibe_heal.ai_tools.base import AIToolType
+from dotharness.backends import BackendName
 from dotharness.vibe_heal.config import InvalidConfigurationError, VibeHealConfig
 
 # Removed backend names, built from pieces so repo-wide greps for the dropped tools stay empty.
@@ -157,7 +157,7 @@ class TestVibeHealConfig:
             ai_tool="claude-code",
         )
 
-        assert config.ai_tool == AIToolType.CLAUDE_CODE
+        assert config.ai_tool == BackendName.CLAUDE
 
     def test_ai_tool_from_string_uppercase(self) -> None:
         """Test parsing AI tool from uppercase string (case insensitive)."""
@@ -168,7 +168,7 @@ class TestVibeHealConfig:
             ai_tool="CLAUDE-CODE",
         )
 
-        assert config.ai_tool == AIToolType.CLAUDE_CODE
+        assert config.ai_tool == BackendName.CLAUDE
 
     def test_ai_tool_opencode_from_string(self) -> None:
         """Test parsing opencode from lowercase string."""
@@ -179,7 +179,7 @@ class TestVibeHealConfig:
             ai_tool="opencode",
         )
 
-        assert config.ai_tool == AIToolType.OPENCODE
+        assert config.ai_tool == BackendName.OPENCODE
 
     @pytest.mark.parametrize("removed", REMOVED_TOOLS)
     def test_removed_ai_tool_is_invalid(self, removed: str) -> None:
@@ -201,10 +201,10 @@ class TestVibeHealConfig:
             sonarqube_url="https://sonar.example.com",
             sonarqube_token="token",  # noqa: S106
             sonarqube_project_key="my-project",
-            ai_tool=AIToolType.OPENCODE,
+            ai_tool=BackendName.OPENCODE,
         )
 
-        assert config.ai_tool == AIToolType.OPENCODE
+        assert config.ai_tool == BackendName.OPENCODE
 
     def test_ai_tool_none(self) -> None:
         """Test that None is accepted for ai_tool (auto-detect)."""
@@ -387,4 +387,4 @@ class TestVibeHealConfig:
 
         config = VibeHealConfig(env_file=custom_env)
 
-        assert config.ai_tool == AIToolType.OPENCODE
+        assert config.ai_tool == BackendName.OPENCODE

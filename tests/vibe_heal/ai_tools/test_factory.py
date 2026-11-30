@@ -1,13 +1,10 @@
 """Tests for AI tool factory."""
 
+import pytest
 from pytest_mock import MockerFixture
 
-from dotharness.vibe_heal.ai_tools import (
-    AIToolFactory,
-    AIToolType,
-    ClaudeCodeTool,
-    OpenCodeTool,
-)
+from dotharness.backends import BackendName
+from dotharness.vibe_heal.ai_tools import AIToolFactory, BackendTool
 
 
 class TestAIToolFactory:
@@ -15,17 +12,27 @@ class TestAIToolFactory:
 
     def test_create_claude_code_tool(self) -> None:
         """Test creating Claude Code tool."""
-        tool = AIToolFactory.create(AIToolType.CLAUDE_CODE)
+        tool = AIToolFactory.create(BackendName.CLAUDE)
 
-        assert isinstance(tool, ClaudeCodeTool)
-        assert tool.tool_type == AIToolType.CLAUDE_CODE
+        assert isinstance(tool, BackendTool)
+        assert tool.tool_type == BackendName.CLAUDE
 
     def test_create_opencode_tool(self) -> None:
         """Test creating OpenCode tool."""
-        tool = AIToolFactory.create(AIToolType.OPENCODE)
+        tool = AIToolFactory.create(BackendName.OPENCODE)
 
-        assert isinstance(tool, OpenCodeTool)
-        assert tool.tool_type == AIToolType.OPENCODE
+        assert isinstance(tool, BackendTool)
+        assert tool.tool_type == BackendName.OPENCODE
+
+    @pytest.mark.parametrize("alias", ["claude-code", "Claude-Code"])
+    def test_create_accepts_claude_code_alias(self, alias: str) -> None:
+        """The permanent claude-code alias creates the claude tool."""
+        assert AIToolFactory.create(alias).tool_type == BackendName.CLAUDE
+
+    def test_create_rejects_unknown_tool(self) -> None:
+        """An unknown name raises ValueError naming the valid options."""
+        with pytest.raises(ValueError, match=r"Invalid AI tool: nope.*claude"):
+            AIToolFactory.create("nope")
 
     def test_detect_available_when_claude_exists(self, mocker: MockerFixture) -> None:
         """Test auto-detection when Claude is available."""
@@ -34,7 +41,7 @@ class TestAIToolFactory:
 
         detected = AIToolFactory.detect_available()
 
-        assert detected == AIToolType.CLAUDE_CODE
+        assert detected == BackendName.CLAUDE
 
     def test_detect_available_when_only_opencode_exists(self, mocker: MockerFixture) -> None:
         """Test auto-detection falls back to opencode when claude is missing."""
@@ -44,13 +51,13 @@ class TestAIToolFactory:
 
         mocker.patch("shutil.which", side_effect=which_mock)
 
-        assert AIToolFactory.detect_available() == AIToolType.OPENCODE
+        assert AIToolFactory.detect_available() == BackendName.OPENCODE
 
     def test_detect_prefers_claude_over_opencode(self, mocker: MockerFixture) -> None:
         """Test auto-detection order: claude-code, then opencode."""
         mocker.patch("shutil.which", return_value="/usr/local/bin/any")
 
-        assert AIToolFactory.detect_available() == AIToolType.CLAUDE_CODE
+        assert AIToolFactory.detect_available() == BackendName.CLAUDE
 
     def test_detect_available_when_no_tools(self, mocker: MockerFixture) -> None:
         """Test auto-detection when no tools available."""
@@ -63,9 +70,9 @@ class TestAIToolFactory:
 
     def test_factory_returns_new_instances(self) -> None:
         """Test that factory creates new instances each time."""
-        tool1 = AIToolFactory.create(AIToolType.CLAUDE_CODE)
-        tool2 = AIToolFactory.create(AIToolType.CLAUDE_CODE)
+        tool1 = AIToolFactory.create(BackendName.CLAUDE)
+        tool2 = AIToolFactory.create(BackendName.CLAUDE)
 
         assert tool1 is not tool2
-        assert isinstance(tool1, ClaudeCodeTool)
-        assert isinstance(tool2, ClaudeCodeTool)
+        assert isinstance(tool1, BackendTool)
+        assert isinstance(tool2, BackendTool)

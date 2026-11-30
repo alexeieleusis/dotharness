@@ -6,8 +6,9 @@ from pathlib import Path
 
 import git
 
+from dotharness.backends import BackendName
 from dotharness.subprocess_runner import run
-from dotharness.vibe_heal.ai_tools.base import AIToolType
+from dotharness.vibe_heal.ai_tools.base import display_name
 from dotharness.vibe_heal.git.exceptions import (
     DirtyWorkingDirectoryError,
     GitError,
@@ -150,7 +151,7 @@ class GitManager:
         self,
         issue: SonarQubeIssue,
         files: list[str] | None,
-        ai_tool_type: AIToolType,
+        ai_tool_type: BackendName,
         rule: SonarQubeRule | None = None,
     ) -> str | None:
         """Create a commit for a fixed issue.
@@ -362,7 +363,7 @@ class GitManager:
     def _create_commit_message(
         self,
         issue: SonarQubeIssue,
-        ai_tool_type: AIToolType,
+        ai_tool_type: BackendName,
         rule: SonarQubeRule | None = None,
         file_count: int = 1,
     ) -> str:
@@ -421,7 +422,7 @@ class GitManager:
                 body_parts.extend([details, ""])
 
         body_parts.extend([
-            f"Fixed by: vibe_heal using {ai_tool_type.display_name}",
+            f"Fixed by: vibe_heal using {display_name(ai_tool_type)}",
             "",
             "[vibe_heal](https://github.com/alexeieleusis/dotharness)",
         ])

@@ -14,7 +14,8 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-from dotharness.vibe_heal.ai_tools.base import AIToolType
+from dotharness.backends import BackendName
+from dotharness.vibe_heal.ai_tools.base import normalize_tool_name
 from dotharness.vibe_heal.config.exceptions import InvalidConfigurationError
 from dotharness.vibe_heal.config.scanner_discovery import resolve_scanner_auth, resolve_scanner_host_url
 
@@ -162,7 +163,7 @@ class VibeHealConfig(CodeHostSettings):
     sonarqube_project_key: str = Field(description="SonarQube project key")
 
     # AI Tool settings
-    ai_tool: AIToolType | None = Field(
+    ai_tool: BackendName | None = Field(
         default=None,
         description="AI tool to use (auto-detect if not specified)",
     )
@@ -206,29 +207,25 @@ class VibeHealConfig(CodeHostSettings):
 
     @field_validator("ai_tool", mode="before")
     @classmethod
-    def parse_ai_tool(cls, v: str | AIToolType | None) -> AIToolType | None:
+    def parse_ai_tool(cls, v: str | BackendName | None) -> BackendName | None:
         """Parse AI tool from string or enum.
 
         Args:
             v: AI tool value (string, enum, or None)
 
         Returns:
-            Parsed AIToolType or None
+            Parsed backend name or None
 
         Raises:
             InvalidConfigurationError: If AI tool value is invalid
         """
         if v is None:
             return None
-        if isinstance(v, AIToolType):
-            return v
-        if isinstance(v, str):
+        if isinstance(v, str):  # includes BackendName; "claude-code" is a permanent alias of "claude"
             try:
-                return AIToolType(v.lower())
+                return normalize_tool_name(v)
             except ValueError as e:
-                valid_tools = [t.value for t in AIToolType]
-                msg = f"Invalid AI tool: {v}. Valid options: {valid_tools}"
-                raise InvalidConfigurationError(msg) from e
+                raise InvalidConfigurationError(str(e)) from e
         msg = f"Invalid AI tool type: {type(v)}"
         raise InvalidConfigurationError(msg)
 

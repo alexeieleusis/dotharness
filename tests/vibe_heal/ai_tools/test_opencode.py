@@ -6,11 +6,12 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dotharness.ai_backend import OpencodeOptions
+from dotharness.backends import BackendName
 from dotharness.subprocess_runner import RunResult
-from dotharness.vibe_heal.ai_tools import OpenCodeTool
+from dotharness.vibe_heal.ai_tools import BackendTool
 from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue
 
-LAUNCH = "dotharness.vibe_heal.ai_tools.opencode.launch"
+LAUNCH = "dotharness.vibe_heal.ai_tools.base.launch"
 
 
 @pytest.fixture
@@ -46,14 +47,14 @@ def _launch_mock(mocker: MockerFixture, result: RunResult):
     return mocker.patch(LAUNCH, return_value=result)
 
 
-class TestOpenCodeTool:
-    """Tests for OpenCodeTool."""
+class TestOpenCodeBackend:
+    """Tests for BackendTool running opencode."""
 
     def test_is_available(self, mocker: MockerFixture) -> None:
         """is_available follows shutil.which."""
-        assert OpenCodeTool().is_available() is True
+        assert BackendTool(BackendName.OPENCODE).is_available() is True
         mocker.patch("shutil.which", return_value=None)
-        assert OpenCodeTool().is_available() is False
+        assert BackendTool(BackendName.OPENCODE).is_available() is False
 
     @pytest.mark.asyncio
     async def test_fix_issue_when_tool_not_available(
@@ -63,7 +64,7 @@ class TestOpenCodeTool:
         mocker.patch("shutil.which", return_value=None)
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        result = await OpenCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "not found" in (result.error_message or "").lower()
@@ -76,7 +77,7 @@ class TestOpenCodeTool:
         """fix_issue reports a missing file without launching."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        result = await OpenCodeTool().fix_issue(sample_issue, str(tmp_path / "nope.py"))
+        result = await BackendTool(BackendName.OPENCODE).fix_issue(sample_issue, str(tmp_path / "nope.py"))
 
         assert result.success is False
         assert "File not found" in (result.error_message or "")
@@ -87,7 +88,7 @@ class TestOpenCodeTool:
         """A zero exit is a success and the prompt reaches the launcher."""
         launch = _launch_mock(mocker, RunResult(0, '{"result": "ok"}', ""))
 
-        result = await OpenCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is True
         assert str(source_file) in result.files_modified
@@ -102,7 +103,9 @@ class TestOpenCodeTool:
         """Only launcher parameters are passed; no argv is built here."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        await OpenCodeTool(model="anthropic/claude-sonnet-4-5").fix_issue(sample_issue, str(source_file))
+        await BackendTool(BackendName.OPENCODE, model="anthropic/claude-sonnet-4-5").fix_issue(
+            sample_issue, str(source_file)
+        )
 
         kwargs = launch.call_args.kwargs
         assert kwargs["cwd"] == Path.cwd()
@@ -114,7 +117,7 @@ class TestOpenCodeTool:
         """A non-zero exit is a failure carrying stderr."""
         _launch_mock(mocker, RunResult(2, "out", "boom"))
 
-        result = await OpenCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "exit code 2" in (result.error_message or "")
@@ -128,7 +131,7 @@ class TestOpenCodeTool:
         """A launcher not_found result is reported as a missing CLI."""
         _launch_mock(mocker, RunResult(127, "", "no such file", not_found=True))
 
-        result = await OpenCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "not found" in (result.error_message or "").lower()
@@ -140,7 +143,7 @@ class TestOpenCodeTool:
         """The timeout message prints the same value the launcher enforces."""
         launch = _launch_mock(mocker, RunResult(124, "", "", timed_out=True))
 
-        result = await OpenCodeTool(timeout=7).fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.OPENCODE, timeout=7).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "timed out after 7 seconds" in (result.error_message or "")
@@ -153,7 +156,7 @@ class TestOpenCodeTool:
         """An exception from the launcher becomes a failed FixResult."""
         mocker.patch(LAUNCH, side_effect=RuntimeError("kaput"))
 
-        result = await OpenCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "kaput" in (result.error_message or "")
@@ -163,7 +166,7 @@ class TestOpenCodeTool:
         """fix_duplication launches with the given prompt."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        result = await OpenCodeTool().fix_duplication("Remove duplicate code", str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_duplication("Remove duplicate code", str(source_file))
 
         assert result.success is True
         assert launch.call_args.args[1] == "Remove duplicate code"
@@ -173,7 +176,7 @@ class TestOpenCodeTool:
         """A failing duplication fix is reported."""
         _launch_mock(mocker, RunResult(1, "", "Error"))
 
-        result = await OpenCodeTool().fix_duplication("x", str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_duplication("x", str(source_file))
 
         assert result.success is False
         assert result.error_message is not None
@@ -183,22 +186,22 @@ class TestOpenCodeTool:
         """fix_duplication reports a missing CLI."""
         mocker.patch("shutil.which", return_value=None)
 
-        result = await OpenCodeTool().fix_duplication("x", str(source_file))
+        result = await BackendTool(BackendName.OPENCODE).fix_duplication("x", str(source_file))
 
         assert result.success is False
         assert "not found" in (result.error_message or "").lower()
 
     def test_initialization(self) -> None:
         """Model and timeout are stored; the default timeout is 1200 s."""
-        tool = OpenCodeTool(model="m/x", timeout=600)
+        tool = BackendTool(BackendName.OPENCODE, model="m/x", timeout=600)
         assert (tool.model, tool.timeout) == ("m/x", 600)
-        assert OpenCodeTool().timeout == 1200
+        assert BackendTool(BackendName.OPENCODE).timeout == 1200
 
     @pytest.mark.asyncio
     async def test_no_model_passes_none(self, mocker: MockerFixture, source_file: Path) -> None:
         """Without a model the launcher gets model=None."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        await OpenCodeTool().fix_duplication("p", str(source_file))
+        await BackendTool(BackendName.OPENCODE).fix_duplication("p", str(source_file))
 
         assert launch.call_args.kwargs["backend_options"].model is None

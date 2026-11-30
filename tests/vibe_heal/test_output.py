@@ -21,7 +21,7 @@ def _mock_console():
         (success, "[green]spoofed[/green]", "[green]\\[green]spoofed\\[/green][/green]"),
         (warn, "Could not delete [project-key]", "[yellow]Could not delete \\[project-key][/yellow]"),
         (error, "Failed: [/path/to/file]", "[red]Failed: \\[/path/to/file][/red]"),
-        (info, "AI tool: [claude-code]", "[blue]AI tool: \\[claude-code][/blue]"),
+        (info, "AI tool: [claude]", "[blue]AI tool: \\[claude][/blue]"),
         (bold_cyan, "Processing [file]", "[bold cyan]Processing \\[file][/bold cyan]"),
         (cyan, "Status [red] alert", "[cyan]Status \\[red] alert[/cyan]"),
         (bold, "Header [red] text", "[bold]Header \\[red] text[/bold]"),

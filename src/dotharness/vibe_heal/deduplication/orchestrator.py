@@ -168,7 +168,7 @@ class DeduplicationOrchestrator:
 
         # Check AI tool is available
         if not self.ai_tool.is_available():
-            msg = f"{self.ai_tool.tool_type.display_name} is not available"
+            msg = f"{self.ai_tool.display_name} is not available"
             raise RuntimeError(msg)
 
     def _load_source_file(self, file_path: str) -> list[str]:
@@ -285,7 +285,7 @@ class DeduplicationOrchestrator:
             f"({target_block.size} lines).\n\n"
             f"This code was duplicated in {len(group.blocks)} location(s):\n"
             f"{locations_text}\n\n"
-            f"AI tool: {self.ai_tool.tool_type.display_name}\n\n"
+            f"AI tool: {self.ai_tool.display_name}\n\n"
             f"[vibe_heal](https://github.com/alexeieleusis/dotharness)"
         )
 

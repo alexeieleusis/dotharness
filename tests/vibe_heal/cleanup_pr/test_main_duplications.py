@@ -59,7 +59,7 @@ def mock_client() -> AsyncMock:
 def ai_tool() -> MagicMock:
     tool = MagicMock(spec=AITool)
     tool.fix_duplication = AsyncMock(return_value=FixResult(success=True))
-    tool.tool_type = MagicMock(display_name="Claude Code")
+    tool.display_name = "Claude Code"
     return tool
 
 

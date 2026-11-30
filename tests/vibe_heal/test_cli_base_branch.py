@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
+from dotharness.backends import BackendName
 from dotharness.code_host import CodeHostError, RepositoryRef
 from dotharness.code_host.testing import InMemoryCodeHost
-from dotharness.vibe_heal.ai_tools.base import AIToolType
 from dotharness.vibe_heal.cleanup.orchestrator import CleanupResult
 from dotharness.vibe_heal.cleanup_pr.orchestrator import CleanupPrResult
 from dotharness.vibe_heal.cli import app
@@ -56,7 +56,7 @@ def env(fake_code_host: InMemoryCodeHost) -> Iterator[Env]:
         config_class.return_value = config
         ai_tool = MagicMock()
         ai_tool.is_available.return_value = True
-        ai_factory.detect_available.return_value = AIToolType.CLAUDE_CODE
+        ai_factory.detect_available.return_value = BackendName.CLAUDE
         ai_factory.create.return_value = ai_tool
         client = AsyncMock()
         client.__aenter__.return_value = client

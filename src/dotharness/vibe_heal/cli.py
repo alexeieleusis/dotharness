@@ -12,9 +12,10 @@ import typer
 from rich.logging import RichHandler
 from rich.markup import escape as rich_escape
 
+from dotharness.backends import BackendName
 from dotharness.code_host import CodeHost, CodeHostError, HostSelection, NoChangeRequestError, create_code_host
 from dotharness.code_host import ConfigurationError as CodeHostConfigurationError
-from dotharness.vibe_heal.ai_tools.base import AITool, AIToolType
+from dotharness.vibe_heal.ai_tools.base import AITool, display_name, no_tool_found_message, normalize_tool_name
 from dotharness.vibe_heal.ai_tools.factory import AIToolFactory
 from dotharness.vibe_heal.cleanup.orchestrator import CleanupOrchestrator
 from dotharness.vibe_heal.cleanup_pr.orchestrator import (
@@ -72,12 +73,23 @@ app = typer.Typer(
 VERBOSE_OUTPUT_HELP = "Verbose output"
 DRY_RUN_HELP = "Preview fixes without committing"
 ENV_FILE_HELP = "Path to custom environment file (default: .env.vibeheal or .env)"
-AI_TOOL_OVERRIDE_HELP = "AI tool to use (overrides config)"
+AI_TOOL_OVERRIDE_HELP = "AI tool to use (overrides config); 'claude-code' is accepted as an alias of 'claude'"
 FILE_PATTERN_HELP = "File patterns to filter (e.g., '*.py', 'src/**/*.ts')"
 BASE_BRANCH_HELP = (
     "Base branch to compare against. If omitted: DOTHARNESS_BASE_BRANCH, then the repository's "
     "default branch on the code host, then origin/main."
 )
+
+
+def _parse_ai_tool_option(value: str | None) -> BackendName | None:
+    """Typer callback: resolve ``--ai-tool`` to a registered backend name, accepting aliases such as ``claude-code``."""
+    if value is None:
+        return None
+    try:
+        return normalize_tool_name(value)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+
 
 # Shared option type aliases (avoid duplicating option declarations across commands)
 FilePatternsOption = Annotated[
@@ -85,8 +97,8 @@ FilePatternsOption = Annotated[
     typer.Option("--pattern", "-p", help=FILE_PATTERN_HELP),
 ]
 AIToolOption = Annotated[
-    AIToolType | None,
-    typer.Option("--ai-tool", help=AI_TOOL_OVERRIDE_HELP),
+    str | None,
+    typer.Option("--ai-tool", help=AI_TOOL_OVERRIDE_HELP, callback=_parse_ai_tool_option),
 ]
 EnvFileOption = Annotated[
     str | None,
@@ -185,21 +197,21 @@ def initialize_ai_tool(config: VibeHealConfig) -> AITool:
     # Determine which AI tool to use
     if config.ai_tool:
         tool_type = config.ai_tool
-        info(f"Using configured AI tool: {tool_type.display_name}")
+        info(f"Using configured AI tool: {display_name(tool_type)}")
     else:
         detected_tool = AIToolFactory.detect_available()
         if not detected_tool:
-            error("No AI tool found. Please install Claude Code or opencode.")
+            error(no_tool_found_message())
             sys.exit(1)
         tool_type = detected_tool
-        info(f"Auto-detected AI tool: {tool_type.display_name}")
+        info(f"Auto-detected AI tool: {display_name(tool_type)}")
 
     # Create AI tool instance
     ai_tool_instance = AIToolFactory.create(tool_type, config)
 
     # Validate AI tool is available
     if not ai_tool_instance.is_available():
-        error(f"{tool_type.display_name} is not available")
+        error(f"{display_name(tool_type)} is not available")
         sys.exit(1)
 
     return ai_tool_instance
@@ -225,10 +237,11 @@ def fix(
         help="Minimum severity (BLOCKER, CRITICAL, MAJOR, MINOR, INFO)",
     ),
     ai_tool: Annotated[
-        AIToolType | None,
+        str | None,
         typer.Option(
             "--ai-tool",
             help=AI_TOOL_OVERRIDE_HELP,
+            callback=_parse_ai_tool_option,
         ),
     ] = None,
     env_file: str | None = typer.Option(
@@ -252,7 +265,7 @@ def fix(
 
         # Override AI tool if specified
         if ai_tool:
-            config.ai_tool = ai_tool
+            config.ai_tool = BackendName(ai_tool)
 
         # Initialize AI tool
         ai_tool_instance = initialize_ai_tool(config)
@@ -295,10 +308,11 @@ def dedupe(
         help="Maximum number of duplication groups to fix",
     ),
     ai_tool: Annotated[
-        AIToolType | None,
+        str | None,
         typer.Option(
             "--ai-tool",
             help=AI_TOOL_OVERRIDE_HELP,
+            callback=_parse_ai_tool_option,
         ),
     ] = None,
     env_file: str | None = typer.Option(
@@ -322,7 +336,7 @@ def dedupe(
 
         # Override AI tool if specified
         if ai_tool:
-            config.ai_tool = ai_tool
+            config.ai_tool = BackendName(ai_tool)
 
         # Initialize AI tool
         ai_tool_instance = initialize_ai_tool(config)
@@ -417,7 +431,7 @@ def cleanup(
 
         # Override AI tool if specified
         if ai_tool:
-            config.ai_tool = ai_tool
+            config.ai_tool = BackendName(ai_tool)
 
         resolved_base = _resolve_cleanup_base(config, base_branch)
 
@@ -534,10 +548,11 @@ def cleanup_pr(
         help=DRY_RUN_HELP,
     ),
     ai_tool: Annotated[
-        AIToolType | None,
+        str | None,
         typer.Option(
             "--ai-tool",
             help=AI_TOOL_OVERRIDE_HELP,
+            callback=_parse_ai_tool_option,
         ),
     ] = None,
     env_file: str | None = typer.Option(
@@ -563,7 +578,7 @@ def cleanup_pr(
         config = VibeHealConfig(env_file=env_file)
 
         if ai_tool:
-            config.ai_tool = ai_tool
+            config.ai_tool = BackendName(ai_tool)
 
         resolved_base = _resolve_cleanup_base(config, base_branch)
 
@@ -662,7 +677,7 @@ def dedupe_branch(
 
         # Override AI tool if specified
         if ai_tool:
-            config.ai_tool = ai_tool
+            config.ai_tool = BackendName(ai_tool)
 
         resolved_base = _resolve_cleanup_base(config, base_branch)
 
@@ -1080,7 +1095,7 @@ def config(
         console.print(f"  Project Key: {cfg.sonarqube_project_key}")
         console.print(f"  Auth Method: {'Token' if cfg.use_token_auth else 'Basic'}")
         if cfg.ai_tool:
-            console.print(f"  AI Tool: {cfg.ai_tool.display_name}")
+            console.print(f"  AI Tool: {display_name(cfg.ai_tool)}")
         else:
             console.print("  AI Tool: Auto-detect")
         console.print("\n[bold]Context Enrichment:[/bold]")

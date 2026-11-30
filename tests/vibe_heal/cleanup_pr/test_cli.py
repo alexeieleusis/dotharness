@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from dotharness.vibe_heal.ai_tools.base import AIToolType
+from dotharness.backends import BackendName
 from dotharness.vibe_heal.cleanup_pr.orchestrator import CleanupPrResult, FileCleanupPrResult
 from dotharness.vibe_heal.cli import app
 from dotharness.vibe_heal.config import ConfigurationError, VibeHealConfig
@@ -48,7 +48,7 @@ def mocks() -> object:
 
         ai_tool = MagicMock()
         ai_tool.is_available.return_value = True
-        ai_factory.detect_available.return_value = AIToolType.CLAUDE_CODE
+        ai_factory.detect_available.return_value = BackendName.CLAUDE
         ai_factory.create.return_value = ai_tool
 
         client = AsyncMock()

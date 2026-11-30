@@ -6,12 +6,13 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dotharness.ai_backend import ClaudeOptions
+from dotharness.backends import BackendName
 from dotharness.subprocess_runner import RunResult
-from dotharness.vibe_heal.ai_tools import ClaudeCodeTool
-from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS, parse_modified_files
+from dotharness.vibe_heal.ai_tools import BackendTool
+from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS
 from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue
 
-LAUNCH = "dotharness.vibe_heal.ai_tools.claude_code.launch"
+LAUNCH = "dotharness.vibe_heal.ai_tools.base.launch"
 
 
 @pytest.fixture
@@ -47,14 +48,14 @@ def _launch_mock(mocker: MockerFixture, result: RunResult):
     return mocker.patch(LAUNCH, return_value=result)
 
 
-class TestClaudeCodeTool:
-    """Tests for ClaudeCodeTool."""
+class TestClaudeBackend:
+    """Tests for BackendTool running claude."""
 
     def test_is_available(self, mocker: MockerFixture) -> None:
         """is_available follows shutil.which."""
-        assert ClaudeCodeTool().is_available() is True
+        assert BackendTool(BackendName.CLAUDE).is_available() is True
         mocker.patch("shutil.which", return_value=None)
-        assert ClaudeCodeTool().is_available() is False
+        assert BackendTool(BackendName.CLAUDE).is_available() is False
 
     @pytest.mark.asyncio
     async def test_fix_issue_when_tool_not_available(
@@ -64,7 +65,7 @@ class TestClaudeCodeTool:
         mocker.patch("shutil.which", return_value=None)
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "not found" in (result.error_message or "").lower()
@@ -77,7 +78,7 @@ class TestClaudeCodeTool:
         """fix_issue reports a missing file without launching."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(tmp_path / "nope.py"))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(tmp_path / "nope.py"))
 
         assert result.success is False
         assert "File not found" in (result.error_message or "")
@@ -88,7 +89,7 @@ class TestClaudeCodeTool:
         """A zero exit is a success and the prompt reaches the launcher."""
         launch = _launch_mock(mocker, RunResult(0, '{"result": "ok"}', ""))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is True
         assert str(source_file) in result.files_modified
@@ -103,21 +104,21 @@ class TestClaudeCodeTool:
         """Only launcher parameters are passed; no argv is built here."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         kwargs = launch.call_args.kwargs
         assert kwargs["cwd"] == Path.cwd()
         assert kwargs["timeout"] == 1200
         assert kwargs["backend_options"] == ClaudeOptions(
-            print_flag="--print", output_format="json", permission_mode="acceptEdits", allowed_tools="Edit,Read"
-        )
+            print_flag="--print", output_format="json"
+        )  # R-12: no tool/permission restrictions
 
     @pytest.mark.asyncio
     async def test_nonzero_exit(self, mocker: MockerFixture, sample_issue: SonarQubeIssue, source_file: Path) -> None:
         """A non-zero exit is a failure carrying stderr."""
         _launch_mock(mocker, RunResult(2, "out", "boom"))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "exit code 2" in (result.error_message or "")
@@ -131,7 +132,7 @@ class TestClaudeCodeTool:
         """A launcher not_found result is reported as a missing CLI."""
         _launch_mock(mocker, RunResult(127, "", "no such file", not_found=True))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "not found" in (result.error_message or "").lower()
@@ -143,7 +144,7 @@ class TestClaudeCodeTool:
         """The timeout message prints the same value the launcher enforces."""
         launch = _launch_mock(mocker, RunResult(124, "", "", timed_out=True))
 
-        result = await ClaudeCodeTool(timeout=7).fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE, timeout=7).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "timed out after 7 seconds" in (result.error_message or "")
@@ -156,7 +157,7 @@ class TestClaudeCodeTool:
         """An exception from the launcher becomes a failed FixResult."""
         mocker.patch(LAUNCH, side_effect=RuntimeError("kaput"))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         assert result.success is False
         assert "kaput" in (result.error_message or "")
@@ -166,7 +167,7 @@ class TestClaudeCodeTool:
         """fix_duplication launches with the given prompt."""
         launch = _launch_mock(mocker, RunResult(0, "", ""))
 
-        result = await ClaudeCodeTool().fix_duplication("Remove duplicate code", str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_duplication("Remove duplicate code", str(source_file))
 
         assert result.success is True
         assert launch.call_args.args[1] == "Remove duplicate code"
@@ -176,7 +177,7 @@ class TestClaudeCodeTool:
         """A failing duplication fix is reported."""
         _launch_mock(mocker, RunResult(1, "", "Error"))
 
-        result = await ClaudeCodeTool().fix_duplication("x", str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_duplication("x", str(source_file))
 
         assert result.success is False
         assert result.error_message is not None
@@ -186,14 +187,14 @@ class TestClaudeCodeTool:
         """fix_duplication reports a missing CLI."""
         mocker.patch("shutil.which", return_value=None)
 
-        result = await ClaudeCodeTool().fix_duplication("x", str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_duplication("x", str(source_file))
 
         assert result.success is False
         assert "not found" in (result.error_message or "").lower()
 
     def test_default_timeout_is_1200(self) -> None:
         """Decision D-6: one default, 1200 s (no 300 default, no literal 600)."""
-        assert ClaudeCodeTool().timeout == 1200
+        assert BackendTool(BackendName.CLAUDE).timeout == 1200
         assert CLAUDE_TIMEOUT_SECONDS == 1200
 
     @pytest.mark.asyncio
@@ -203,7 +204,7 @@ class TestClaudeCodeTool:
         """The default 1200 s reaches the launcher and appears in the timeout message."""
         launch = _launch_mock(mocker, RunResult(124, "", "", timed_out=True))
 
-        result = await ClaudeCodeTool().fix_issue(sample_issue, str(source_file))
+        result = await BackendTool(BackendName.CLAUDE).fix_issue(sample_issue, str(source_file))
 
         assert launch.call_args.kwargs["timeout"] == 1200
         assert "timed out after 1200 seconds" in (result.error_message or "")
@@ -214,9 +215,10 @@ class TestClaudeCodeTool:
             '{"toolUses": [{"name": "Edit", "parameters": {"file_path": "a.py"}},'
             ' {"name": "Read", "parameters": {"file_path": "b.py"}}]}'
         )
-        assert parse_modified_files(output, "t.py") == ["a.py"]
+        assert BackendTool(BackendName.CLAUDE)._parse_modified_files(output, "t.py") == ["a.py"]
 
     def test_parse_modified_files_falls_back_to_target(self) -> None:
         """Invalid JSON or no tool uses assume the target file was modified."""
-        assert parse_modified_files("not json", "t.py") == ["t.py"]
-        assert parse_modified_files("{}", "t.py") == ["t.py"]
+        tool = BackendTool(BackendName.CLAUDE)
+        assert tool._parse_modified_files("not json", "t.py") == ["t.py"]
+        assert tool._parse_modified_files("{}", "t.py") == ["t.py"]
