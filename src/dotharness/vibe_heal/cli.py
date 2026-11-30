@@ -6,7 +6,7 @@ import logging
 import sys
 from importlib.metadata import version as _package_version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from rich.logging import RichHandler
@@ -137,6 +137,20 @@ def _resolve_cleanup_base(config: VibeHealConfig, base_branch: str | None) -> st
     return resolution.ref
 
 
+def _exit_configuration_error(exc: Exception) -> NoReturn:
+    """Report a configuration failure and exit with status 1."""
+    error(f"Configuration error: {exc}")
+    sys.exit(1)
+
+
+def _exit_unexpected_error(exc: Exception, verbose: bool) -> NoReturn:
+    """Report an unexpected failure (with traceback when verbose) and exit with status 1."""
+    error(f"Error: {exc}")
+    if verbose:
+        console.print_exception()
+    sys.exit(1)
+
+
 def setup_logging(verbose: bool) -> None:
     """Setup logging configuration.
 
@@ -261,13 +275,9 @@ def fix(
             sys.exit(1)
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 @app.command()
@@ -337,13 +347,9 @@ def dedupe(
             sys.exit(1)
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_cleanup(
@@ -439,13 +445,9 @@ def cleanup(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_cleanup_pr(
@@ -590,13 +592,9 @@ def cleanup_pr(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_dedupe_branch(
@@ -692,13 +690,9 @@ def dedupe_branch(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_prune_projects(
@@ -794,13 +788,9 @@ def prune_projects(
             )
         )
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_review(
@@ -929,16 +919,12 @@ def _review_post_mode(
         warn(str(e))
         console.print("[dim]Report saved; use --post later when a PR is available.[/dim]")
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except FileNotFoundError as e:
         error(str(e))
         sys.exit(1)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_baseline(config: VibeHealConfig, code_host: CodeHost) -> None:
@@ -968,13 +954,9 @@ def _review_baseline_mode(env_file: str | None, verbose: bool) -> None:
         code_host = _start_code_host(config)
         asyncio.run(_run_baseline(config=config, code_host=code_host))
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 @app.command()
@@ -1071,8 +1053,7 @@ def review(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except FileNotFoundError as e:
         error(str(e))
         sys.exit(1)
@@ -1080,10 +1061,7 @@ def review(
         warn(str(e))
         console.print("[dim]Report saved; use --post later when a PR is available.[/dim]")
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 @app.command()
@@ -1109,8 +1087,7 @@ def config(
         console.print(f"  Code Context Lines: {cfg.code_context_lines}")
         console.print(f"  Include Rule Description: {cfg.include_rule_description}")
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
 
 
 @app.command()
@@ -1169,8 +1146,7 @@ def debug_issues(
         asyncio.run(_debug())
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
         error(f"Error: {e}")
         console.print_exception()
