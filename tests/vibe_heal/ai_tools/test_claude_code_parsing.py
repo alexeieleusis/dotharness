@@ -32,3 +32,9 @@ def test_tool_use_filtering() -> None:
     assert extract_file_path_from_tool_use({"name": "Write", "parameters": {}}) is None
     assert extract_file_path_from_tool_use({"name": "Write", "parameters": []}) is None
     assert extract_file_path_from_tool_use({"name": "Write", "parameters": {"file_path": "x"}}) == "x"
+
+
+def test_non_list_tool_uses_falls_back_to_target_file() -> None:
+    for bad in (None, {"name": "Edit"}, "Edit"):
+        assert parse_modified_files(json.dumps({"toolUses": bad}), "a.py") == ["a.py"]
+        assert extract_modified_files_from_data({"toolUses": bad}) == set()

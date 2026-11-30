@@ -221,6 +221,8 @@ def extract_modified_files_from_data(data: dict | list) -> set[str]:
 
     # Check for 'toolUses' or similar fields that indicate Edit/Write operations
     tool_uses = data.get("toolUses", [])
+    if not isinstance(tool_uses, list):
+        return modified_files
     for tool_use in tool_uses:
         file_path = extract_file_path_from_tool_use(tool_use)
         if file_path:
