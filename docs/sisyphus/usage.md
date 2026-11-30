@@ -322,7 +322,9 @@ What it does, in order:
 2. **Branch.** The stage cuts `<item-branch>-prework` from `origin/<resolved base>` (on a re-run it checks out the
    branch that exists).
 3. **Health pass.** For each file, one at a time, `vibe_heal dedupe <file>` then `vibe_heal fix <file>` (the tool must
-   be on `PATH`). A non-zero exit stops at C5 and counts one cycle of `prework:retry-cycles`. If vibe_heal is not
+   be on `PATH`). When the detection found an env file, every call carries it with `--env-file`; with no detected
+   file the tool reads its own defaults (`.env.vibeheal` or `.env` in the repository root, then the process
+   environment). A non-zero exit stops at C5 and counts one cycle of `prework:retry-cycles`. If vibe_heal is not
    configured the pass is skipped with the note `prework: vibe_heal not configured` and only the pattern pass runs.
 4. **Pattern pass.** The files are grouped by stack, and one agent runs per group with the same pattern sets and
    prompt as the refactor stage. Every file of a group is listed (no share is computed). The agent writes
@@ -368,6 +370,10 @@ in the repository root, then in the directory of `.sisyphus.toml` (when the call
    exists; a malformed TOML file counts as no reference).
 
 When none is found the stage notes `prework: vibe_heal not configured` and runs the pattern pass alone.
+
+When a file is found, the stage passes it to the health pass with `--env-file` on every `vibe_heal` call. That is
+what makes variant names such as `.env.vibeheal.self` usable: the tool itself only looks for `.env.vibeheal` or
+`.env` by default.
 
 ### Resume
 

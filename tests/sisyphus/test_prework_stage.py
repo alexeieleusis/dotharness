@@ -171,6 +171,17 @@ async def test_health_pass_order_dedupe_then_fix_per_file(env: Env) -> None:
     assert env.times == ["t"]  # between the two files only
 
 
+async def test_health_pass_passes_the_detected_env_file(env: Env) -> None:
+    env.run.prework_vibeheal_env_file = env.world.repo / ".env.vibeheal.self"
+    await env.run.stage_prework()
+    assert env.vibe_calls() == [
+        ("vibe_heal", "dedupe", "a.py", "--env-file", str(env.world.repo / ".env.vibeheal.self")),
+        ("vibe_heal", "fix", "a.py", "--env-file", str(env.world.repo / ".env.vibeheal.self")),
+        ("vibe_heal", "dedupe", "b.py", "--env-file", str(env.world.repo / ".env.vibeheal.self")),
+        ("vibe_heal", "fix", "b.py", "--env-file", str(env.world.repo / ".env.vibeheal.self")),
+    ]
+
+
 async def test_flag_off_skips_health_pass_and_runs_pattern_pass(env: Env) -> None:
     env.run.prework_vibeheal = False
     env.groups = [G("generic")]

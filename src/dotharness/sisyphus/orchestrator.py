@@ -567,6 +567,7 @@ class _Run:
         # Inputs of the prework handler, set by ``load_prework_inputs`` before the stage runs (see stage_prework).
         self.prework_files: tuple[str, ...] = ()
         self.prework_vibeheal = False
+        self.prework_vibeheal_env_file: Path | None = None
         self.prework_pr: PullRequest | None = None
 
     @property
@@ -1136,8 +1137,9 @@ class _Run:
     async def stage_prework(self) -> None:
         """Clean the existing files the plan will modify: vibe_heal per file, then one pattern agent per group, then the gate.
 
-        Inputs are ``prework_files`` (the sorted pre-work set) and ``prework_vibeheal`` (whether vibe_heal is
-        configured), both set by the caller before the stage runs. Stops at C5 on a failed vibe_heal command, an
+        Inputs are ``prework_files`` (the sorted pre-work set), ``prework_vibeheal`` (whether vibe_heal is configured)
+        and ``prework_vibeheal_env_file`` (the env file the detection found, or None when only the process
+        environment configures it), all set by the caller before the stage runs. Stops at C5 on a failed vibe_heal command, an
         incomplete or out-of-scope group, or a failing gate; each C5 increments ``PREWORK_RETRY_KEY`` once.
         """
         with self.rec.stage_scope(PREWORK_STAGE):
@@ -1170,12 +1172,19 @@ class _Run:
             await self.prework_publish(files)
 
     async def prework_health_pass(self, files: Sequence[str]) -> None:
-        """``vibe_heal dedupe`` then ``vibe_heal fix`` for each file, one at a time; a non-zero exit stops at C5."""
+        """``vibe_heal dedupe`` then ``vibe_heal fix`` for each file, one at a time; a non-zero exit stops at C5.
+
+        The env file the detection found is passed with ``--env-file``: without it the subprocess would only see
+        ``.env.vibeheal`` or ``.env`` in the repository root and miss a variant such as ``.env.vibeheal.self``.
+        """
         for index, path in enumerate(files):
             if index > 0:
                 self.check_time()
             for command in ("dedupe", "fix"):
-                res = await self.sh(["vibe_heal", command, path], self.repo)
+                args = ["vibe_heal", command, path]
+                if self.prework_vibeheal_env_file is not None:
+                    args += ["--env-file", str(self.prework_vibeheal_env_file)]
+                res = await self.sh(args, self.repo)
                 if res.returncode != 0:
                     self.rec.increment_retry(PREWORK_RETRY_KEY)
                     raise _Stop(
@@ -1314,7 +1323,9 @@ class _Run:
             self.prework_files = await prework_set(phase_dir, self.opt.base_branch, tree_git)
         except (PreworkInputError, ValueError) as exc:
             raise OrchestratorError(f"prework: cannot read the pre-work set: {exc}") from exc
-        self.prework_vibeheal = vibeheal_configured(self.repo, self.opt.config_dir).configured
+        detection = vibeheal_configured(self.repo, self.opt.config_dir)
+        self.prework_vibeheal = detection.configured
+        self.prework_vibeheal_env_file = detection.env_file
 
     async def stage_refactor(self) -> None:
         """Run one refactor agent per stack group; stop at C5 on an incomplete, out-of-scope or gate-breaking group."""
