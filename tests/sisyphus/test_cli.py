@@ -7,11 +7,10 @@ No test runs an agent, the harness, gh, spec-prism-flow or ``git push``.
 from __future__ import annotations
 
 import ast
-import asyncio
 import re
 import shlex
 import sys
-from collections.abc import Awaitable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,7 +29,6 @@ from dotharness.code_host import (
     ConfigurationError,
     UnsupportedCapabilityError,
 )
-from dotharness.code_host.errors import AuthenticationError, CodeHostTimeoutError, RepositoryNotDetectedError
 from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.sisyphus import cli
 from dotharness.sisyphus.agent import AgentError, make_agent_runner
@@ -1063,7 +1061,6 @@ def test_default_services_no_code_host_makes_no_host_call(
 
     monkeypatch.setattr(cli, "create_host", boom)
     monkeypatch.setattr(cli, "HostRepository", boom)
-    monkeypatch.setattr(cli, "_check_repository_resolves", boom)
     monkeypatch.setattr(cli, "default_subprocess_runner", boom)
     services = cli.default_services(cfg)
     assert services.lookup is None
@@ -1085,79 +1082,8 @@ async def test_resolve_options_no_code_host_uses_default_base(tmp_path: Path, mo
     assert options.default_branch is None
 
 
-async def _await(awaitable: Awaitable[Any]) -> Any:
-    return await awaitable
-
-
 def _current_calls(fake: InMemoryCodeHost) -> list[Any]:
     return [call for call in fake.calls if "Repository.current" in str(call)]
-
-
-def test_default_services_startup_check_calls_current_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = InMemoryCodeHost()
-    services = _fake_host_services(tmp_path, monkeypatch, fake)
-    assert len(_current_calls(fake)) == 1
-    assert services.repo_info is not None
-    asyncio.run(_await(services.repo_info()))  # the cached ref is reused: no second current() call
-    assert len(_current_calls(fake)) == 1
-
-
-def test_default_services_unresolvable_repository_is_a_configuration_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = InMemoryCodeHost()
-    fake.fail_always("Repository.current", RepositoryNotDetectedError("Could not detect GitHub owner/repo"))
-    with pytest.raises(ConfigurationError) as info:
-        _fake_host_services(tmp_path, monkeypatch, fake)
-    message = str(info.value)
-    assert "code_host = false" in message
-    assert "origin" in message
-    assert "gh" in message
-    assert "Could not detect GitHub owner/repo" in message
-    assert len(_current_calls(fake)) == 1
-
-
-@pytest.mark.parametrize(
-    "error",
-    [AuthenticationError("no auth"), CodeHostTimeoutError("timed out"), CodeHostError("network down")],
-    ids=["auth", "timeout", "network"],
-)
-def test_default_services_other_host_errors_do_not_fail_startup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: CodeHostError
-) -> None:
-    fake = InMemoryCodeHost()
-    fake.fail_next("Repository.current", error)
-    services = _fake_host_services(tmp_path, monkeypatch, fake)
-    assert isinstance(services.pr_client, cli.HostPullRequestClient)
-    # The failure was not cached: the stage that needs the repository calls current() again and succeeds here.
-    assert services.repo_info is not None
-    asyncio.run(_await(services.repo_info()))
-    assert len(_current_calls(fake)) == 2
-
-
-def test_services_exits_1_when_the_repository_is_unresolvable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = InMemoryCodeHost()
-    fake.fail_always("Repository.current", RepositoryNotDetectedError("Could not detect GitHub owner/repo"))
-    monkeypatch.setenv("LINEAR_API_KEY", "k")
-    env = make_env(tmp_path)
-    monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (fake.code_host(), None))
-    with pytest.raises(typer.Exit) as exc:
-        cli._services(None, load_config(env.config), check_repository=True)
-    assert exc.value.exit_code == 1
-
-
-def test_services_without_the_check_tolerates_an_unresolvable_repository(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Read-only commands (status/abandon/...) do not newly fail when the repository cannot be resolved."""
-    fake = InMemoryCodeHost()
-    fake.fail_always("Repository.current", RepositoryNotDetectedError("Could not detect GitHub owner/repo"))
-    monkeypatch.setenv("LINEAR_API_KEY", "k")
-    env = make_env(tmp_path)
-    monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (fake.code_host(), None))
-    services = cli._services(None, load_config(env.config))
-    assert services.pr_state is not None
-    assert len(_current_calls(fake)) == 0
 
 
 def test_default_services_github_kind_needs_work_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

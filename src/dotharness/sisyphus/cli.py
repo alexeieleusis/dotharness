@@ -37,7 +37,6 @@ from dotharness.code_host.errors import (
     AuthenticationError,
     CodeHostError,
     CodeHostTimeoutError,
-    RepositoryNotDetectedError,
     TokenCommandError,
 )
 from dotharness.code_host.factory import HostSelection, create_code_host
@@ -258,33 +257,6 @@ def _resolve_label_remover(
     return HostLabelRemover(repo)
 
 
-def _check_repository_resolves(repo: HostRepository) -> None:
-    """Startup check: fail early when the host names no repository for the clone (host-neutral, uses ``current()``).
-
-    Only :class:`RepositoryNotDetectedError` fails startup, as a ``ConfigurationError``; any other host error (auth,
-    network, timeout) is swallowed so the stage that needs the repository raises it as before. A failed call is not
-    cached by ``HostRepository``; a success is, so no second ``current()`` call is made. Skipped when an event loop is
-    already running, because ``asyncio.run`` cannot nest.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        pass
-    else:
-        return
-    try:
-        asyncio.run(repo.ref())
-    except RepositoryNotDetectedError as exc:
-        msg = (
-            f"the code host cannot resolve a repository for this clone ({exc}). Fix the `origin` remote or the "
-            "host CLI (`gh`), or, if no pull-request host is used, declare no code host "
-            "with `[project] code_host = false` (valid only with a non-host tracker)"
-        )
-        raise ConfigurationError(msg) from exc
-    except CodeHostError:  # policy: auth/network/timeout surface at the stage that needs the repository
-        return
-
-
 def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
     if config.agent.backend:
         return make_agent_runner(config.agent.backend, repo_dir, timeout_minutes=config.limits.max_run_minutes)
@@ -308,12 +280,8 @@ def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
 
 
-def default_services(config: SisyphusConfig, *, check_repository: bool = True) -> Services:
-    """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``.
-
-    ``check_repository`` runs the startup repository-resolution check; read-only commands (``status``, ``abandon``, ...)
-    pass ``False`` so they never newly fail for a clone whose repository cannot be resolved.
-    """
+def default_services(config: SisyphusConfig) -> Services:
+    """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``."""
     repo_dir = Path(config.project.repo_dir or ".").expanduser()
     if config.project.no_code_host:
         return _host_free_services(config, repo_dir)
@@ -325,9 +293,6 @@ def default_services(config: SisyphusConfig, *, check_repository: bool = True) -
     # host-backed exactly when _uses_host_items(work_item)
     tracker = _non_host_tracker(work_item) or HostIssueTracker(repo)
     runner = _make_runner(config, repo_dir)
-
-    if check_repository:  # after the tracker and runner, so their configuration errors come first
-        _check_repository_resolves(repo)
 
     async def repo_info() -> str | None:
         """The repository default branch, or ``None`` if it cannot be read (policy: Repository failure degrades)."""
@@ -367,12 +332,12 @@ def _require(config: SisyphusConfig, *keys: str) -> None:
             fail(f"config error: [project] {key} is required")
 
 
-def _services(factory: ServicesFactory | None, config: SisyphusConfig, *, check_repository: bool = False) -> Services:
-    """Build services; only ``run``/``intake`` pass ``check_repository=True`` (an injected factory is called as-is)."""
+def _services(factory: ServicesFactory | None, config: SisyphusConfig) -> Services:
+    """Build services (an injected factory is called as-is)."""
     try:
         if factory is not None:
             return factory(config)
-        return default_services(config, check_repository=check_repository)
+        return default_services(config)
     except (ConfigError, PickError, ConfigurationError) as exc:
         fail(f"config error: {exc}")
 
@@ -706,7 +671,7 @@ def run_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption 
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir")
     assert config.project.repo_dir  # noqa: S101
-    services = _services(factory, config, check_repository=True)
+    services = _services(factory, config)
     state = _RunState(present=present_enabled(config, raw))
 
     async def phase() -> None:
@@ -725,7 +690,7 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir", "brief_path_template")
     assert config.project.repo_dir and config.project.workspace_dir  # noqa: S101
-    services = _services(factory, config, check_repository=True)
+    services = _services(factory, config)
     if not config.agent.backend and factory is None:
         fail("config error: [agent] backend is not set")
     try:
