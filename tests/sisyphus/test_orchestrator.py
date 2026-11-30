@@ -2752,6 +2752,7 @@ async def test_load_inputs_reads_scope_from_the_resolved_base_tree(world: World)
     assert run.prework_files == ("tools/pkg/x.py",)
     assert world.tree_calls == [["ls-tree", "-r", "--name-only", "-z", "origin/base-branch"]]
     assert run.prework_vibeheal is False
+    assert run.prework_vibeheal_env_file is None
 
 
 async def test_load_inputs_detects_vibe_heal_configuration(world: World) -> None:
@@ -2760,6 +2761,16 @@ async def test_load_inputs_detects_vibe_heal_configuration(world: World) -> None
     run = _new_run(world)
     await run.load_prework_inputs()
     assert run.prework_vibeheal is True
+    assert run.prework_vibeheal_env_file == world.repo / ".env.vibeheal"
+
+
+async def test_load_inputs_stores_a_variant_env_file(world: World) -> None:
+    _scope_leaf(world, "- tools/pkg/x.py")
+    (world.repo / ".env.vibeheal.self").write_text("SONARQUBE_URL=https://example.test\n")
+    run = _new_run(world)
+    await run.load_prework_inputs()
+    assert run.prework_vibeheal is True
+    assert run.prework_vibeheal_env_file == world.repo / ".env.vibeheal.self"
 
 
 async def test_load_inputs_looks_in_the_config_dir_too(world: World) -> None:
@@ -2779,6 +2790,7 @@ async def test_load_inputs_looks_in_the_config_dir_too(world: World) -> None:
     )
     await run.load_prework_inputs()
     assert run.prework_vibeheal is True
+    assert run.prework_vibeheal_env_file == config_dir / ".env.vibeheal"
 
 
 @pytest.mark.parametrize("scope", ["- /etc/passwd", "- ../outside.py"])
