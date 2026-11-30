@@ -344,13 +344,7 @@ def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None]:
     return host, dict(options), token_cmd
 
 
-def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
-    try:
-        data = load_toml(path)
-    except TOMLDecodeError as e:
-        raise ConfigError(f"Invalid TOML in config file: {e}") from None  # noqa: TRY003
-
-    h = data.get("harness", {})
+def _parse_harness_section(h: dict) -> HarnessSection:
     backend = h.get("backend", "opencode")
     if backend not in BACKEND_NAMES:
         raise ConfigError(f"Invalid backend '{backend}': must be 'opencode' or 'claude'")  # noqa: TRY003
@@ -358,7 +352,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
     path_prepend = list(h.get("path_prepend", {}).values())
     rkf = h.get("review_knowledge_file")
     host, host_options, host_token_cmd = _parse_host_keys(h)
-    harness_section = HarnessSection(
+    return HarnessSection(
         backend=backend,
         host=host,
         host_options=host_options,
@@ -370,10 +364,9 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         review_knowledge_file=Path(rkf).expanduser() if rkf else None,
     )
 
-    repo = _parse_repo(data.get("repo", {}), require_repo_name=require_repo_name)
 
-    vh = data.get("vibe_heal", {})
-    vibe_heal = VibehealConfig(
+def _parse_vibe_heal(vh: dict) -> VibehealConfig:
+    return VibehealConfig(
         enabled=vh.get("enabled", False),
         python=vh.get("python", ""),
         authors=vh.get("authors", "*"),
@@ -385,44 +378,60 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         prune_projects_timeout=vh.get("prune_projects_timeout", 120),
     )
 
-    fr = data.get("focused_review", {})
-    focused_review = FocusedReviewConfig(
+
+def _parse_focused_review(fr: dict) -> FocusedReviewConfig:
+    return FocusedReviewConfig(
         enabled=fr.get("enabled", False),
         vibe_types_repo=Path(fr.get("vibe_types_repo", "~/.harness/vendor/vibe-types")).expanduser(),
     )
 
-    ac = data.get("address_comments", {})
+
+def _parse_address_comments(ac: dict) -> AddressCommentsConfig:
     raw_tc = ac.get("trusted_commenters", "*")
     if isinstance(raw_tc, str):
         trusted_commenters: str | list[str] = raw_tc
     else:
         trusted_commenters = list(raw_tc)
-    address_comments = AddressCommentsConfig(
+    return AddressCommentsConfig(
         enabled=ac.get("enabled", True),
         trusted_commenters=trusted_commenters,
     )
 
-    rr = data.get("regret_review", {})
+
+def _parse_regret_review(rr: dict) -> RegretReviewConfig:
     raw_rr_authors = rr.get("authors", "*")
-    regret_review = RegretReviewConfig(
+    return RegretReviewConfig(
         enabled=rr.get("enabled", False),
         max_diff_lines=rr.get("max_diff_lines", 50),
         authors=raw_rr_authors if isinstance(raw_rr_authors, str) else list(raw_rr_authors),
         regret_review_timeout=rr.get("regret_review_timeout", 300),
     )
 
-    test_layer_review = _parse_test_layer_review(data.get("test_layer_review", {}))
 
-    auto_approve = _parse_auto_approve(data.get("auto_approve", {}))
-
-    ci_fix = _parse_ci_fix(data.get("ci_fix", {}))
-    merge = _parse_merge(data.get("merge", {}))
-
-    lr = data.get("local_review", {})
-    local_review = LocalReviewConfig(
+def _parse_local_review(lr: dict) -> LocalReviewConfig:
+    return LocalReviewConfig(
         base=lr.get("base") or None,
         output_dir=lr.get("output_dir") or None,
     )
+
+
+def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
+    try:
+        data = load_toml(path)
+    except TOMLDecodeError as e:
+        raise ConfigError(f"Invalid TOML in config file: {e}") from None  # noqa: TRY003
+
+    harness_section = _parse_harness_section(data.get("harness", {}))
+    repo = _parse_repo(data.get("repo", {}), require_repo_name=require_repo_name)
+    vibe_heal = _parse_vibe_heal(data.get("vibe_heal", {}))
+    focused_review = _parse_focused_review(data.get("focused_review", {}))
+    address_comments = _parse_address_comments(data.get("address_comments", {}))
+    regret_review = _parse_regret_review(data.get("regret_review", {}))
+    test_layer_review = _parse_test_layer_review(data.get("test_layer_review", {}))
+    auto_approve = _parse_auto_approve(data.get("auto_approve", {}))
+    ci_fix = _parse_ci_fix(data.get("ci_fix", {}))
+    merge = _parse_merge(data.get("merge", {}))
+    local_review = _parse_local_review(data.get("local_review", {}))
 
     return HarnessConfig(
         harness=harness_section,
