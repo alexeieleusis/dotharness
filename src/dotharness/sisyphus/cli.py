@@ -291,14 +291,19 @@ def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
     return _no_backend
 
 
+def _non_host_tracker(work_item: WorkItemSource | None) -> TrackerClient | None:
+    """The Linear or file tracker for ``work_item``, or ``None`` when the items are host-backed (or unconfigured)."""
+    if work_item is not None and work_item.kind == "linear":
+        return LinearTracker(os.environ.get("LINEAR_API_KEY", ""))
+    if work_item is not None and work_item.kind == "file":
+        return FileTracker()
+    return None
+
+
 def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     """``code_host = false``: Linear or file tracker and the agent runner; no host call of any kind."""
-    work_item = config.source.work_item
-    if work_item is not None and work_item.kind == "linear":
-        tracker: TrackerClient = LinearTracker(os.environ.get("LINEAR_API_KEY", ""))
-    elif work_item is not None and work_item.kind == "file":
-        tracker = FileTracker()
-    else:  # config load rejects this combination; guard against hand-built configs
+    tracker = _non_host_tracker(config.source.work_item)
+    if tracker is None:  # config load rejects this combination; guard against hand-built configs
         raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
     return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
 
@@ -317,12 +322,8 @@ def default_services(config: SisyphusConfig, *, check_repository: bool = True) -
     _require_work_items(host, work_item)
     repo = HostRepository(host)
     label_remover = _resolve_label_remover(host, work_item, repo)
-    if work_item is not None and work_item.kind == "linear":
-        tracker: TrackerClient = LinearTracker(os.environ.get("LINEAR_API_KEY", ""))
-    elif work_item is not None and work_item.kind == "file":
-        tracker = FileTracker()
-    else:  # host-backed: exactly when _uses_host_items(work_item)
-        tracker = HostIssueTracker(repo)
+    # host-backed exactly when _uses_host_items(work_item)
+    tracker = _non_host_tracker(work_item) or HostIssueTracker(repo)
     runner = _make_runner(config, repo_dir)
 
     if check_repository:  # after the tracker and runner, so their configuration errors come first
