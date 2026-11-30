@@ -110,8 +110,8 @@ class TestClaudeBackend:
         assert kwargs["cwd"] == Path.cwd()
         assert kwargs["timeout"] == 1200
         assert kwargs["backend_options"] == ClaudeOptions(
-            print_flag="--print", output_format="json"
-        )  # R-12: no tool/permission restrictions
+            skip_permissions=True, print_flag="--print", output_format="json"
+        )  # D-12: unrestricted, which in print mode needs skip_permissions
 
     @pytest.mark.asyncio
     async def test_nonzero_exit(self, mocker: MockerFixture, sample_issue: SonarQubeIssue, source_file: Path) -> None:

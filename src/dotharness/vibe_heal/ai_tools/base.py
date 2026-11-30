@@ -221,7 +221,7 @@ class BackendTool(AITool):
     def _backend_options(self) -> BackendOptions:
         """Per-backend launcher options. vibe_heal runs every backend unrestricted (no tool or permission limits)."""
         if self.tool_type == BackendName.CLAUDE:
-            return ClaudeOptions(print_flag="--print", output_format="json")
+            return ClaudeOptions(skip_permissions=True, print_flag="--print", output_format="json")
         if self.tool_type == BackendName.OPENCODE:
             return OpencodeOptions(model=self.model)
         return cast(BackendOptions, backends.get(self.tool_type).options_type())

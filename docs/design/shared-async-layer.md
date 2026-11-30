@@ -117,8 +117,9 @@ conformance suite that `tests/backends/test_backend_conformance.py` runs over ev
   instructions for the model and come from the target repository, so a review of an untrusted repository lets that
   repository influence the review prompt. Set `no_context_files` in the profile to stop this.
 - vibe_heal (decision D-12): vibe_heal runs every backend unrestricted. The Claude restrictions
-  `--permission-mode acceptEdits` and `--allowedTools Edit,Read` were removed, so the vibe_heal Claude argv is now
-  `claude --print <prompt> --output-format json`. Pi runs `pi --print` with no tool limit (only `no_tools` could restrict it, and
+  `--permission-mode acceptEdits` and `--allowedTools Edit,Read` were removed, and the profile sets `skip_permissions=True`
+  (print mode cannot read the prompt file outside cwd or apply edits otherwise), so the vibe_heal Claude argv is now
+  `claude --dangerously-skip-permissions --print <prompt> --output-format json`. Pi runs `pi --print` with no tool limit (only `no_tools` could restrict it, and
   vibe_heal does not set it). Pi has no permission system, so it can run shell commands. This is an accepted risk.
 - The one generic vibe_heal tool, `BackendTool`, replaces `ClaudeCodeTool`, `OpenCodeTool` and `AIToolType`. `claude-code` is a
   permanent alias of `claude` in `AI_TOOL` and `--ai-tool`.
@@ -170,8 +171,8 @@ and is not wired into any of them yet.
   `skip_permissions=True, disable_slash_commands=True`. pr-review opencode =
   `standalone=True, auto=True, monitor_cwd=True, check_plugins=True`. vibe-heal claude =
   `print_flag="--print", output_format="json", permission_mode="acceptEdits",
-  allowed_tools="Edit,Read"` (the vibe-heal restrictions were removed in #286, see "Backend registry and Pi (#286)"; it now passes `print_flag="--print", output_format="json"` only).
-- Prompt file outside cwd: verified with a real `claude --print --permission-mode acceptEdits --allowedTools Edit,Read` run (cwd = a repo, prompt under `~/.local/share/dotharness/tmp`): the `Read` is not denied, because `--allowedTools Read` pre-approves it for any path. So no `add_dirs` parameter and no prompt file in cwd. I-3/I-4/I-5 copy the reference mappings as written. A caller that omits `Read` from `allowed_tools` and has no `skip_permissions` would be denied. Opt-in live test: `DOTHARNESS_LIVE_CLAUDE=1 pytest tests/test_ai_backend.py -k outside_cwd`.
+  allowed_tools="Edit,Read"` (the vibe-heal restrictions were removed in #286, see "Backend registry and Pi (#286)"; it now passes `skip_permissions=True, print_flag="--print", output_format="json"`).
+- Prompt file outside cwd: verified with a real `claude --print --permission-mode acceptEdits --allowedTools Edit,Read` run (cwd = a repo, prompt under `~/.local/share/dotharness/tmp`): the `Read` is not denied, because `--allowedTools Read` pre-approves it for any path. So no `add_dirs` parameter and no prompt file in cwd. I-3/I-4/I-5 copy the reference mappings as written. A caller that omits `Read` from `allowed_tools` and has no `skip_permissions` would be denied; the vibe-heal profile avoids that with `skip_permissions=True`. Opt-in live test: `DOTHARNESS_LIVE_CLAUDE=1 pytest tests/test_ai_backend.py -k outside_cwd`.
 - Cancelling the task kills the process group and removes the prompt file.
 - Neither argv nor env is logged or placed in exception text. Callers must keep to this.
 - Not provided: lock files, `gh`, config loading. `build_subprocess_env` lives in `subprocess_runner.py` (F-DUP-7).
