@@ -20,6 +20,7 @@ from dotharness.vibe_heal.cleanup.orchestrator import CleanupOrchestrator
 from dotharness.vibe_heal.cleanup_pr.orchestrator import (
     CleanupPrOrchestrator,
 )
+from dotharness.vibe_heal.cli_convert import default_output_path, validate_oxlint_report
 from dotharness.vibe_heal.cli_presentation import (
     display_baseline_results as _display_baseline_results,
 )
@@ -1200,21 +1201,12 @@ def convert_report(
         error(f"Error: Cannot read {input_file}: {e}")
         sys.exit(1)
 
-    if not isinstance(data, dict):
-        error(f"Error: Expected a JSON object, got {type(data).__name__}")
+    validation_error = validate_oxlint_report(data, input_file)
+    if validation_error is not None:
+        error(validation_error)
         sys.exit(1)
 
-    if "diagnostics" not in data:
-        error(f"Error: Missing 'diagnostics' key in {input_file}")
-        sys.exit(1)
-
-    if not isinstance(data["diagnostics"], list):
-        error(f"Error: 'diagnostics' must be a list, got {type(data['diagnostics']).__name__}")
-        sys.exit(1)
-
-    output_path = (
-        Path(output_file) if output_file is not None else input_path.with_name(input_path.stem + ".eslint.json")
-    )
+    output_path = default_output_path(input_path, output_file)
 
     try:
         eslint_data = convert_oxlint_to_eslint(data)
