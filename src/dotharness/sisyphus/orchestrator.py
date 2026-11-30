@@ -1137,7 +1137,7 @@ class _Run:
         if not ahead.isdigit() or int(ahead) == 0:
             return
         await self.push_branch(self.prework_branch, needs_rebase=False, extra_created=(self.prework_branch,))
-        if self.gh is None:
+        if not self.has_code_host:
             self.note(NO_CODE_HOST_NOTE)
             self.rec.base_branch = self.prework_branch
             self.rec.save()
@@ -1400,6 +1400,11 @@ class _Run:
 
     # -- PR + gate
 
+    @property
+    def has_code_host(self) -> bool:
+        """Whether the project declares a code host; when it does not, every pull request step is skipped."""
+        return self.gh is not None
+
     async def pr_number(self) -> int:
         if self.gh is None:
             raise OrchestratorError("no code host configured: there is no pull request number")
@@ -1418,7 +1423,7 @@ class _Run:
             self.write_item_config()
             read_build_commands(self.spf)
             read_gate_entries(self.spf)
-            if self.gh is None:
+            if not self.has_code_host:
                 await self.gate()
                 self.note(NO_CODE_HOST_NOTE)
                 return
@@ -1488,7 +1493,7 @@ class _Run:
 
     async def prework_link(self) -> str:
         """The feature PR body's one back-link line, or ``""`` when the item is not stacked or the PR cannot be found."""
-        if self.gh is None or self.rec.base_branch != self.prework_branch:
+        if not self.has_code_host or self.rec.base_branch != self.prework_branch:
             return ""
         pr = self.prework_pr
         if pr is None:
@@ -1564,7 +1569,7 @@ class _Run:
         :meth:`build_gate_plan`. A failing command is recorded in ``gate_failure`` and noted; the remaining commands
         are skipped and nothing is raised, so the run still completes.
         """
-        number = await self.pr_number() if self.gh is not None else None
+        number = await self.pr_number() if self.has_code_host else None
         plan, reason = await self.build_gate_plan()
         if reason is not None:
             self.note(f"gate not run for PR #{number}: {reason}" if number is not None else f"gate not run: {reason}")
