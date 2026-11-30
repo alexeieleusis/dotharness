@@ -1142,8 +1142,22 @@ def test_services_exits_1_when_the_repository_is_unresolvable(tmp_path: Path, mo
     env = make_env(tmp_path)
     monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (fake.code_host(), None))
     with pytest.raises(typer.Exit) as exc:
-        cli._services(None, load_config(env.config))
+        cli._services(None, load_config(env.config), check_repository=True)
     assert exc.value.exit_code == 1
+
+
+def test_services_without_the_check_tolerates_an_unresolvable_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read-only commands (status/abandon/...) do not newly fail when the repository cannot be resolved."""
+    fake = InMemoryCodeHost()
+    fake.fail_always("Repository.current", RepositoryNotDetectedError("Could not detect GitHub owner/repo"))
+    monkeypatch.setenv("LINEAR_API_KEY", "k")
+    env = make_env(tmp_path)
+    monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (fake.code_host(), None))
+    services = cli._services(None, load_config(env.config))
+    assert services.pr_state is not None
+    assert len(_current_calls(fake)) == 0
 
 
 def test_default_services_github_kind_needs_work_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

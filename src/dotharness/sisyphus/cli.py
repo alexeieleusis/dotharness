@@ -303,8 +303,12 @@ def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
 
 
-def default_services(config: SisyphusConfig) -> Services:
-    """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``."""
+def default_services(config: SisyphusConfig, *, check_repository: bool = True) -> Services:
+    """Real services for ``config``: the code host, Linear, the configured agent backend and ``git``.
+
+    ``check_repository`` runs the startup repository-resolution check; read-only commands (``status``, ``abandon``, ...)
+    pass ``False`` so they never newly fail for a clone whose repository cannot be resolved.
+    """
     repo_dir = Path(config.project.repo_dir or ".").expanduser()
     if config.project.no_code_host:
         return _host_free_services(config, repo_dir)
@@ -321,7 +325,8 @@ def default_services(config: SisyphusConfig) -> Services:
         tracker = HostIssueTracker(repo)
     runner = _make_runner(config, repo_dir)
 
-    _check_repository_resolves(repo)  # after the tracker and runner, so their configuration errors come first
+    if check_repository:  # after the tracker and runner, so their configuration errors come first
+        _check_repository_resolves(repo)
 
     async def repo_info() -> str | None:
         """The repository default branch, or ``None`` if it cannot be read (policy: Repository failure degrades)."""
@@ -361,9 +366,12 @@ def _require(config: SisyphusConfig, *keys: str) -> None:
             fail(f"config error: [project] {key} is required")
 
 
-def _services(factory: ServicesFactory | None, config: SisyphusConfig) -> Services:
+def _services(factory: ServicesFactory | None, config: SisyphusConfig, *, check_repository: bool = False) -> Services:
+    """Build services; only ``run``/``intake`` pass ``check_repository=True`` (an injected factory is called as-is)."""
     try:
-        return (factory or default_services)(config)
+        if factory is not None:
+            return factory(config)
+        return default_services(config, check_repository=check_repository)
     except (ConfigError, PickError, ConfigurationError) as exc:
         fail(f"config error: {exc}")
 
@@ -697,7 +705,7 @@ def run_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption 
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir")
     assert config.project.repo_dir  # noqa: S101
-    services = _services(factory, config)
+    services = _services(factory, config, check_repository=True)
     state = _RunState(present=present_enabled(config, raw))
 
     async def phase() -> None:
