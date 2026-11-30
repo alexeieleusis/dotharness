@@ -63,29 +63,13 @@ class OpenCodeTool(AITool):
         """
         from dotharness.vibe_heal.ai_tools.prompts import create_fix_prompt
 
-        if not self.is_available():
-            return FixResult(
-                success=False,
-                error_message=_CLI_NOT_FOUND_MESSAGE,
-            )
-
-        if not Path(file_path).exists():
-            return FixResult(
-                success=False,
-                error_message=f"File not found: {file_path}",
-            )
+        precheck_failure = self._precheck(file_path)
+        if precheck_failure is not None:
+            return precheck_failure
 
         prompt = create_fix_prompt(issue, file_path, rule=rule, code_context=code_context, external_docs=external_docs)
 
-        try:
-            result = await self._invoke_opencode(prompt, file_path)
-        except Exception as e:
-            return FixResult(
-                success=False,
-                error_message=f"Error invoking OpenCode: {e}",
-            )
-        else:
-            return result
+        return await self._invoke_guarded(prompt, file_path)
 
     async def fix_duplication(
         self,
@@ -101,6 +85,14 @@ class OpenCodeTool(AITool):
         Returns:
             Result of the fix attempt
         """
+        precheck_failure = self._precheck(file_path)
+        if precheck_failure is not None:
+            return precheck_failure
+
+        return await self._invoke_guarded(prompt, file_path)
+
+    def _precheck(self, file_path: str) -> FixResult | None:
+        """Return a failure result if OpenCode is unavailable or the file is missing, else None."""
         if not self.is_available():
             return FixResult(
                 success=False,
@@ -112,7 +104,10 @@ class OpenCodeTool(AITool):
                 success=False,
                 error_message=f"File not found: {file_path}",
             )
+        return None
 
+    async def _invoke_guarded(self, prompt: str, file_path: str) -> FixResult:
+        """Invoke OpenCode, converting any exception into a failed FixResult."""
         try:
             result = await self._invoke_opencode(prompt, file_path)
         except Exception as e:
