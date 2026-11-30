@@ -1,4 +1,4 @@
-"""Shared async launcher for the ``claude`` and ``opencode`` CLIs.
+"""Shared async launcher for the coding-agent CLIs registered in ``dotharness.backends`` (``claude``, ``opencode``).
 
 One entry point, ``launch``, builds the command for the named backend, delivers the prompt through a temp file,
 runs the command with ``subprocess_runner.run`` (group SIGTERM, grace, SIGKILL; also on cancellation) and returns
@@ -28,14 +28,15 @@ import os
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
+from dotharness import backends
+from dotharness.backends import Backend, BackendName
+from dotharness.backends.claude import ClaudeOptions, build_claude_command
+from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
 from dotharness.opencode_guards import (
     BackendCwdDivergedError,
     MonitorState,
-    assert_no_opencode_plugins,
     watch_cwd,
 )
 from dotharness.paths import data_dir
@@ -48,11 +49,23 @@ from dotharness.repo_guard import (
 from dotharness.subprocess_runner import RunResult, run
 from dotharness.subprocess_runner import group_alive as _group_alive  # tests patch this name
 
+__all__ = [
+    "BACKEND_NAMES",
+    "BackendName",
+    "BackendOptions",
+    "ClaudeOptions",
+    "OpencodeOptions",
+    "RunResult",
+    "build_claude_command",
+    "build_opencode_command",
+    "launch",
+    "select_backend",
+]
+
 logger = logging.getLogger(__name__)
 
 
-BackendName = Literal["claude", "opencode"]
-BACKEND_NAMES: tuple[BackendName, ...] = ("claude", "opencode")
+BACKEND_NAMES: tuple[BackendName, ...] = backends.names()
 
 TMP_DIR = data_dir() / "tmp"
 
@@ -62,102 +75,20 @@ GROUP_EXIT_POLL_SECONDS = 1.0
 _PGREP_TIMEOUT_SECONDS = 10.0
 
 
-@dataclass(frozen=True)
-class ClaudeOptions:
-    """Flags for the ``claude`` backend. Callers choose every flag; nothing is on by default."""
-
-    print_mode: bool = True
-    print_flag: str = "-p"
-    skip_permissions: bool = False
-    permission_mode: str | None = None
-    disable_slash_commands: bool = False
-    output_format: str | None = None
-    allowed_tools: str | None = None
-
-
-@dataclass(frozen=True)
-class OpencodeOptions:
-    """Flags and guards for the ``opencode`` backend. Callers choose every flag; nothing is on by default."""
-
-    standalone: bool = False
-    auto: bool = False
-    opencode_dir: str | Path | None = None
-    model: str | None = None
-    monitor_cwd: bool = False
-    check_plugins: bool = False
-
-
 BackendOptions = ClaudeOptions | OpencodeOptions
 
 
 def select_backend(name: str) -> BackendName:
-    """Return ``name`` if it is ``claude`` or ``opencode``; raise ``ValueError`` for anything else."""
-    if name == "claude":
-        return "claude"
-    if name == "opencode":
-        return "opencode"
-    msg = f"Unknown backend: {name!r} (expected one of: {', '.join(BACKEND_NAMES)})"
-    raise ValueError(msg)
+    """Return the ``BackendName`` for ``name``; raise ``ValueError`` for a name that is not registered."""
+    return backends.get(name).name
 
 
-def build_claude_command(
-    prompt: str,
-    *,
-    print_mode: bool = True,
-    print_flag: str = "-p",
-    skip_permissions: bool = False,
-    permission_mode: str | None = None,
-    disable_slash_commands: bool = False,
-    output_format: str | None = None,
-    allowed_tools: str | None = None,
-) -> list[str]:
-    """Build the ``claude`` argv. Callers choose every flag; nothing is on by default."""
-    cmd = ["claude"]
-    if skip_permissions:
-        cmd.append("--dangerously-skip-permissions")
-    if disable_slash_commands:
-        cmd.append("--disable-slash-commands")
-    if print_mode:
-        cmd += [print_flag, prompt]
-    else:
-        cmd.append(prompt)
-    if output_format:
-        cmd += ["--output-format", output_format]
-    if permission_mode:
-        cmd += ["--permission-mode", permission_mode]
-    if allowed_tools:
-        cmd += ["--allowedTools", allowed_tools]
-    return cmd
-
-
-def build_opencode_command(
-    prompt: str,
-    *,
-    standalone: bool = False,
-    auto: bool = False,
-    opencode_dir: str | Path | None = None,
-    model: str | None = None,
-) -> list[str]:
-    """Build the ``opencode run`` argv. Callers choose every flag; nothing is on by default."""
-    cmd = ["opencode", "run"]
-    if standalone:
-        cmd.append("--standalone")
-    if auto:
-        cmd.append("--auto")
-    if opencode_dir:
-        cmd += ["--dir", str(opencode_dir)]
-    cmd.append(prompt)
-    if model:
-        cmd += ["-m", model]
-    return cmd
-
-
-def _resolve_options(backend: BackendName, options: BackendOptions | None) -> BackendOptions:
-    expected = ClaudeOptions if backend == "claude" else OpencodeOptions
+def _resolve_options(backend: Backend, options: BackendOptions | None) -> BackendOptions:
+    expected = backend.options_type
     if options is None:
         return expected()
     if not isinstance(options, expected):
-        msg = f"{type(options).__name__} does not apply to the {backend} backend (expected {expected.__name__})"
+        msg = f"{type(options).__name__} does not apply to the {backend.name} backend (expected {expected.__name__})"
         raise TypeError(msg)
     return options
 
@@ -203,12 +134,16 @@ async def _wait_for_group_exit(pgid: int, prefix: str) -> None:
         await asyncio.sleep(GROUP_EXIT_POLL_SECONDS)
 
 
-async def _warn_if_backend_survived(backend: BackendName, prefix: str) -> None:
+async def _warn_if_backend_survived(backend: Backend, prefix: str) -> None:
     """After a timeout-kill, look for same-named processes that escaped the group (daemonised children).
 
-    Only pids are inspected and logged: ``pgrep -a`` would print other processes' command lines.
+    Only pids are inspected and logged: ``pgrep -a`` would print other processes' command lines. A backend without
+    a ``survivor_process_name`` is skipped.
     """
-    result = await run(["pgrep", "-x", backend], timeout=_PGREP_TIMEOUT_SECONDS)
+    process_name = backend.survivor_process_name
+    if process_name is None:
+        return
+    result = await run(["pgrep", "-x", process_name], timeout=_PGREP_TIMEOUT_SECONDS)
     pids = result.stdout.split()
     if result.returncode == 0 and pids:
         logger.warning(
@@ -216,30 +151,9 @@ async def _warn_if_backend_survived(backend: BackendName, prefix: str) -> None:
             "missed a daemonised child",
             prefix,
             len(pids),
-            backend,
+            backend.name,
             ", ".join(pids),
         )
-
-
-def _build_command(text: str, options: BackendOptions) -> list[str]:
-    if isinstance(options, ClaudeOptions):
-        return build_claude_command(
-            text,
-            print_mode=options.print_mode,
-            print_flag=options.print_flag,
-            skip_permissions=options.skip_permissions,
-            permission_mode=options.permission_mode,
-            disable_slash_commands=options.disable_slash_commands,
-            output_format=options.output_format,
-            allowed_tools=options.allowed_tools,
-        )
-    return build_opencode_command(
-        text,
-        standalone=options.standalone,
-        auto=options.auto,
-        opencode_dir=options.opencode_dir,
-        model=options.model,
-    )
 
 
 async def _run_monitored(
@@ -270,7 +184,7 @@ async def _run_monitored(
 
 
 async def _attempt(
-    backend: BackendName,
+    backend: Backend,
     prompt: str,
     *,
     cwd: str,
@@ -284,14 +198,14 @@ async def _attempt(
 ) -> RunResult:
     prompt_file = _write_prompt_file(prompt) if prompt_via_file else None
     try:
-        text = f"Read {prompt_file} and follow the instructions exactly." if prompt_file else prompt
-        cmd = _build_command(text, options)
+        text = backend.prompt_reference(prompt_file) if prompt_file else prompt
+        cmd = backend.build_command(text, options)
         result, pgid = await _run_monitored(
             cmd,
             cwd=cwd,
             env=env,
             timeout=timeout,
-            monitor_cwd=isinstance(options, OpencodeOptions) and options.monitor_cwd,
+            monitor_cwd=backend.monitor_cwd(options),
             prefix=prefix,
         )
         if pgid is not None:
@@ -309,7 +223,7 @@ async def _attempt(
 
 
 async def _run_attempts(
-    backend: BackendName,
+    backend: Backend,
     prompt: str,
     total_attempts: int,
     *,
@@ -327,7 +241,7 @@ async def _run_attempts(
     for attempt in range(1, total_attempts + 1):
         if identity_check is not None:
             await identity_check(cwd)
-        logger.info("%sRunning %s backend (attempt %d/%d, cwd=%s)", prefix, backend, attempt, total_attempts, cwd)
+        logger.info("%sRunning %s backend (attempt %d/%d, cwd=%s)", prefix, backend.name, attempt, total_attempts, cwd)
         result = await _attempt(
             backend,
             prompt,
@@ -377,7 +291,7 @@ async def launch(
     harness_repo_root: str | Path | None = None,
     backend_options: BackendOptions | None = None,
 ) -> RunResult:
-    """Run ``prompt`` through ``backend`` (``claude`` or ``opencode``) and return the last attempt's ``RunResult``.
+    """Run ``prompt`` through ``backend`` (a name registered in ``dotharness.backends``) and return the last attempt's ``RunResult``.
 
     ``cwd`` and ``timeout`` (seconds) are required: the launcher holds no default for either. ``env`` is added to
     the inherited environment; ``path_prepend`` is put in front of ``PATH``; ``PWD`` is always set to ``cwd``.
@@ -393,24 +307,23 @@ async def launch(
     ``OpencodeOptions.monitor_cwd`` kills the run if its real cwd diverges; ``OpencodeOptions.check_plugins``
     raises ``OpencodePluginError`` when ``opencode plugin list`` reports plugins.
 
-    ``backend_options`` is a ``ClaudeOptions`` or ``OpencodeOptions`` (default: all flags off); the type must match
-    ``backend`` or ``TypeError`` is raised. See the module docstring for the result and error convention.
+    ``backend_options`` is the backend's options type (``ClaudeOptions`` or ``OpencodeOptions``; default: all flags
+    off); the type must match ``backend`` or ``TypeError`` is raised. See the module docstring for the result and error convention.
     """
-    name = select_backend(backend)
-    options = _resolve_options(name, backend_options)
+    selected = backends.get(backend)
+    options = _resolve_options(selected, backend_options)
 
     cwd_str = str(cwd)
     prefix = f"{context}: " if context else ""
     full_env = _build_env(cwd_str, env, path_prepend)
-    if isinstance(options, OpencodeOptions) and options.check_plugins:
-        await assert_no_opencode_plugins(cwd_str, full_env)
+    await selected.before_run(options, cwd_str, full_env)
 
     # Snapshot once: re-snapshotting per attempt would adopt a HEAD an earlier attempt moved as the new baseline.
     harness = None
     if harness_repo_root is not None:
         harness = await snapshot_harness_repo(Path(cwd_str), Path(harness_repo_root))
     result = await _run_attempts(
-        name,
+        selected,
         prompt,
         max_retries + 1,
         retry_on_nonzero=retry_on_nonzero,

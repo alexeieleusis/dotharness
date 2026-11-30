@@ -26,6 +26,7 @@ from typing import Any
 
 import typer
 
+from dotharness import backends
 from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult
 from dotharness.opencode_guards import OpencodePluginError
 from dotharness.sisyphus.agent import Launcher
@@ -198,7 +199,7 @@ def _options(backend: str | None) -> ClaudeOptions | OpencodeOptions:
         return ClaudeOptions(disable_slash_commands=True, skip_permissions=False, allowed_tools=None)
     if backend == "opencode":
         return OpencodeOptions(check_plugins=True)
-    raise ConfigError("[agent] backend must be set to 'claude' or 'opencode' to present stop texts")
+    raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to present stop texts")
 
 
 def _exit_failure(result: RunResult, backend: str | None, timeout_minutes: float) -> str | None:

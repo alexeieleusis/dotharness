@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dotharness.ai_backend import BACKEND_NAMES
+from dotharness import backends
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.paths import fallback_repo_slug, repo_slug_from_name
 from dotharness.sisyphus import stack
@@ -27,7 +27,7 @@ TRACKER_KINDS = ("linear", "github", "host", "file")
 HOST_KINDS = ("host", "github")
 # Kind names rejected as `[source.<kind>]` tables; `[source.host]` is the host options table, so `host` is absent.
 _NON_TABLE_KINDS = ("linear", "github", "file")
-AGENT_BACKENDS: tuple[str, ...] = BACKEND_NAMES
+AGENT_BACKENDS: tuple[str, ...] = backends.names()
 DEFAULT_PICK_LABEL = "sisyphus"
 _HOST_SECTION = "source.host"
 

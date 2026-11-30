@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dotharness.ai_backend import BACKEND_NAMES
+from dotharness import backends
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.paths import default_knowledge_dir, fallback_repo_slug, repo_slug_from_name
 from dotharness.pr_review.lock import working_dir_lock_key
@@ -346,8 +346,8 @@ def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None]:
 
 def _parse_harness_section(h: dict) -> HarnessSection:
     backend = h.get("backend", "opencode")
-    if backend not in BACKEND_NAMES:
-        raise ConfigError(f"Invalid backend '{backend}': must be 'opencode' or 'claude'")  # noqa: TRY003
+    if backend not in backends.names():
+        raise ConfigError(f"Invalid backend '{backend}': must be {backends.describe_names()}")  # noqa: TRY003
 
     path_prepend = list(h.get("path_prepend", {}).values())
     rkf = h.get("review_knowledge_file")

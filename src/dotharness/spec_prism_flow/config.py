@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dotharness.ai_backend import BACKEND_NAMES
+from dotharness import backends
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.paths import default_knowledge_dir
 
@@ -16,8 +16,8 @@ class ConfigError(ValueError):
 
 
 def parse_backend(value: str, field_name: str) -> str:
-    if value not in BACKEND_NAMES:
-        raise ConfigError(f"Invalid {field_name} '{value}': must be 'claude' or 'opencode'")  # noqa: TRY003
+    if value not in backends.names():
+        raise ConfigError(f"Invalid {field_name} '{value}': must be {backends.describe_names()}")  # noqa: TRY003
     return value
 
 

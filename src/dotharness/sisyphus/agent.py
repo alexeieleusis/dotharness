@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from dotharness import backends
 from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult, launch
 from dotharness.sisyphus.config import ConfigError
 
@@ -45,7 +46,7 @@ def make_agent_runner(
     elif backend == "opencode":
         options = OpencodeOptions()
     else:
-        raise ConfigError("[agent] backend must be set to 'claude' or 'opencode' to run an agent")
+        raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to run an agent")
 
     async def runner(prompt: str) -> None:
         result = await run(backend, prompt, cwd=cwd, timeout=timeout_minutes * 60, backend_options=options)

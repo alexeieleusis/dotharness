@@ -18,7 +18,8 @@ import logging
 import subprocess
 from pathlib import Path
 
-from dotharness.ai_backend import BACKEND_NAMES, ClaudeOptions, OpencodeOptions, launch
+from dotharness import backends
+from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, launch
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import IdentityCheck, RepoIdentityError
 
@@ -54,8 +55,7 @@ class Backend:
         identity_check: IdentityCheck | None = None,
         harness_repo_root: Path | None = None,
     ):
-        if backend not in BACKEND_NAMES:
-            raise ValueError(f"Unknown backend: {backend}")  # noqa: TRY003
+        backends.get(backend)  # raises ValueError for an unregistered name
         self.backend_name = backend
         self.timeout = timeout
         self.path_prepend = path_prepend

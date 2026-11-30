@@ -9,6 +9,7 @@ from typing import Annotated
 
 import typer
 
+from dotharness import backends
 from dotharness.cli_common import fail
 from dotharness.code_host.errors import ConfigurationError
 from dotharness.code_host.factory import HostSelection, create_code_host
@@ -181,7 +182,7 @@ def cmd_validate(
         errors.append(f"repo.working_dir: path does not exist: {cfg.repo.working_dir}")
     if not cfg.harness.knowledge_dir.exists():
         errors.append(f"harness.knowledge_dir: path does not exist: {cfg.harness.knowledge_dir}")
-    backend_bin = "opencode" if cfg.harness.backend == "opencode" else "claude"
+    backend_bin = backends.get(cfg.harness.backend).executable
     if not shutil.which(backend_bin):
         errors.append(f"harness.backend: binary '{backend_bin}' not found on PATH")
     host_error = _check_host(cfg)
