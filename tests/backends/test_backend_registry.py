@@ -37,6 +37,20 @@ def test_register_rejects_duplicate_name() -> None:
         backends.register(claude.ClaudeBackend())
 
 
+def test_register_rejects_name_outside_backend_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(backends, "_REGISTRY", dict(backends._REGISTRY))
+
+    class Fake(claude.ClaudeBackend):
+        name = "fake"  # type: ignore[assignment]
+
+    with pytest.raises(ValueError, match="not a BackendName member: 'fake'"):
+        backends.register(Fake())
+    assert "fake" not in backends._REGISTRY
+    assert backends.names() == tuple(BackendName)
+    with pytest.raises(ValueError, match=r"^Unknown backend: 'nope'"):
+        backends.get("nope")
+
+
 def test_register_adds_and_names_lists_it(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(backends, "_REGISTRY", dict(backends._REGISTRY))
     # Only BackendName members can be registered; remove one first to re-register a stand-in.

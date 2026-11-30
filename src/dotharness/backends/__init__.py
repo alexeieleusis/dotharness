@@ -81,7 +81,15 @@ _REGISTRY: dict[str, Backend] = {}
 
 
 def register(backend: Backend) -> Backend:
-    """Add ``backend`` to the registry; raise ``ValueError`` when its name is taken. Returns ``backend``."""
+    """Add ``backend`` to the registry; raise ``ValueError`` when its name is taken or not a ``BackendName`` member.
+
+    Returns ``backend``.
+    """
+    try:
+        BackendName(backend.name)
+    except ValueError:
+        msg = f"Backend name is not a BackendName member: {backend.name!r}"
+        raise ValueError(msg) from None
     if backend.name in _REGISTRY:
         msg = f"Backend already registered: {backend.name!r}"
         raise ValueError(msg)
