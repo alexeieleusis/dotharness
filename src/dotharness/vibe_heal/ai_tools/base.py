@@ -3,10 +3,10 @@
 import shutil
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from dotharness import backends
-from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, launch
+from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, launch
 from dotharness.backends import BackendName
 from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS, parse_modified_files
 from dotharness.vibe_heal.ai_tools.models import FixResult
@@ -224,7 +224,12 @@ class BackendTool(AITool):
             return ClaudeOptions(skip_permissions=True, print_flag="--print", output_format="json")
         if self.tool_type == BackendName.OPENCODE:
             return OpencodeOptions(model=self.model)
-        return cast(BackendOptions, backends.get(self.tool_type).options_type())
+        if self.tool_type == BackendName.PI:
+            return PiOptions(
+                no_session=True
+            )  # R-15: every Pi profile sets no_session; the dataclass default stays False
+        msg = f"No vibe_heal options profile for backend {self.tool_type!r}"
+        raise ValueError(msg)
 
     def _parse_modified_files(self, stdout: str, file_path: str) -> list[str]:
         """Files the run modified: Claude reports them in its JSON output, other backends are assumed to edit one."""

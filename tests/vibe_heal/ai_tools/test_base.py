@@ -3,6 +3,7 @@
 import pytest
 
 from dotharness import backends
+from dotharness.ai_backend import PiOptions
 from dotharness.backends import BackendName
 from dotharness.vibe_heal.ai_tools.base import (
     TOOL_ALIASES,
@@ -33,6 +34,15 @@ class TestToolNames:
         """BackendTool.display_name follows its backend."""
         assert BackendTool(BackendName.CLAUDE).display_name == "Claude Code"
         assert BackendTool(BackendName.OPENCODE).display_name == "OpenCode"
+
+    def test_pi_options_disable_session(self) -> None:
+        """R-15: vibe_heal runs Pi with no_session=True."""
+        assert BackendTool(BackendName.PI)._backend_options() == PiOptions(no_session=True)
+
+    def test_unknown_backend_has_no_options_profile(self) -> None:
+        """A backend without a consumer-owned profile raises instead of silently using defaults."""
+        with pytest.raises(ValueError, match="No vibe_heal options profile"):
+            BackendTool("other")._backend_options()  # type: ignore[arg-type]
 
     def test_canonical_names(self) -> None:
         """Canonical names resolve to the enum members, case-insensitively."""
