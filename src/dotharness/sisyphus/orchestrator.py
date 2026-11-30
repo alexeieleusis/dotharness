@@ -1493,12 +1493,13 @@ class _Run:
 
     async def prework_link(self) -> str:
         """The feature PR body's one back-link line, or ``""`` when the item is not stacked or the PR cannot be found."""
-        if not self.has_code_host or self.rec.base_branch != self.prework_branch:
+        gh = self.gh
+        if gh is None or self.rec.base_branch != self.prework_branch:
             return ""
         pr = self.prework_pr
         if pr is None:
             try:
-                pr = await self.gh.find_pr(self.prework_branch)
+                pr = await gh.find_pr(self.prework_branch)
             except CodeHostError:
                 return ""
         if pr is None:
