@@ -1,5 +1,6 @@
 """Git churn loader: ``git log --numstat`` text parser and the loader that runs it."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -104,17 +105,23 @@ async def load_commits(root: str, since: str, *, cwd: Path | None = None) -> lis
     )
     if result.not_found or result.timed_out or result.returncode != 0:
         raise GitError(f"git log failed: {result.stderr.strip()}")  # noqa: TRY003
-    commits = parse_numstat_log(result.stdout)
-    prefix = base.relative_to(toplevel).as_posix()
+    return _rebase_commits(parse_numstat_log(result.stdout), base.relative_to(toplevel).as_posix())
+
+
+def _rebase_commits(commits: list[Commit], prefix: str) -> list[Commit]:
+    """Rewrite toplevel-relative paths relative to ``prefix``, dropping paths outside it.
+
+    A ``"."`` prefix (cwd is the toplevel) returns ``commits`` unchanged.
+    """
     if prefix == ".":
         return commits
+    rebase = _rebase(prefix)
     return [
-        Commit(c.hash, c.author_email, c.subject, tuple(ch for ch in map(_rebase(prefix), c.changes) if ch))
-        for c in commits
+        Commit(c.hash, c.author_email, c.subject, tuple(ch for ch in map(rebase, c.changes) if ch)) for c in commits
     ]
 
 
-def _rebase(prefix: str):
+def _rebase(prefix: str) -> Callable[[FileChange], FileChange | None]:
     base = PurePosixPath(prefix)
 
     def rebase(change: FileChange) -> FileChange | None:
