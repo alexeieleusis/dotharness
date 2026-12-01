@@ -232,7 +232,7 @@ class BackendTool(AITool):
     async def _invoke(self, prompt: str, file_path: str) -> FixResult:
         """Run the backend and map its result to a FixResult."""
         result = await launch(
-            self._executable,
+            self.tool_type,
             prompt,
             cwd=Path.cwd(),
             timeout=self.timeout,
