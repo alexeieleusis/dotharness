@@ -34,6 +34,15 @@ async def _git_user_email(cwd: Path) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def _check_root(root: str, cwd: Path) -> None:
+    """Fail unless ``root`` is an existing directory inside ``cwd``."""
+    resolved = (cwd / root).resolve()
+    if not resolved.is_dir():
+        fail(f"root directory not found: {root}")
+    if not resolved.is_relative_to(cwd.resolve()):
+        fail(f"root must be inside the current directory: {root}")
+
+
 @app.command()
 def hotspots(
     root: Annotated[str, typer.Option(help="Directory to scan, relative to the current directory.")] = "src",
@@ -56,8 +65,7 @@ def hotspots(
         providers = [get_provider(n.strip()) for n in smells.split(",") if n.strip()]
     except ValueError as exc:
         fail(str(exc))
-    if not (cwd / root).is_dir():
-        fail(f"root directory not found: {root}")
+    _check_root(root, cwd)
     try:
         email = author if author is not None else asyncio.run(_git_user_email(cwd))
         commits = asyncio.run(load_commits(root, since, cwd=cwd))

@@ -93,6 +93,13 @@ def test_hotspots_repeatable_output(repo):
 def test_hotspots_failures(repo, tmp_path_factory, monkeypatch):
     res = runner.invoke(app, ["hotspots", "--root", "missing"])
     assert res.exit_code == 1
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "a.tsx").write_text("export const A = 1;\n")
+    for bad_root in (str(outside), "../" + outside.name):
+        res = runner.invoke(app, ["hotspots", "--root", bad_root])
+        assert res.exit_code == 1
+        assert "inside the current directory" in res.output
+        assert not isinstance(res.exception, ValueError)
     res = runner.invoke(app, ["hotspots", "--unit-strategy", "nope"])
     assert res.exit_code == 1
     res = runner.invoke(app, ["hotspots", "--smells", "nope"])
