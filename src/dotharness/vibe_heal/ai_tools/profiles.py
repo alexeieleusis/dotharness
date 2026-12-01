@@ -3,8 +3,11 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions
+from dotharness.ai_backend import BackendOptions
 from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.vibe_heal.ai_tools.output import parse_modified_files
 
 

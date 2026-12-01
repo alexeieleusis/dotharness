@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from pytest_mock import MockerFixture
 
-from dotharness.ai_backend import OpencodeOptions
 from dotharness.backends import BackendName
+from dotharness.backends.opencode import OpencodeOptions
 from dotharness.subprocess_runner import RunResult
 from dotharness.vibe_heal.ai_tools import BackendTool
 from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue

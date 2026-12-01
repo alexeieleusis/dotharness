@@ -12,8 +12,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from dotharness import backends
-from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, RunResult, launch
+from dotharness.ai_backend import BackendOptions, RunResult, launch
 from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.sisyphus.config import ConfigError
 
 

@@ -1,11 +1,9 @@
-"""``PiOptions``: all-off defaults, immutability and membership in ``BackendOptions``."""
+"""``PiOptions``: all-off defaults, and immutability."""
 
 import dataclasses
-import typing
 
 import pytest
 
-from dotharness import ai_backend
 from dotharness.backends.pi import PiOptions
 
 
@@ -21,12 +19,3 @@ def test_defaults_are_all_off() -> None:
 def test_is_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(PiOptions(), "model", "x")  # noqa: B010
-
-
-def test_importable_from_ai_backend() -> None:
-    assert ai_backend.PiOptions is PiOptions
-    assert "PiOptions" in ai_backend.__all__
-
-
-def test_member_of_backend_options() -> None:
-    assert PiOptions in typing.get_args(ai_backend.BackendOptions)

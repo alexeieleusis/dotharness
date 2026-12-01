@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 
 from dotharness import ai_backend, backends
-from dotharness.ai_backend import BACKEND_NAMES, ClaudeOptions, PiOptions, build_pi_command, launch, select_backend
+from dotharness.ai_backend import launch, select_backend
 from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.pi import PiOptions, build_pi_command
 
 
 def test_default_argv_is_print_then_double_dash_then_prompt() -> None:
@@ -50,7 +52,7 @@ def test_backend_object_and_registration() -> None:
     assert backend.survivor_process_name is None
     assert backend.options_type is PiOptions
     assert backend.monitor_cwd(PiOptions()) is False
-    assert "pi" in BACKEND_NAMES
+    assert "pi" in backends.names()
     assert select_backend("pi") is BackendName.PI
     assert backend.build_command("x", PiOptions(no_session=True)) == ["pi", "--print", "--no-session", "--", "x"]
 

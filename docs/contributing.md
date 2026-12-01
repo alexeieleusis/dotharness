@@ -43,7 +43,7 @@ registered in a registry. `ai_backend.launch`, `select_backend`, the config vali
    `before_run` and `monitor_cwd` hooks; override them only when the CLI needs a pre-flight check or
    a cwd monitor. End the module with `register(<Name>Backend())`.
 3. Import the module at the bottom of `backends/__init__.py` so that importing the package
-   registers it, and add the options dataclass to `BackendOptions` in `ai_backend.py`.
+   registers it. `BackendOptions` is `Any`, so nothing in `ai_backend.py` changes.
 4. Add a `PROFILES` entry in `vibe_heal/ai_tools/profiles.py` (display name, launcher options, output parsing) and a profile (the
    options each tool passes) to the profile table of each consumer (`PR_REVIEW_PROFILES` in
    `pr_review/backend.py`, `PROSE_REVIEW_PROFILES` in `spec_prism_flow/prose_review.py`,

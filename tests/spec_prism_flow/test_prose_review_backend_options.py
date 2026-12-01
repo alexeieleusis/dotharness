@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
 from dotharness.spec_prism_flow.prose_review import _backend_options
 
 

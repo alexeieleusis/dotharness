@@ -6,14 +6,15 @@ from typing import Any
 import pytest
 
 from dotharness import backends
-from dotharness.ai_backend import BACKEND_NAMES, ClaudeOptions, OpencodeOptions, _resolve_options, select_backend
+from dotharness.ai_backend import _resolve_options, select_backend
 from dotharness.backends import BackendBase, BackendName, claude, opencode
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
 
 
 def test_registry_names_equal_enum_members() -> None:
     assert set(backends.names()) == set(BackendName)
     assert len(backends.names()) == len(BackendName)
-    assert backends.names() == BACKEND_NAMES
 
 
 def test_enum_members_compare_equal_to_plain_strings() -> None:
@@ -136,7 +137,7 @@ def test_consumer_messages_name_the_registered_backends(tmp_path: Path) -> None:
     from dotharness.pr_review.config import ConfigError as PrConfigError
     from dotharness.pr_review.config import _parse_harness_section
     from dotharness.sisyphus import agent, present
-    from dotharness.sisyphus.config import AGENT_BACKENDS, ConfigError
+    from dotharness.sisyphus.config import ConfigError
     from dotharness.spec_prism_flow.config import ConfigError as SpecError
     from dotharness.spec_prism_flow.config import parse_backend
 
@@ -149,7 +150,6 @@ def test_consumer_messages_name_the_registered_backends(tmp_path: Path) -> None:
     assert "'claude', 'opencode' or 'pi'" in str(run_exc.value)
     with pytest.raises(ConfigError, match="'claude', 'opencode' or 'pi' to present stop texts"):
         present._options("bogus")
-    assert backends.names() == AGENT_BACKENDS
 
 
 def test_pr_review_adapter_rejects_unknown_backend_via_registry() -> None:

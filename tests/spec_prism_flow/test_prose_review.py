@@ -4,7 +4,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
 from dotharness.git_utils import GitError
 from dotharness.spec_prism_flow import prose_review
 from dotharness.spec_prism_flow.config import ProseReviewConfig

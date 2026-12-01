@@ -20,8 +20,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from dotharness import backends
-from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, launch
+from dotharness.ai_backend import BackendOptions, launch
 from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import IdentityCheck, RepoIdentityError
 

@@ -21,7 +21,9 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult
+from dotharness.ai_backend import RunResult
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
 from dotharness.code_host import (
     Capability,
     ChangeRequestState,

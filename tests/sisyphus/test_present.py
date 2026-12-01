@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult
+from dotharness.ai_backend import RunResult
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
 from dotharness.opencode_guards import OpencodePluginError
 from dotharness.sisyphus.present import (
     build_prompt,

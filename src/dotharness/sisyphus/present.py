@@ -27,8 +27,11 @@ from typing import Any
 import typer
 
 from dotharness import backends
-from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, RunResult
+from dotharness.ai_backend import BackendOptions, RunResult
 from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.opencode_guards import OpencodePluginError
 from dotharness.sisyphus.agent import Launcher
 from dotharness.sisyphus.config import ConfigError

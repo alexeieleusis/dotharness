@@ -3,8 +3,8 @@
 import pytest
 
 from dotharness import backends
-from dotharness.ai_backend import PiOptions
 from dotharness.backends import BackendName
+from dotharness.backends.pi import PiOptions
 from dotharness.vibe_heal.ai_tools.base import (
     TOOL_ALIASES,
     BackendTool,

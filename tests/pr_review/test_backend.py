@@ -13,12 +13,8 @@ from unittest.mock import patch
 import pytest
 
 from dotharness import subprocess_runner
-from dotharness.ai_backend import (
-    ClaudeOptions,
-    OpencodeOptions,
-    build_claude_command,
-    build_opencode_command,
-)
+from dotharness.backends.claude import ClaudeOptions, build_claude_command
+from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
 from dotharness.pr_review import backend as backend_mod
 from dotharness.pr_review.backend import (
     Backend,

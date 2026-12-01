@@ -27,7 +27,6 @@ TRACKER_KINDS = ("linear", "github", "host", "file")
 HOST_KINDS = ("host", "github")
 # Kind names rejected as `[source.<kind>]` tables; `[source.host]` is the host options table, so `host` is absent.
 _NON_TABLE_KINDS = ("linear", "github", "file")
-AGENT_BACKENDS: tuple[str, ...] = backends.names()
 DEFAULT_PICK_LABEL = "sisyphus"
 _HOST_SECTION = "source.host"
 
@@ -366,7 +365,7 @@ def _parse_project(raw: Any) -> ProjectConfig:
 
 def _parse_agent(raw: Any) -> AgentConfig:
     t = _table(raw, "agent", ("backend",))
-    return AgentConfig(backend=_choice(_str(t, "agent", "backend"), "agent", "backend", AGENT_BACKENDS))
+    return AgentConfig(backend=_choice(_str(t, "agent", "backend"), "agent", "backend", backends.names()))
 
 
 def _parse_knowledge(raw: Any) -> KnowledgeConfig:
