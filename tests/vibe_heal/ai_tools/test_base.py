@@ -46,7 +46,7 @@ class TestToolNames:
     def test_unknown_backend_has_no_options_profile(self) -> None:
         """A backend without a consumer-owned profile raises instead of silently using defaults."""
         with pytest.raises(ValueError, match="No vibe_heal options profile"):
-            BackendTool("other")._backend_options()  # type: ignore[arg-type]
+            BackendTool("other")._backend_options()  # ty: ignore[invalid-argument-type]
 
     def test_canonical_names(self) -> None:
         """Canonical names resolve to the enum members, case-insensitively."""

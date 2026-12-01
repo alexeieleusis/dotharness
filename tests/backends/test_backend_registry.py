@@ -45,7 +45,7 @@ def test_register_rejects_name_outside_backend_name(monkeypatch: pytest.MonkeyPa
         name = "fake"  # type: ignore[assignment]
 
     with pytest.raises(ValueError, match="not a BackendName member: 'fake'"):
-        backends.register(Fake())
+        backends.register(Fake())  # ty: ignore[invalid-argument-type]
     assert "fake" not in backends._REGISTRY
     assert backends.names() == tuple(BackendName)
     with pytest.raises(ValueError, match=r"^Unknown backend: 'nope'"):
