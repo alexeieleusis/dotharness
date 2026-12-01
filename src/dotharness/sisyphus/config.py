@@ -258,6 +258,17 @@ def _parse_work_item(raw: Any) -> WorkItemSource:
     )
 
 
+def _parse_host(raw: Any) -> HostSource:
+    t = _table(raw, _HOST_SECTION, ("token_cmd", "name", "options"))
+    name = _str(t, _HOST_SECTION, "name")
+    if name is not None and not name.strip():
+        raise ConfigError("[source.host] name must be a non-empty string")
+    options = t.get("options", {})
+    if not isinstance(options, dict):
+        raise ConfigError(f"[source.host] options must be a table, got {type(options).__name__}")
+    return HostSource(token_cmd=_str(t, _HOST_SECTION, "token_cmd"), name=name, options=dict(options))
+
+
 def _parse_source(raw: Any) -> SourceConfig:
     if not isinstance(raw, dict):
         raise ConfigError(f"[source] must be a table, got {type(raw).__name__}")
@@ -276,16 +287,7 @@ def _parse_source(raw: Any) -> SourceConfig:
     if "ci" in raw:
         # [source.ci] is accepted and ignored; its keys belong to harness.
         _table(raw["ci"], "source.ci", (), passthrough=True)
-    host = None
-    if "host" in raw:
-        t = _table(raw["host"], _HOST_SECTION, ("token_cmd", "name", "options"))
-        name = _str(t, _HOST_SECTION, "name")
-        if name is not None and not name.strip():
-            raise ConfigError("[source.host] name must be a non-empty string")
-        options = t.get("options", {})
-        if not isinstance(options, dict):
-            raise ConfigError(f"[source.host] options must be a table, got {type(options).__name__}")
-        host = HostSource(token_cmd=_str(t, _HOST_SECTION, "token_cmd"), name=name, options=dict(options))
+    host = _parse_host(raw["host"]) if "host" in raw else None
     return SourceConfig(work_item=work_item, host=host)
 
 

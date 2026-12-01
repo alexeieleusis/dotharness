@@ -41,6 +41,13 @@ def _build_prompt(skill_path: Path, relative_target: Path) -> str:
     )
 
 
+def _backend_options(backend: str, target_toplevel: Path) -> ClaudeOptions | OpencodeOptions:
+    if backend == "opencode":
+        # Deliberately no auto=True: asymmetric with the Claude options.
+        return OpencodeOptions(standalone=True, opencode_dir=target_toplevel)
+    return ClaudeOptions(skip_permissions=True, disable_slash_commands=True)
+
+
 async def review_document(
     cfg: ProseReviewConfig,
     target_path: Path,
@@ -63,11 +70,7 @@ async def review_document(
             return
 
         prompt = _build_prompt(skill_path, relative_target)
-        if cfg.backend == "opencode":
-            # Deliberately no auto=True: asymmetric with the Claude options.
-            options: ClaudeOptions | OpencodeOptions = OpencodeOptions(standalone=True, opencode_dir=target_toplevel)
-        else:
-            options = ClaudeOptions(skip_permissions=True, disable_slash_commands=True)
+        options = _backend_options(cfg.backend, target_toplevel)
         result = await launch(
             cfg.backend,
             prompt,

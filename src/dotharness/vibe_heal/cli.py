@@ -6,7 +6,7 @@ import logging
 import sys
 from importlib.metadata import version as _package_version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from rich.logging import RichHandler
@@ -20,6 +20,7 @@ from dotharness.vibe_heal.cleanup.orchestrator import CleanupOrchestrator
 from dotharness.vibe_heal.cleanup_pr.orchestrator import (
     CleanupPrOrchestrator,
 )
+from dotharness.vibe_heal.cli_convert import default_output_path, validate_oxlint_report
 from dotharness.vibe_heal.cli_presentation import (
     display_baseline_results as _display_baseline_results,
 )
@@ -134,6 +135,20 @@ def _resolve_cleanup_base(config: VibeHealConfig, base_branch: str | None) -> st
             "Pass --base-branch or set DOTHARNESS_BASE_BRANCH if that is not your default branch."
         )
     return resolution.ref
+
+
+def _exit_configuration_error(exc: Exception) -> NoReturn:
+    """Report a configuration failure and exit with status 1."""
+    error(f"Configuration error: {exc}")
+    sys.exit(1)
+
+
+def _exit_unexpected_error(exc: Exception, verbose: bool) -> NoReturn:
+    """Report an unexpected failure (with traceback when verbose) and exit with status 1."""
+    error(f"Error: {exc}")
+    if verbose:
+        console.print_exception()
+    sys.exit(1)
 
 
 def setup_logging(verbose: bool) -> None:
@@ -260,13 +275,9 @@ def fix(
             sys.exit(1)
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 @app.command()
@@ -336,13 +347,9 @@ def dedupe(
             sys.exit(1)
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_cleanup(
@@ -438,13 +445,9 @@ def cleanup(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_cleanup_pr(
@@ -589,13 +592,9 @@ def cleanup_pr(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_dedupe_branch(
@@ -691,13 +690,9 @@ def dedupe_branch(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_prune_projects(
@@ -793,13 +788,9 @@ def prune_projects(
             )
         )
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_review(
@@ -928,16 +919,12 @@ def _review_post_mode(
         warn(str(e))
         console.print("[dim]Report saved; use --post later when a PR is available.[/dim]")
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except FileNotFoundError as e:
         error(str(e))
         sys.exit(1)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 async def _run_baseline(config: VibeHealConfig, code_host: CodeHost) -> None:
@@ -967,13 +954,9 @@ def _review_baseline_mode(env_file: str | None, verbose: bool) -> None:
         code_host = _start_code_host(config)
         asyncio.run(_run_baseline(config=config, code_host=code_host))
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 @app.command()
@@ -1070,8 +1053,7 @@ def review(
         )
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except FileNotFoundError as e:
         error(str(e))
         sys.exit(1)
@@ -1079,10 +1061,7 @@ def review(
         warn(str(e))
         console.print("[dim]Report saved; use --post later when a PR is available.[/dim]")
     except Exception as e:
-        error(f"Error: {e}")
-        if verbose:
-            console.print_exception()
-        sys.exit(1)
+        _exit_unexpected_error(e, verbose)
 
 
 @app.command()
@@ -1108,8 +1087,7 @@ def config(
         console.print(f"  Code Context Lines: {cfg.code_context_lines}")
         console.print(f"  Include Rule Description: {cfg.include_rule_description}")
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
 
 
 @app.command()
@@ -1168,8 +1146,7 @@ def debug_issues(
         asyncio.run(_debug())
 
     except (ConfigurationError, CodeHostConfigurationError) as e:
-        error(f"Configuration error: {e}")
-        sys.exit(1)
+        _exit_configuration_error(e)
     except Exception as e:
         error(f"Error: {e}")
         console.print_exception()
@@ -1200,21 +1177,12 @@ def convert_report(
         error(f"Error: Cannot read {input_file}: {e}")
         sys.exit(1)
 
-    if not isinstance(data, dict):
-        error(f"Error: Expected a JSON object, got {type(data).__name__}")
+    validation_error = validate_oxlint_report(data, input_file)
+    if validation_error is not None:
+        error(validation_error)
         sys.exit(1)
 
-    if "diagnostics" not in data:
-        error(f"Error: Missing 'diagnostics' key in {input_file}")
-        sys.exit(1)
-
-    if not isinstance(data["diagnostics"], list):
-        error(f"Error: 'diagnostics' must be a list, got {type(data['diagnostics']).__name__}")
-        sys.exit(1)
-
-    output_path = (
-        Path(output_file) if output_file is not None else input_path.with_name(input_path.stem + ".eslint.json")
-    )
+    output_path = default_output_path(input_path, output_file)
 
     try:
         eslint_data = convert_oxlint_to_eslint(data)

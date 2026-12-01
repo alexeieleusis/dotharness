@@ -33,6 +33,10 @@ class OpenCodeTool(AITool):
         self.timeout = timeout
         self.model = model
 
+    @property
+    def _not_found_message(self) -> str:
+        return _CLI_NOT_FOUND_MESSAGE
+
     def is_available(self) -> bool:
         """Check if OpenCode CLI is installed.
 
@@ -63,29 +67,9 @@ class OpenCodeTool(AITool):
         """
         from dotharness.vibe_heal.ai_tools.prompts import create_fix_prompt
 
-        if not self.is_available():
-            return FixResult(
-                success=False,
-                error_message=_CLI_NOT_FOUND_MESSAGE,
-            )
-
-        if not Path(file_path).exists():
-            return FixResult(
-                success=False,
-                error_message=f"File not found: {file_path}",
-            )
-
         prompt = create_fix_prompt(issue, file_path, rule=rule, code_context=code_context, external_docs=external_docs)
 
-        try:
-            result = await self._invoke_opencode(prompt, file_path)
-        except Exception as e:
-            return FixResult(
-                success=False,
-                error_message=f"Error invoking OpenCode: {e}",
-            )
-        else:
-            return result
+        return await self._guarded_fix(prompt, file_path)
 
     async def fix_duplication(
         self,
@@ -101,29 +85,9 @@ class OpenCodeTool(AITool):
         Returns:
             Result of the fix attempt
         """
-        if not self.is_available():
-            return FixResult(
-                success=False,
-                error_message=_CLI_NOT_FOUND_MESSAGE,
-            )
+        return await self._guarded_fix(prompt, file_path)
 
-        if not Path(file_path).exists():
-            return FixResult(
-                success=False,
-                error_message=f"File not found: {file_path}",
-            )
-
-        try:
-            result = await self._invoke_opencode(prompt, file_path)
-        except Exception as e:
-            return FixResult(
-                success=False,
-                error_message=f"Error invoking OpenCode: {e}",
-            )
-        else:
-            return result
-
-    async def _invoke_opencode(
+    async def _invoke(
         self,
         prompt: str,
         file_path: str,
