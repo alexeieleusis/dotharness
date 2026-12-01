@@ -6,31 +6,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dotharness import backends
-from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, launch
+from dotharness.ai_backend import BackendOptions, launch
 from dotharness.backends import BackendName
-from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS, parse_modified_files
 from dotharness.vibe_heal.ai_tools.models import FixResult
+from dotharness.vibe_heal.ai_tools.profiles import PROFILES, BackendProfile
 
 if TYPE_CHECKING:
     from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue, SonarQubeRule, SourceLine
 
 # Decision D-6: one timeout for every backend, enforced by the shared launcher (which kills the process group).
-DEFAULT_TIMEOUT_SECONDS = CLAUDE_TIMEOUT_SECONDS
+DEFAULT_TIMEOUT_SECONDS = 1200
 
 # Names accepted in config and ``--ai-tool`` besides the registry names. ``claude-code`` is the pre-registry spelling
 # of ``claude`` and stays accepted permanently (decision D-9).
 TOOL_ALIASES: dict[str, BackendName] = {"claude-code": BackendName.CLAUDE}
 
-_DISPLAY_NAMES: dict[str, str] = {
-    BackendName.CLAUDE: "Claude Code",
-    BackendName.OPENCODE: "OpenCode",
-    BackendName.PI: "Pi",
-}
-
 
 def display_name(name: str) -> str:
     """Human-readable name of a backend; the registry name itself when none is known."""
-    return _DISPLAY_NAMES.get(name, name)
+    profile = PROFILES.get(name)
+    return profile.display_name if profile else name
 
 
 def normalize_tool_name(value: str) -> BackendName:
@@ -137,7 +132,7 @@ class BackendTool(AITool):
         Args:
             tool_type: Registered backend to run
             timeout: Timeout in seconds for AI operations (default: 1200, decision D-6)
-            model: Model for backends that take one (opencode, provider/model format)
+            model: Model for backends that take one (opencode and pi)
         """
         self.tool_type = tool_type
         self.timeout = timeout
@@ -218,24 +213,21 @@ class BackendTool(AITool):
         except Exception as e:
             return FixResult(success=False, error_message=f"Error invoking {self.display_name}: {e}")
 
+    @property
+    def _profile(self) -> BackendProfile:
+        profile = PROFILES.get(self.tool_type)
+        if profile is None:
+            msg = f"No vibe_heal options profile for backend {self.tool_type!r}"
+            raise ValueError(msg)
+        return profile
+
     def _backend_options(self) -> BackendOptions:
-        """Per-backend launcher options. vibe_heal runs every backend unrestricted (no tool or permission limits)."""
-        if self.tool_type == BackendName.CLAUDE:
-            return ClaudeOptions(skip_permissions=True, print_flag="--print", output_format="json")
-        if self.tool_type == BackendName.OPENCODE:
-            return OpencodeOptions(model=self.model)
-        if self.tool_type == BackendName.PI:
-            return PiOptions(
-                no_session=True
-            )  # R-15: every Pi profile sets no_session; the dataclass default stays False
-        msg = f"No vibe_heal options profile for backend {self.tool_type!r}"
-        raise ValueError(msg)
+        """Per-backend launcher options from the profile table."""
+        return self._profile.options(self.model)
 
     def _parse_modified_files(self, stdout: str, file_path: str) -> list[str]:
-        """Files the run modified: Claude reports them in its JSON output, other backends are assumed to edit one."""
-        if self.tool_type == BackendName.CLAUDE:
-            return parse_modified_files(stdout, file_path)
-        return [file_path]
+        """Files the run modified, as the backend's profile reads them from its output."""
+        return self._profile.parse_modified_files(stdout, file_path)
 
     async def _invoke(self, prompt: str, file_path: str) -> FixResult:
         """Run the backend and map its result to a FixResult."""

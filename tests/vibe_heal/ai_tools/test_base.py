@@ -39,6 +39,10 @@ class TestToolNames:
         """R-15: vibe_heal runs Pi with no_session=True."""
         assert BackendTool(BackendName.PI)._backend_options() == PiOptions(no_session=True)
 
+    def test_pi_options_carry_model(self) -> None:
+        """The model reaches every backend whose options take one, not only opencode."""
+        assert BackendTool(BackendName.PI, model="p/m")._backend_options() == PiOptions(model="p/m", no_session=True)
+
     def test_unknown_backend_has_no_options_profile(self) -> None:
         """A backend without a consumer-owned profile raises instead of silently using defaults."""
         with pytest.raises(ValueError, match="No vibe_heal options profile"):

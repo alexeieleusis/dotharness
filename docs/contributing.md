@@ -44,7 +44,7 @@ registered in a registry. `ai_backend.launch`, `select_backend`, the config vali
    a cwd monitor. End the module with `register(<Name>Backend())`.
 3. Import the module at the bottom of `backends/__init__.py` so that importing the package
    registers it, and add the options dataclass to `BackendOptions` in `ai_backend.py`.
-4. Add a display name to `_DISPLAY_NAMES` in `vibe_heal/ai_tools/base.py` and a profile (the
+4. Add a `PROFILES` entry in `vibe_heal/ai_tools/profiles.py` (display name, launcher options, output parsing) and a profile (the
    options each tool passes) to the profile table of each consumer (`PR_REVIEW_PROFILES` in
    `pr_review/backend.py`, `PROSE_REVIEW_PROFILES` in `spec_prism_flow/prose_review.py`,
    `AGENT_PROFILES` in `sisyphus/agent.py`, `PRESENT_PROFILES` in `sisyphus/present.py`).

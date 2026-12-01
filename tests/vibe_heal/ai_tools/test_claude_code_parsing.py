@@ -2,7 +2,7 @@
 
 import json
 
-from dotharness.vibe_heal.ai_tools.claude_code import (
+from dotharness.vibe_heal.ai_tools.output import (
     extract_file_path_from_tool_use,
     extract_modified_files_from_data,
     parse_modified_files,

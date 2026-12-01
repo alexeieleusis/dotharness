@@ -1,9 +1,7 @@
-"""Claude Code specific helpers: parsing of the JSON output of ``claude --output-format json``."""
+"""Parsing of backend output: the JSON output of ``claude --output-format json``."""
 
 import json
 from typing import cast
-
-CLAUDE_TIMEOUT_SECONDS = 1200
 
 
 def parse_modified_files(json_output: str, file_path: str) -> list[str]:

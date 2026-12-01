@@ -176,7 +176,7 @@ and is not wired into any of them yet.
 - Cancelling the task kills the process group and removes the prompt file.
 - Neither argv nor env is logged or placed in exception text. Callers must keep to this.
 - Not provided: lock files, `gh`, config loading. `build_subprocess_env` lives in `subprocess_runner.py` (F-DUP-7).
-- Decision D-6: the Claude timeout in vibe-heal is one value, 1200 s (`CLAUDE_TIMEOUT_SECONDS` in `vibe_heal/ai_tools/claude_code.py`, now the default of every backend). It is passed to the launcher, which enforces it, and printed in the timeout message. The old 300 s constructor default and the literal 600 s wrapper are removed. The vibe-heal tools call `launch` only (since #286 through the one `BackendTool`). Their prompt files now live under `~/.local/share/dotharness/tmp` instead of the working tree.
+- Decision D-6: the Claude timeout in vibe-heal is one value, 1200 s (`DEFAULT_TIMEOUT_SECONDS` in `vibe_heal/ai_tools/base.py`, now the default of every backend). It is passed to the launcher, which enforces it, and printed in the timeout message. The old 300 s constructor default and the literal 600 s wrapper are removed. The vibe-heal tools call `launch` only (since #286 through the one `BackendTool`). Their prompt files now live under `~/.local/share/dotharness/tmp` instead of the working tree.
 
 ## I-3 adapter contract and hardening map
 

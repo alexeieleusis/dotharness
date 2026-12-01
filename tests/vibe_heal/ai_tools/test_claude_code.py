@@ -9,7 +9,6 @@ from dotharness.ai_backend import ClaudeOptions
 from dotharness.backends import BackendName
 from dotharness.subprocess_runner import RunResult
 from dotharness.vibe_heal.ai_tools import BackendTool
-from dotharness.vibe_heal.ai_tools.claude_code import CLAUDE_TIMEOUT_SECONDS
 from dotharness.vibe_heal.sonarqube.models import SonarQubeIssue
 
 LAUNCH = "dotharness.vibe_heal.ai_tools.base.launch"
@@ -195,7 +194,6 @@ class TestClaudeBackend:
     def test_default_timeout_is_1200(self) -> None:
         """Decision D-6: one default, 1200 s (no 300 default, no literal 600)."""
         assert BackendTool(BackendName.CLAUDE).timeout == 1200
-        assert CLAUDE_TIMEOUT_SECONDS == 1200
 
     @pytest.mark.asyncio
     async def test_default_timeout_flows_to_launcher_and_message(

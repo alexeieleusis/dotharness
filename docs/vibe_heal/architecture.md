@@ -54,7 +54,8 @@ src/dotharness/vibe_heal/
 ├── ai_tools/
 │   ├── __init__.py
 │   ├── base.py             # AITool ABC + BackendTool (the one generic tool, runs any registered backend)
-│   ├── claude_code.py      # Claude output parsing and CLAUDE_TIMEOUT_SECONDS
+│   ├── output.py           # Claude output parsing
+│   ├── profiles.py         # per-backend display name, options, output parsing
 │   ├── factory.py          # Factory for creating AI tool instances
 │   └── models.py           # Shared models (FixResult, etc.)
 ├── git/
@@ -208,9 +209,9 @@ class VibeHealConfig(BaseSettings):
   ```
 
 - **Shared launcher**: there is one concrete tool, `BackendTool(tool_type)`, for every backend. It does not assemble argv or spawn processes itself: it calls `launch` in `dotharness/ai_backend.py`, which asks the backend registry (`dotharness/backends/`) for the backend, builds its command and runs it asynchronously through `dotharness/subprocess_runner.py`. It enforces the timeout and kills the whole process group on expiry. Prompt files are written under `~/.local/share/dotharness/tmp`, not the working tree. See `docs/design/shared-async-layer.md`. Adding a backend needs no new tool class (see "Adding a backend" in `docs/contributing.md`).
-- **Timeout (D-6)**: one value, `CLAUDE_TIMEOUT_SECONDS = 1200` (20 minutes, kept in `claude_code.py`), is the default for every backend. It is passed to the launcher and printed in the timeout message.
+- **Timeout (D-6)**: one value, `DEFAULT_TIMEOUT_SECONDS = 1200` (20 minutes, in `base.py`), is the default for every backend. It is passed to the launcher and printed in the timeout message.
 - **Unrestricted runs (D-12)**: vibe_heal passes no tool or permission restrictions to any backend. The Claude run uses `--print --output-format json` only: the former `--permission-mode acceptEdits` and `--allowedTools Edit,Read` are gone. opencode runs with its default options (plus `-m <model>` when set). Pi runs `pi --print` with no extra options, so it can use every tool it has, including shell commands, and Pi has no permission system to narrow that. Run vibe_heal only on a repository where that is acceptable, with a clean working tree (it already requires one) so any unwanted change is visible and can be reverted.
-- **Modified files**: Claude reports the files it changed in its JSON output and `claude_code.parse_modified_files` reads them. For the other backends the tool assumes the one target file was edited.
+- **Modified files**: Claude reports the files it changed in its JSON output and `output.parse_modified_files` reads them. For the other backends the tool assumes the one target file was edited.
 
 - `AIToolFactory`: builds tools from the registry
   ```python
