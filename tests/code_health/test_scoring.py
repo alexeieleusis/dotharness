@@ -94,7 +94,7 @@ def test_compute_hotspots_builds_scores_and_ranks(tmp_path):
         name = "fake"
 
         def analyze(self, u, *, cwd):
-            return ProviderResult(smells=(Smell("s", 3, "m"),), signals={})
+            return ProviderResult(smells=(Smell("s", 3),), signals={})
 
     ranked = compute_hotspots(
         "src",
