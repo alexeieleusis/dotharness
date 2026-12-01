@@ -72,12 +72,17 @@ def hotspots(
         for u in units
     ]
     ranked = scoring.rank(stats, top=top, min_commits=min_commits, ownership=ownership, everyone=all_authors)
+    if json_path is not None:
+        # Always write, even when empty, so consumers never read a stale file from an earlier run.
+        try:
+            json_path.write_text(report.to_json(ranked) + "\n", encoding="utf-8")
+        except OSError as exc:
+            fail(f"cannot write {json_path}: {exc}")
     if not ranked:
         typer.echo(report.NO_CANDIDATES)
-        return
-    typer.echo("")
-    for line in report.console_lines(ranked):
-        typer.echo(line)
+    else:
+        typer.echo("")
+        for line in report.console_lines(ranked):
+            typer.echo(line)
     if json_path is not None:
-        json_path.write_text(report.to_json(ranked) + "\n", encoding="utf-8")
         typer.echo(f"\nFull results written to {json_path}")

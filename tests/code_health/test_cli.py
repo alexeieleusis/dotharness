@@ -70,6 +70,21 @@ def test_hotspots_all_and_author(repo):
     assert "No candidates found with the current filters." in res.output
 
 
+def test_hotspots_json_written_when_no_candidates(repo):
+    out = repo / "out.json"
+    out.write_text("stale")
+    res = runner.invoke(app, ["hotspots", "--author", "nobody@x.com", "--json", str(out)])
+    assert res.exit_code == 0, res.output
+    assert "No candidates found with the current filters." in res.output
+    assert json.loads(out.read_text()) == {"schema_version": 1, "units": []}
+
+
+def test_hotspots_json_unwritable_path_fails_cleanly(repo):
+    res = runner.invoke(app, ["hotspots", "--json", str(repo / "missing_dir" / "out.json")])
+    assert res.exit_code == 1
+    assert "cannot write" in res.output
+
+
 def test_hotspots_repeatable_output(repo):
     a = runner.invoke(app, ["hotspots"]).output
     assert a == runner.invoke(app, ["hotspots"]).output
