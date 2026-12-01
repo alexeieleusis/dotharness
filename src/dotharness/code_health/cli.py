@@ -63,6 +63,8 @@ def hotspots(
         commits = asyncio.run(load_commits(root, since, cwd=cwd))
     except GitError as exc:
         fail(str(exc))
+    if not all_authors and not email:
+        fail("cannot determine author: git user.email is not set; use --author EMAIL or --all")
 
     typer.echo(report.header_line(root, since, None if all_authors else email))
     units = strategy.build_units(root, cwd=cwd)

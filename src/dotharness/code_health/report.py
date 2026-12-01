@@ -11,7 +11,7 @@ _ADDITIVE_SIGNALS = ("ownership", "blast_radius", "rubber_stamp")
 
 
 def header_line(root: str, since: str, author: str | None) -> str:
-    return f"Root: {root} | Since: {since} | Author: {author if author else 'everyone'}"
+    return f"Root: {root} | Since: {since} | Author: {'everyone' if author is None else author}"
 
 
 NO_CANDIDATES = "No candidates found with the current filters."

@@ -27,6 +27,7 @@ def _s(**kw):
 def test_header():
     assert header_line("src", "12 months ago", "a@x") == "Root: src | Since: 12 months ago | Author: a@x"
     assert header_line("src", "w", None).endswith("Author: everyone")
+    assert not header_line("src", "w", "").endswith("Author: everyone")
 
 
 def test_console_lines():
