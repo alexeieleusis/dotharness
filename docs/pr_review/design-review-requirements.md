@@ -118,7 +118,7 @@ dimensions, including "Maintainability," are unchanged by this effort — see §
 - **PR-level pass** — a review pass invoked once per PR (one backend call), given
   context spanning the whole PR's diff/file set, as opposed to a **per-file pass**
   (one backend call per changed file, e.g. `review-file.md`).
-- **Backend** — the AI coding-agent CLI (`opencode` or `claude`) that `harness` shells
+- **Backend** — the AI coding-agent CLI (`opencode`, `claude` or `pi`) that `harness` shells
   out to via `harness/backend.py:Backend.run()`. A single `Backend.run()` call is one
   **invocation**.
 - **Knowledge dir** — `harness.knowledge_dir` (default `~/.harness/knowledge`), the

@@ -24,9 +24,34 @@ Unset `VIRTUAL_ENV` if `uv run` complains about a mismatched environment.
 ## Shared async layer
 
 `dotharness.subprocess_runner` and `dotharness.ai_backend` are the shared way to run
-subprocesses and launch `claude` or `opencode`. The comparison of the old copies, the
+subprocesses and launch `claude`, `opencode` or `pi`. The comparison of the old copies, the
 decisions and the contract for I-3 to I-5 are in
 [`design/shared-async-layer.md`](design/shared-async-layer.md).
+
+### Adding a backend
+
+Each coding-agent CLI is one `Backend` (a `Protocol` in `src/dotharness/backends/__init__.py`)
+registered in a registry. `ai_backend.launch`, `select_backend`, the config validators and the
+`vibe_heal` factory all ask the registry, so no consumer branches on a backend name. To add one:
+
+1. Add a member to `BackendName` in `backends/__init__.py`. It is a `StrEnum`, the one typed place
+   for permitted names; `tests/backends` asserts that the enum and the registry agree.
+2. Create `src/dotharness/backends/<name>.py` with a frozen options dataclass (every flag off by
+   default; callers choose them), a `build_<name>_command` argv builder and a class that sets
+   `name`, `executable`, `survivor_process_name` (`None` skips the post-timeout `pgrep -x` check),
+   `options_type`, `build_command` and `prompt_reference`. Subclass `BackendBase` to get no-op
+   `before_run` and `monitor_cwd` hooks; override them only when the CLI needs a pre-flight check or
+   a cwd monitor. End the module with `register(<Name>Backend())`.
+3. Import the module at the bottom of `backends/__init__.py` so that importing the package
+   registers it. `BackendOptions` is `Any`, so nothing in `ai_backend.py` changes.
+4. Add a `PROFILES` entry in `vibe_heal/ai_tools/profiles.py` (display name, launcher options, output parsing) and a profile (the
+   options each tool passes) to the profile table of each consumer (`PR_REVIEW_PROFILES` in
+   `pr_review/backend.py`, `PROSE_REVIEW_PROFILES` in `spec_prism_flow/prose_review.py`,
+   `AGENT_PROFILES` in `sisyphus/agent.py`, `PRESENT_PROFILES` in `sisyphus/present.py`).
+   `tests/backends/test_backend_profiles.py` fails until every table has an entry for the new name.
+5. Run the conformance suite, `tests/backends/test_backend_conformance.py`
+   (`dotharness.backends.testing`), which runs over every registered backend, and add argv tests
+   for the new builder.
 
 ## Finding and decision IDs
 

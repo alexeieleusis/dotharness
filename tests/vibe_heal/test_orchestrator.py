@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pytest_mock import MockerFixture
 
-from dotharness.vibe_heal.ai_tools import AIToolType, ClaudeCodeTool, FixResult
+from dotharness.backends import BackendName
+from dotharness.vibe_heal.ai_tools import BackendTool, FixResult
 from dotharness.vibe_heal.config import VibeHealConfig
 from dotharness.vibe_heal.git import GitManager
 from dotharness.vibe_heal.orchestrator import VibeHealOrchestrator
@@ -61,13 +62,13 @@ class TestOrchestratorInit:
         mocker: MockerFixture,
     ) -> None:
         """Test initialization with configured AI tool."""
-        mock_config.ai_tool = AIToolType.CLAUDE_CODE
+        mock_config.ai_tool = BackendName.CLAUDE
         mocker.patch("shutil.which", return_value="/usr/bin/claude")
 
         orchestrator = VibeHealOrchestrator(mock_config)
 
         assert orchestrator.config == mock_config
-        assert isinstance(orchestrator.ai_tool, ClaudeCodeTool)
+        assert isinstance(orchestrator.ai_tool, BackendTool)
 
     def test_init_with_auto_detect(
         self,
@@ -79,7 +80,7 @@ class TestOrchestratorInit:
 
         orchestrator = VibeHealOrchestrator(mock_config)
 
-        assert isinstance(orchestrator.ai_tool, ClaudeCodeTool)
+        assert isinstance(orchestrator.ai_tool, BackendTool)
 
     def test_init_raises_when_no_ai_tool(
         self,
@@ -157,7 +158,7 @@ class TestOrchestratorValidation:
     ) -> None:
         """Test validation fails when AI tool is not available."""
         # Use configured AI tool to bypass auto-detection
-        mock_config.ai_tool = AIToolType.CLAUDE_CODE
+        mock_config.ai_tool = BackendName.CLAUDE
         mocker.patch("shutil.which", return_value="/usr/bin/claude")
         mocker.patch.object(GitManager, "is_repository", return_value=True)
         mocker.patch.object(GitManager, "require_clean_working_directory")
@@ -440,7 +441,7 @@ class TestOrchestratorFixFile:
 
         # Mock AI tool
         mocker.patch.object(
-            ClaudeCodeTool,
+            BackendTool,
             "fix_issue",
             return_value=FixResult(success=True, files_modified=["test.py"]),
         )
@@ -483,7 +484,7 @@ class TestOrchestratorFixFile:
         )
 
         mock_fix_issue = mocker.patch.object(
-            ClaudeCodeTool,
+            BackendTool,
             "fix_issue",
             return_value=FixResult(success=True, files_modified=["test.py"]),
         )
@@ -529,7 +530,7 @@ class TestOrchestratorFixFile:
         )
 
         mock_fix_issue = mocker.patch.object(
-            ClaudeCodeTool,
+            BackendTool,
             "fix_issue",
             return_value=FixResult(success=True, files_modified=["test.py"]),
         )
@@ -572,7 +573,7 @@ class TestOrchestratorFixFile:
         )
 
         mock_fix_issue = mocker.patch.object(
-            ClaudeCodeTool,
+            BackendTool,
             "fix_issue",
             return_value=FixResult(success=True, files_modified=["test.py"]),
         )
@@ -612,7 +613,7 @@ class TestOrchestratorFixFile:
         mocker.patch("dotharness.vibe_heal.orchestrator.fetch_vibe_types_knowledge_docs", return_value=[])
 
         mock_fix_issue = mocker.patch.object(
-            ClaudeCodeTool,
+            BackendTool,
             "fix_issue",
             return_value=FixResult(success=True, files_modified=["test.py"]),
         )

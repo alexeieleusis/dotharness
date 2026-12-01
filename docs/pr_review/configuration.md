@@ -29,7 +29,7 @@ repo's.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `backend` | string | `"opencode"` | Which coding-agent CLI to shell out to. Must be `"opencode"` or `"claude"`. Any other value raises a `ConfigError` at load time. `"opencode"` invokes `opencode run --standalone <instructions>`. `"claude"` invokes `claude --dangerously-skip-permissions --disable-slash-commands -p <instructions>`. Both run with `cwd` set to `repo.working_dir`. |
+| `backend` | string | `"opencode"` | Which coding-agent CLI to shell out to. Must be one of the registered backends: `"opencode"`, `"claude"` or `"pi"`. Any other value raises `ConfigError: Invalid backend '<value>': must be 'claude', 'opencode' or 'pi'` at load time (the list is taken from the backend registry). `"opencode"` invokes `opencode run --standalone <instructions>`. `"claude"` invokes `claude --dangerously-skip-permissions --disable-slash-commands -p <instructions>`. `"pi"` invokes `pi --print --no-session -- <instructions>`; it keeps Pi's context-file loading on, so Pi reads the target repo's context files, and `repo.opencode_dir` does not apply to it. All run with `cwd` set to `repo.working_dir`. |
 | `host_token_cmd` | string | absent | Command whose stdout is the host token. When absent, the reference host runs its default command `gh auth token` (`DEFAULT_TOKEN_CMD`). The reference host exports the token to the subprocesses it starts for the agent as `GITHUB_TOKEN` and `GH_TOKEN`. The key `gh_token_cmd` was removed: a config that still has it fails to load (see below). |
 | `host` | string | absent | Name of the code host. Absent means `reference` (the built-in GitHub-compatible host). A name is resolved as the built-in `reference`, an installed entry point in the group `dotharness.code_hosts`, or a `module:attribute` path. |
 | `[harness.host_options]` | table | `{}` (empty) | Options passed to the selected host. Their meaning is defined by the host. |
@@ -318,7 +318,7 @@ out of the fallback.
 # Add .harness.toml to your global gitignore
 
 [harness]
-backend = "opencode"               # "opencode" or "claude"
+backend = "opencode"               # "opencode", "claude" or "pi"
 # host_token_cmd = "gh auth token"  # command printing the host token; absent means the reference host default
 # host = "reference"                # code host; absent means "reference"
 backend_timeout_seconds = 900
@@ -406,8 +406,8 @@ every error before exiting:
 
 - `repo.working_dir` exists on disk.
 - `harness.knowledge_dir` exists on disk.
-- The backend binary is on `PATH` — `opencode` if `harness.backend =
-  "opencode"`, otherwise `claude`.
+- The binary of the configured backend is on `PATH` (`opencode`, `claude`
+  or `pi`, looked up from the backend registry for `harness.backend`).
 - `gh` is on `PATH`.
 - If `vibe_heal.enabled` is `true` and `vibe_heal.python` is set, that path
   exists on disk.

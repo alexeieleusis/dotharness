@@ -11,14 +11,9 @@ from pathlib import Path
 import pytest
 
 from dotharness import ai_backend, opencode_guards, subprocess_runner
-from dotharness.ai_backend import (
-    ClaudeOptions,
-    OpencodeOptions,
-    build_claude_command,
-    build_opencode_command,
-    launch,
-    select_backend,
-)
+from dotharness.ai_backend import launch, select_backend
+from dotharness.backends.claude import ClaudeOptions, build_claude_command
+from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
 from dotharness.code_host.reference import identity_check
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import RepoIdentityError
@@ -521,10 +516,3 @@ def test_claude_accept_edits_can_read_prompt_outside_cwd(tmp_path):
     finally:
         prompt.unlink(missing_ok=True)
     assert "PINEAPPLE-7" in result.stdout
-
-
-def test_config_modules_share_backend_names() -> None:
-    from dotharness.ai_backend import BACKEND_NAMES
-    from dotharness.sisyphus.config import AGENT_BACKENDS
-
-    assert AGENT_BACKENDS == BACKEND_NAMES

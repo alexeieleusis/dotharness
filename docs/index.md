@@ -1,7 +1,7 @@
 # dotharness
 
 Personal AI tooling for automating recurring engineering workflows with
-configurable AI backends (Claude Code or opencode). The project is a single uv
+configurable AI backends (Claude Code, opencode or Pi). The project is a single uv
 package, `dotharness`, with four command-line tools.
 
 The tools are being consolidated into this package. Each page below is a stub

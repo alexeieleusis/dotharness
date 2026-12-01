@@ -60,7 +60,7 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
    `[regret_review].enabled` is `true` and the regret pass actually runs for a
    PR (see below). If configured, it also loads the optional
    `harness.review_knowledge_file`. It constructs a `Backend` for
-   `harness.backend` (`opencode` or `claude`).
+   `harness.backend` (`opencode`, `claude` or `pi`).
 5. The runner records the repo's current commit (`git checkout --detach HEAD`)
    so the runner can restore it after each PR.
 6. For each candidate PR, in order:
@@ -208,7 +208,7 @@ Only these `.harness.toml` fields affect this runner (full schema in
 
 | Field | Used for |
 |---|---|
-| `harness.backend` | Which AI backend (`opencode`/`claude`) runs the reviews |
+| `harness.backend` | Which AI backend (`opencode`/`claude`/`pi`) runs the reviews |
 | `harness.backend_timeout_seconds` | Per-invocation timeout for each backend call (per file, for the summary, and for the design/traceability passes when they have not already succeeded) |
 | `harness.host_token_cmd` | Command used to fetch the `GITHUB_TOKEN` passed to host calls and the backend. `gh_token_cmd` was removed; a config that still has it fails to load |
 | `harness.knowledge_dir` | Where `pr-review/review-file.md`, `pr-review/review-summary.md`, `pr-review/review-design.md`, `pr-review/review-traceability.md`, and — only when `[test_layer_review].enabled` is `true` — `pr-review/review-test-layers.md`, and — only when `[regret_review].enabled` is `true` — `pr-review/review-regret.md` prompt templates live |

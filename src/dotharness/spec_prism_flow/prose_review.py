@@ -6,10 +6,15 @@ Awaits ``ai_backend.launch``; the CLI boundary owns the event loop. Neither argv
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from importlib import resources
 from pathlib import Path
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, launch
+from dotharness.ai_backend import BackendOptions, launch
+from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.git_utils import git_toplevel
 from dotharness.spec_prism_flow.config import ProseReviewConfig
 
@@ -41,11 +46,18 @@ def _build_prompt(skill_path: Path, relative_target: Path) -> str:
     )
 
 
-def _backend_options(backend: str, target_toplevel: Path) -> ClaudeOptions | OpencodeOptions:
-    if backend == "opencode":
-        # Deliberately no auto=True: asymmetric with the Claude options.
-        return OpencodeOptions(standalone=True, opencode_dir=target_toplevel)
-    return ClaudeOptions(skip_permissions=True, disable_slash_commands=True)
+# One entry per registered backend; tests/backends asserts the keys equal ``BackendName``.
+PROSE_REVIEW_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
+    # Deliberately no auto=True: asymmetric with the Claude options.
+    BackendName.OPENCODE: lambda toplevel: OpencodeOptions(standalone=True, opencode_dir=toplevel),
+    # cwd (the target's toplevel) scopes Pi; context files stay on, like opencode.
+    BackendName.PI: lambda _toplevel: PiOptions(no_session=True),
+    BackendName.CLAUDE: lambda _toplevel: ClaudeOptions(skip_permissions=True, disable_slash_commands=True),
+}
+
+
+def _backend_options(backend: str, target_toplevel: Path) -> BackendOptions:
+    return PROSE_REVIEW_PROFILES[BackendName(backend)](target_toplevel)
 
 
 async def review_document(

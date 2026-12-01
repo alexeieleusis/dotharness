@@ -10,15 +10,26 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult, launch
+from dotharness import backends
+from dotharness.ai_backend import BackendOptions, RunResult, launch
+from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.sisyphus.config import ConfigError
 
 
 class AgentError(Exception):
     """The agent backend exited non-zero, timed out or could not be started."""
 
+
+# One entry per registered backend; tests/backends asserts the keys equal ``BackendName``.
+AGENT_PROFILES: dict[BackendName, Callable[[], BackendOptions]] = {
+    BackendName.CLAUDE: lambda: ClaudeOptions(skip_permissions=True),
+    BackendName.OPENCODE: OpencodeOptions,
+    BackendName.PI: lambda: PiOptions(no_session=True),
+}
 
 AgentRunner = Callable[[str], Awaitable[None]]
 Launcher = Callable[..., Awaitable[RunResult]]
@@ -34,18 +45,14 @@ def make_agent_runner(
     """Agent runner for the configured backend, run in ``cwd`` (the dedicated clone).
 
     ``claude`` runs with ``--dangerously-skip-permissions`` (accepted risk: the boundary is the dedicated clone and
-    the push guard); ``opencode`` runs ``opencode run <prompt>`` with no extra options. ``run`` is the injectable
+    the push guard); ``opencode`` runs ``opencode run <prompt>`` with no extra options; ``pi`` runs ``pi --print --no-session``. ``run`` is the injectable
     launcher (default ``launch``; tests pass a fake with the same signature). A run past ``timeout_minutes``,
     a backend that cannot start or a non-zero exit raises :class:`AgentError`, so a hung agent stops at a checkpoint
     and the clone lock is released. Errors raised by the shared layer itself (``ValueError``, ``TypeError``) propagate.
     """
-    options: Any
-    if backend == "claude":
-        options = ClaudeOptions(skip_permissions=True)
-    elif backend == "opencode":
-        options = OpencodeOptions()
-    else:
-        raise ConfigError("[agent] backend must be set to 'claude' or 'opencode' to run an agent")
+    if backend not in backends.names():
+        raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to run an agent")
+    options = AGENT_PROFILES[BackendName(backend)]()
 
     async def runner(prompt: str) -> None:
         result = await run(backend, prompt, cwd=cwd, timeout=timeout_minutes * 60, backend_options=options)

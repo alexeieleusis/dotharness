@@ -28,6 +28,7 @@ vibe_heal follows a modular, layered architecture with clear separation of conce
 │.env  │ │SonarQube│ │Claude  │ │   Git    │
 │files │ │   API   │ │Code/   │ │   Repo   │
 │      │ │         │ │opencode│ │          │
+│      │ │         │ │/Pi     │ │          │
 └──────┘ └────────┘ └────────┘ └──────────┘
 ```
 
@@ -52,9 +53,9 @@ src/dotharness/vibe_heal/
 │   └── properties_handler.py  # sonar-project.properties detection, command building, and patching
 ├── ai_tools/
 │   ├── __init__.py
-│   ├── base.py             # Abstract base class + AIToolType enum
-│   ├── claude_code.py      # Claude Code implementation (delegates to dotharness.ai_backend.launch)
-│   ├── opencode.py         # opencode implementation (delegates to dotharness.ai_backend.launch)
+│   ├── base.py             # AITool ABC + BackendTool (the one generic tool, runs any registered backend)
+│   ├── output.py           # Claude output parsing
+│   ├── profiles.py         # per-backend display name, options, output parsing
 │   ├── factory.py          # Factory for creating AI tool instances
 │   └── models.py           # Shared models (FixResult, etc.)
 ├── git/
@@ -77,13 +78,6 @@ src/dotharness/vibe_heal/
 **Purpose**: Load and validate configuration from environment variables and config files.
 
 **Key Classes**:
-- `AIToolType`: Enum for supported AI tools
-  ```python
-  class AIToolType(str, Enum):
-      CLAUDE_CODE = "claude-code"
-      OPENCODE = "opencode"
-  ```
-
 - `VibeHealConfig`: Pydantic model with settings
   - Uses `pydantic-settings` to load from `.env.vibeheal` or `.env`
   - Validation of required fields
@@ -95,7 +89,7 @@ src/dotharness/vibe_heal/
 | `sonarqube_url` | — | SonarQube server URL |
 | `sonarqube_token` | `None` | Auth token (preferred over username/password) |
 | `sonarqube_project_key` | — | SonarQube project key |
-| `ai_tool` | `None` | AI tool to use; auto-detected if not set |
+| `ai_tool` | `None` | AI tool to use (`claude`, `opencode` or `pi`; `claude-code` is accepted as an alias of `claude`); auto-detected if not set |
 | `code_context_lines` | `5` | Lines of context shown around issue for AI |
 | `include_rule_description` | `True` | Include full rule docs in AI prompts |
 | `pre_commit_command` | `None` | Pre-commit hook command (see below) |
@@ -113,7 +107,7 @@ class VibeHealConfig(BaseSettings):
     sonarqube_username: str | None = None
     sonarqube_password: str | None = None
     sonarqube_project_key: str
-    ai_tool: AIToolType | None = None  # auto-detect if None
+    ai_tool: BackendName | None = None  # auto-detect if None; "claude-code" is accepted as an alias of "claude"
     pre_commit_command: str | None = None  # auto-detect if None
 
     model_config = SettingsConfigDict(
@@ -190,30 +184,20 @@ class VibeHealConfig(BaseSettings):
 **Purpose**: Abstract interface for AI coding tools with multiple implementations.
 
 **Key Classes**:
-- `AIToolType`: Enum for supported AI tools
+- `BackendName`: `StrEnum` of the registered backends (`claude`, `opencode`, `pi`), defined in `dotharness/backends/__init__.py`. There is no tool-type enum of its own in vibe_heal: tool names are backend names.
   ```python
-  class AIToolType(str, Enum):
-      CLAUDE_CODE = "claude-code"
+  class BackendName(StrEnum):
+      CLAUDE = "claude"
       OPENCODE = "opencode"
-
-      @property
-      def cli_command(self) -> str:
-          """Get the CLI command name for this tool"""
-          return self.value
-
-      @property
-      def display_name(self) -> str:
-          """Get human-readable display name"""
-          return {
-              AIToolType.CLAUDE_CODE: "Claude Code",
-              AIToolType.OPENCODE: "OpenCode",
-          }[self]
+      PI = "pi"
   ```
+
+  `ai_tools/base.py` adds `TOOL_ALIASES = {"claude-code": BackendName.CLAUDE}`. The alias is permanent: config (`AI_TOOL`), `--ai-tool` and `AIToolFactory.create` all accept `claude-code` and resolve it to `claude` through `normalize_tool_name`. `display_name(name)` gives the human-readable name (`Claude Code`, `OpenCode`, `Pi`).
 
 - `AITool` (ABC): Abstract base class
   ```python
   class AITool(ABC):
-      tool_type: AIToolType
+      tool_type: BackendName
 
       @abstractmethod
       def is_available(self) -> bool:
@@ -224,46 +208,24 @@ class VibeHealConfig(BaseSettings):
           """Attempt to fix the issue"""
   ```
 
-- **Shared launcher**: `ClaudeCodeTool` and `OpenCodeTool` do not assemble argv or spawn processes themselves. Both call `launch` in `dotharness/ai_backend.py`. It builds the backend command and runs it asynchronously through `dotharness/subprocess_runner.py`. It enforces the timeout and kills the whole process group on expiry. Prompt files are written under `~/.local/share/dotharness/tmp`, not the working tree. See `docs/design/shared-async-layer.md`.
-- **Claude timeout (D-6)**: one value, `CLAUDE_TIMEOUT_SECONDS = 1200` (20 minutes), is passed to the launcher and printed in the timeout message. `OpenCodeTool` also defaults to 1200 seconds.
+- **Shared launcher**: there is one concrete tool, `BackendTool(tool_type)`, for every backend. It does not assemble argv or spawn processes itself: it calls `launch` in `dotharness/ai_backend.py`, which asks the backend registry (`dotharness/backends/`) for the backend, builds its command and runs it asynchronously through `dotharness/subprocess_runner.py`. It enforces the timeout and kills the whole process group on expiry. Prompt files are written under `~/.local/share/dotharness/tmp`, not the working tree. See `docs/design/shared-async-layer.md`. Adding a backend needs no new tool class (see "Adding a backend" in `docs/contributing.md`).
+- **Timeout (D-6)**: one value, `DEFAULT_TIMEOUT_SECONDS = 1200` (20 minutes, in `base.py`), is the default for every backend. It is passed to the launcher and printed in the timeout message.
+- **Unrestricted runs (D-12)**: vibe_heal passes no tool or permission restrictions to any backend. The Claude run uses `--print --output-format json` only: the former `--permission-mode acceptEdits` and `--allowedTools Edit,Read` are gone. opencode runs with its default options (plus `-m <model>` when set). Pi runs `pi --print` with no extra options, so it can use every tool it has, including shell commands, and Pi has no permission system to narrow that. Run vibe_heal only on a repository where that is acceptable, with a clean working tree (it already requires one) so any unwanted change is visible and can be reverted.
+- **Modified files**: Claude reports the files it changed in its JSON output and `output.parse_modified_files` reads them. For the other backends the tool assumes the one target file was edited.
 
-- `ClaudeCodeTool(AITool)`: Claude Code implementation
-  ```python
-  class ClaudeCodeTool(AITool):
-      tool_type = AIToolType.CLAUDE_CODE
-
-      def is_available(self) -> bool:
-          # Check for claude-code CLI
-  ```
-
-- `OpenCodeTool(AITool)`: opencode implementation
-  ```python
-  class OpenCodeTool(AITool):
-      tool_type = AIToolType.OPENCODE
-
-      def is_available(self) -> bool:
-          # Check for opencode CLI
-  ```
-
-- `AIToolFactory`: Factory for creating tool instances
+- `AIToolFactory`: builds tools from the registry
   ```python
   class AIToolFactory:
       @staticmethod
-      def create(tool_type: AIToolType) -> AITool:
-          """Create an AI tool instance based on type"""
-          tool_map = {
-              AIToolType.CLAUDE_CODE: ClaudeCodeTool,
-              AIToolType.OPENCODE: OpenCodeTool,
-          }
-          return tool_map[tool_type]()
+      def create(tool_type: str, config: VibeHealConfig | None = None) -> AITool:
+          """Return BackendTool(normalize_tool_name(tool_type)); aliases such as claude-code are accepted"""
 
       @staticmethod
-      def detect_available() -> AIToolType | None:
+      def detect_available() -> BackendName | None:
           """Auto-detect first available AI tool"""
-          # Try Claude Code first, then opencode
-          for tool_type in AIToolType:
-              tool = AIToolFactory.create(tool_type)
-              if tool.is_available():
+          # Registry order: Claude Code, then opencode, then Pi
+          for tool_type in backends.names():
+              if AIToolFactory.create(tool_type).is_available():
                   return tool_type
           return None
   ```
@@ -356,7 +318,7 @@ Fixed by: vibe_heal using Claude Code
           else:
               tool_type = AIToolFactory.detect_available()
               if not tool_type:
-                  raise RuntimeError("No AI tool found (Claude Code or opencode)")
+                  raise RuntimeError(no_tool_found_message())  # names every registered backend
 
           return AIToolFactory.create(tool_type)
 
@@ -395,21 +357,21 @@ Fixed by: vibe_heal using Claude Code
 vibe_heal fix <file_path>           # Fix issues in file
   --dry-run                          # Preview without committing
   --max-issues N                     # Limit number of fixes
-  --ai-tool {claude-code,opencode}      # Override tool detection
+  --ai-tool {claude,opencode,pi,claude-code}  # Override tool detection (claude-code = alias of claude)
   --verbose                          # Debug logging
 
 vibe_heal config                     # Show current configuration
 vibe_heal version                    # Show version
 ```
 
-**CLI uses AIToolType enum**:
+**CLI resolves `--ai-tool` through the registry** (`normalize_tool_name`, case-insensitive, alias aware):
 ```python
 @app.command()
 def fix(
     file_path: str,
     dry_run: bool = False,
     max_issues: int | None = None,
-    ai_tool: AIToolType | None = typer.Option(None, help="AI tool to use"),
+    ai_tool: str | None = typer.Option(None, callback=_parse_ai_tool_option, help="AI tool to use"),
     verbose: bool = False,
 ):
     # ...
@@ -431,10 +393,10 @@ def fix(
    └─> _initialize_ai_tool()
        ├─> config.ai_tool is None
        ├─> AIToolFactory.detect_available()
-       │   ├─> Try ClaudeCodeTool().is_available() → True
-       │   └─> Return AIToolType.CLAUDE_CODE
-       └─> AIToolFactory.create(AIToolType.CLAUDE_CODE)
-           └─> Return ClaudeCodeTool instance
+       │   ├─> Try BackendTool("claude").is_available() → True
+       │   └─> Return BackendName.CLAUDE
+       └─> AIToolFactory.create(BackendName.CLAUDE)
+           └─> Return BackendTool instance
 
 4. Orchestrator.fix_file("src/foo.py")
    ├─> GitManager.is_clean() → ✓
@@ -446,12 +408,12 @@ def fix(
    ├─> For Issue1 (line=50):
    │   ├─> AITool.fix_issue(Issue1, "src/foo.py")
    │   │   └─> Returns FixResult(success=True, files_modified=["src/foo.py"])
-   │   └─> GitManager.commit_fix(Issue1, ["src/foo.py"], AIToolType.CLAUDE_CODE)
+   │   └─> GitManager.commit_fix(Issue1, ["src/foo.py"], BackendName.CLAUDE)
    │
    ├─> For Issue2 (line=30):
    │   ├─> AITool.fix_issue(Issue2, "src/foo.py")
    │   │   └─> Returns FixResult(success=True, files_modified=["src/foo.py"])
-   │   └─> GitManager.commit_fix(Issue2, ["src/foo.py"], AIToolType.CLAUDE_CODE)
+   │   └─> GitManager.commit_fix(Issue2, ["src/foo.py"], BackendName.CLAUDE)
    │
    └─> For Issue3 (line=10):
        ├─> AITool.fix_issue(Issue3, "src/foo.py")
@@ -506,7 +468,7 @@ def fix(
 
 ### Manual Testing
 - Test with real SonarQube instance
-- Test with real Claude Code/opencode
+- Test with real Claude Code/opencode/Pi
 - Test in various git states
 
 ## Security Considerations

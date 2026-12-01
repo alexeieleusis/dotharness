@@ -1,7 +1,7 @@
 # dotharness
 
 Personal AI tooling for automating recurring engineering workflows with
-configurable AI backends (Claude Code or opencode). It is one uv project,
+configurable AI backends (Claude Code, opencode or Pi). It is one uv project,
 `dotharness`, with four console scripts: `vibe_heal`, `pr_review`,
 `spec_prism_flow` and `sisyphus`.
 
@@ -19,8 +19,8 @@ configurable AI backends (Claude Code or opencode). It is one uv project,
 
 - [`uv`](https://docs.astral.sh/uv/) (installs Python ≥3.11 automatically)
 - [`gh`](https://cli.github.com/) CLI, authenticated (`gh auth login`)
-- An AI backend CLI — [Claude Code](https://claude.com/claude-code) or
-  [opencode](https://opencode.ai/)
+- An AI backend CLI — [Claude Code](https://claude.com/claude-code),
+  [opencode](https://opencode.ai/) or Pi (`pi`)
 
 ## Setup
 

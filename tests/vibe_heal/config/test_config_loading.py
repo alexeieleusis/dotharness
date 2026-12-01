@@ -26,7 +26,7 @@ class TestConfigLoading:
 SONARQUBE_URL=https://sonar.vibeheal.com
 SONARQUBE_TOKEN=vibeheal-token
 SONARQUBE_PROJECT_KEY=vibeheal-project
-AI_TOOL=claude-code
+AI_TOOL=claude
 """
         )
 
@@ -36,7 +36,7 @@ AI_TOOL=claude-code
         assert config.sonarqube_token == "vibeheal-token"  # noqa: S105
         assert config.sonarqube_project_key == "vibeheal-project"
         assert config.ai_tool is not None
-        assert config.ai_tool.value == "claude-code"
+        assert config.ai_tool.value == "claude"
 
     def test_load_opencode_from_env_vibeheal(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test loading opencode config from .env.vibeheal file."""
@@ -52,6 +52,24 @@ AI_TOOL=claude-code
 
         assert config.ai_tool is not None
         assert config.ai_tool.value == "opencode"
+
+    @pytest.mark.parametrize("alias", ["claude-code", "Claude-Code"])
+    def test_claude_code_alias_loads_as_claude(
+        self, alias: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AI_TOOL=claude-code is a permanent alias of the canonical name claude."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env.vibeheal").write_text(
+            "SONARQUBE_URL=https://sonar.example.com\n"
+            "SONARQUBE_TOKEN=test-token\n"
+            "SONARQUBE_PROJECT_KEY=test-project\n"
+            f"AI_TOOL={alias}\n"
+        )
+
+        config = VibeHealConfig()
+
+        assert config.ai_tool is not None
+        assert config.ai_tool.value == "claude"
 
     @pytest.mark.parametrize("removed", [REMOVED_B, REMOVED_A])
     def test_removed_ai_tool_in_env_file_is_invalid(
@@ -69,7 +87,7 @@ AI_TOOL=claude-code
         with pytest.raises(InvalidConfigurationError, match="Invalid AI tool") as exc_info:
             VibeHealConfig()
 
-        assert "claude-code" in str(exc_info.value)
+        assert "claude" in str(exc_info.value)
         assert "opencode" in str(exc_info.value)
 
     def test_removed_provider_keys_in_env_file_are_ignored(

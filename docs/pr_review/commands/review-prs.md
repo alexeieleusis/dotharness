@@ -7,7 +7,7 @@ It is a batch command meant to run on a schedule, for example via `pr_review sch
 That way, every open PR gets vibe_heal/SonarQube-style feedback without anyone triggering it by hand.
 
 Unlike `review-requested` or `self-review`, this command does not invoke pr_review's own AI backend
-(opencode/claude) directly. Instead, it runs `vibe_heal`, which does its own analysis and posts its
+(opencode/claude/pi) directly. Instead, it runs `vibe_heal`, which does its own analysis and posts its
 own comments.
 
 ## Usage

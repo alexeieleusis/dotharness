@@ -46,7 +46,7 @@ Use `vibe_heal cleanup` when:
 
 2. **SonarQube server** with API access
 
-3. **AI tool** installed (Claude Code or opencode)
+3. **AI tool** installed (Claude Code, opencode or Pi)
 
 4. **Git repository** with remote branches
 
@@ -66,7 +66,7 @@ SONARQUBE_TOKEN=your_token_here
 SONARQUBE_PROJECT_KEY=your_project_key
 
 # Optional - AI tool will be auto-detected if not specified
-AI_TOOL=claude-code  # or "opencode"
+AI_TOOL=claude  # or "opencode" or "pi"; "claude-code" is accepted as an alias of "claude"
 
 # Optional - pre-commit hook behaviour (see Pre-commit Hook Compatibility below)
 # PRE_COMMIT_COMMAND=            # empty string = disabled
@@ -238,6 +238,9 @@ vibe_heal cleanup --ai-tool claude-code
 
 # Use opencode explicitly
 vibe_heal cleanup --ai-tool opencode
+
+# Use Pi explicitly
+vibe_heal cleanup --ai-tool pi
 ```
 
 ### Use custom environment file
@@ -563,6 +566,8 @@ sudo ln -s /opt/sonar-scanner/bin/sonar-scanner /usr/local/bin/sonar-scanner
 
 # Option B: Install opencode
 # See https://opencode.ai
+
+# Option C: Install Pi (the `pi` binary)
 ```
 
 ### Issue: "Authentication failed. Check your credentials"
@@ -839,7 +844,7 @@ cleanup:
 1. **Requires sonar-scanner**: Must have sonar-scanner CLI installed
 2. **Network access**: Needs access to SonarQube server
 3. **Project permissions**: Needs permission to create/delete projects
-4. **AI tool availability**: Requires Claude Code or opencode installed
+4. **AI tool availability**: Requires Claude Code, opencode or Pi installed
 5. **Git state**: Files must be committed to git to be detected
 6. **Iterative approach**: May not fix all issues in one pass (hence max iterations)
 7. **No rollback**: No built-in rollback mechanism (use git reset)

@@ -18,7 +18,7 @@ import json
 import re
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -26,7 +26,12 @@ from typing import Any
 
 import typer
 
-from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, RunResult
+from dotharness import backends
+from dotharness.ai_backend import BackendOptions, RunResult
+from dotharness.backends import BackendName
+from dotharness.backends.claude import ClaudeOptions
+from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.opencode_guards import OpencodePluginError
 from dotharness.sisyphus.agent import Launcher
 from dotharness.sisyphus.config import ConfigError
@@ -193,12 +198,18 @@ def guard(record: StopRecord, output: str) -> str | None:
 # -------------------------------------------------------------------- call
 
 
-def _options(backend: str | None) -> ClaudeOptions | OpencodeOptions:
-    if backend == "claude":
-        return ClaudeOptions(disable_slash_commands=True, skip_permissions=False, allowed_tools=None)
-    if backend == "opencode":
-        return OpencodeOptions(check_plugins=True)
-    raise ConfigError("[agent] backend must be set to 'claude' or 'opencode' to present stop texts")
+# One entry per registered backend; tests/backends asserts the keys equal ``BackendName``.
+PRESENT_PROFILES: dict[BackendName, Callable[[], BackendOptions]] = {
+    BackendName.CLAUDE: lambda: ClaudeOptions(disable_slash_commands=True, skip_permissions=False, allowed_tools=None),
+    BackendName.OPENCODE: lambda: OpencodeOptions(check_plugins=True),
+    BackendName.PI: lambda: PiOptions(no_session=True),
+}
+
+
+def _options(backend: str | None) -> BackendOptions:
+    if backend in backends.names():
+        return PRESENT_PROFILES[BackendName(backend)]()
+    raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to present stop texts")
 
 
 def _exit_failure(result: RunResult, backend: str | None, timeout_minutes: float) -> str | None:

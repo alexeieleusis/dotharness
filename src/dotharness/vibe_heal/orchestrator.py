@@ -8,7 +8,7 @@ from pathlib import Path
 from rich.progress import Progress, SpinnerColumn, TaskID, TextColumn
 
 from dotharness.vibe_heal.ai_tools import AIToolFactory
-from dotharness.vibe_heal.ai_tools.base import AITool, AIToolType
+from dotharness.vibe_heal.ai_tools.base import AITool, display_name, no_tool_found_message
 from dotharness.vibe_heal.ai_tools.external_docs import fetch_external_rule_docs, fetch_vibe_types_knowledge_docs
 from dotharness.vibe_heal.ai_tools.models import FixResult
 from dotharness.vibe_heal.config import VibeHealConfig
@@ -67,15 +67,15 @@ class VibeHealOrchestrator:
             RuntimeError: If no AI tool is available
         """
         if self.config.ai_tool:
-            tool_type: AIToolType = self.config.ai_tool
-            info(f"Using configured AI tool: {tool_type.display_name}")
+            tool_type = self.config.ai_tool
+            info(f"Using configured AI tool: {display_name(tool_type)}")
         else:
             detected_tool = AIToolFactory.detect_available()
             if not detected_tool:
-                msg = "No AI tool found. Please install Claude Code or opencode."
+                msg = no_tool_found_message()
                 raise RuntimeError(msg)
             tool_type = detected_tool
-            info(f"Auto-detected AI tool: {tool_type.display_name}")
+            info(f"Auto-detected AI tool: {display_name(tool_type)}")
 
         return AIToolFactory.create(tool_type, self.config)
 
@@ -185,7 +185,7 @@ class VibeHealOrchestrator:
 
         # Check AI tool is available
         if not self.ai_tool.is_available():
-            msg = f"{self.ai_tool.tool_type.display_name} is not available"
+            msg = f"{self.ai_tool.display_name} is not available"
             raise RuntimeError(msg)
 
     async def _fetch_source_lines(self, file_path: str) -> list | None:

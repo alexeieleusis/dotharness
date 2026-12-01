@@ -1,7 +1,7 @@
 # Overview
 
 AI-powered SonarQube issue remediation that automatically fixes your code quality problems using
-Claude Code or opencode.
+Claude Code, opencode or Pi.
 
 ## Features
 
@@ -9,13 +9,13 @@ Claude Code or opencode.
 - **Code deduplication**: AI-powered removal of duplicate code blocks
 - **Branch review**: Report SonarQube issues scoped to changed lines and post inline PR comments
 - **`sonar-project.properties` support**: Honors your existing scanner configuration file — only adds missing auth or host flags, and temporarily patches the project key/name for temp-project runs
-- AI-powered issue fixing with **Claude Code** or **opencode**
+- AI-powered issue fixing with **Claude Code**, **opencode** or **Pi**
 - **Enriched AI prompts** with full rule documentation and code context
 - Automatic git commits per fix with conventional commit format
 - Smart issue ordering (reverse line order to avoid line number shifts)
 - Support for both SonarQube old and new API formats
 - Dry-run mode for testing without committing
-- AI tool auto-detection (tries Claude Code first, then opencode)
+- AI tool auto-detection (tries Claude Code first, then opencode, then Pi)
 
 ## Commands
 

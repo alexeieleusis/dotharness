@@ -6,8 +6,8 @@ from unittest.mock import MagicMock, patch
 import git
 import pytest
 
+from dotharness.backends import BackendName
 from dotharness.subprocess_runner import RunResult
-from dotharness.vibe_heal.ai_tools.base import AIToolType
 from dotharness.vibe_heal.git import (
     DirtyWorkingDirectoryError,
     GitManager,
@@ -188,7 +188,7 @@ class TestGitManagerCommit:
         (git_repo / "test.py").write_text("print('fixed')")
 
         # Commit fix
-        sha = await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE)
 
         assert sha
         assert len(sha) == 40  # SHA-1 hex length
@@ -206,7 +206,7 @@ class TestGitManagerCommit:
         (git_repo / "test.py").write_text("print('fixed')")
 
         # Commit fix (without rule details)
-        await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE, rule=None)
+        await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE, rule=None)
 
         # Check commit message (should use old format without rule)
         commit = manager.repo.head.commit
@@ -237,7 +237,7 @@ class TestGitManagerCommit:
         (git_repo / "test.py").write_text("print('fixed')")
 
         # Commit fix
-        await manager.commit_fix(issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        await manager.commit_fix(issue, ["test.py"], BackendName.CLAUDE)
 
         # Check commit message subject line
         commit = manager.repo.head.commit
@@ -259,7 +259,7 @@ class TestGitManagerCommit:
         (git_repo / "test.py").write_text("print('fixed')")
 
         # Commit fix
-        await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE)
 
         # File should be in the commit
         commit = manager.repo.head.commit
@@ -279,7 +279,7 @@ class TestGitManagerCommit:
         file2.write_text("print('fixed 2')")
 
         # Commit fix with multiple files
-        await manager.commit_fix(sample_issue, ["test.py", "test2.py"], AIToolType.CLAUDE_CODE)
+        await manager.commit_fix(sample_issue, ["test.py", "test2.py"], BackendName.CLAUDE)
 
         # Both files should be in the commit
         commit = manager.repo.head.commit
@@ -295,7 +295,7 @@ class TestGitManagerCommit:
         manager = GitManager(git_repo)
 
         with pytest.raises(GitOperationError, match="No files to commit"):
-            await manager.commit_fix(sample_issue, [], AIToolType.CLAUDE_CODE)
+            await manager.commit_fix(sample_issue, [], BackendName.CLAUDE)
 
     async def test_commit_fix_returns_sha(
         self,
@@ -309,7 +309,7 @@ class TestGitManagerCommit:
         (git_repo / "test.py").write_text("print('fixed')")
 
         # Commit fix
-        sha = await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE)
 
         # Verify SHA matches actual commit
         assert sha == manager.repo.head.commit.hexsha
@@ -326,7 +326,7 @@ class TestGitManagerCommit:
         # This simulates the case where a previous fix already resolved this issue
 
         # Commit fix - should return None because there are no changes
-        sha = await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE)
 
         # Should return None when no changes
         assert sha is None
@@ -343,7 +343,7 @@ class TestGitManagerCommit:
         old_head = manager.repo.head.commit.hexsha
 
         # Try to commit without any changes
-        sha = await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE)
 
         # Should return None
         assert sha is None
@@ -373,7 +373,7 @@ class TestGitManagerCommit:
         file2.write_text("print('fixed 2')")
 
         # Commit fix with files=None to auto-detect
-        sha = await manager.commit_fix(sample_issue, None, AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, None, BackendName.CLAUDE)
 
         # Should create commit
         assert sha is not None
@@ -398,7 +398,7 @@ class TestGitManagerCommit:
         (git_repo / "new_file.py").write_text("print('new')")
 
         # Commit fix with files=None to auto-detect
-        sha = await manager.commit_fix(sample_issue, None, AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, None, BackendName.CLAUDE)
 
         # Should create commit
         assert sha is not None
@@ -424,7 +424,7 @@ class TestGitManagerCommit:
         file3.write_text("print('fixed 3')")
 
         # Commit fix with multiple files
-        await manager.commit_fix(sample_issue, ["test.py", "test2.py", "test3.py"], AIToolType.CLAUDE_CODE)
+        await manager.commit_fix(sample_issue, ["test.py", "test2.py", "test3.py"], BackendName.CLAUDE)
 
         # Check commit message includes file count
         commit = manager.repo.head.commit
@@ -442,7 +442,7 @@ class TestGitManagerCommit:
         (git_repo / "test.py").write_text("print('fixed')")
 
         # Commit fix with single file
-        await manager.commit_fix(sample_issue, ["test.py"], AIToolType.CLAUDE_CODE)
+        await manager.commit_fix(sample_issue, ["test.py"], BackendName.CLAUDE)
 
         # Check commit message does not include file count
         commit = manager.repo.head.commit
@@ -783,7 +783,7 @@ class TestStageAndCommitDeletedFiles:
         manager = GitManager(git_repo, pre_commit_command="")
         (git_repo / "test.py").unlink()
 
-        sha = await manager.commit_fix(sample_issue, None, AIToolType.CLAUDE_CODE)
+        sha = await manager.commit_fix(sample_issue, None, BackendName.CLAUDE)
 
         assert sha is not None
 

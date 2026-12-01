@@ -156,7 +156,7 @@ Only these `.harness.toml` fields affect this command. See [Configuration](../co
 | `[local_review].base` | Default base ref |
 | `[repo].base_branch` | Base branch, used after `--base` and `[local_review].base` |
 | `[local_review].output_dir` | Default output root |
-| `harness.backend` | Which AI backend (`opencode` or `claude`) runs the passes |
+| `harness.backend` | Which AI backend (`opencode`, `claude` or `pi`) runs the passes |
 | `harness.backend_timeout_seconds` | Timeout for each backend invocation |
 | `harness.knowledge_dir` | Must contain `pr-review/local-review-file.md`, `pr-review/local-review-summary.md`, `pr-review/local-review-design.md` and `pr-review/local-review-test-layers.md`. With `--address` it must also contain `pr-review/local-address-finding.md`. With `--skip-review` the review templates are not needed |
 | `[test_layer_review].enabled` | Turns the test-layer pass on or off (default on). Off means no extra backend call |

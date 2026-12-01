@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from dotharness.vibe_heal.ai_tools.base import AIToolType
+from dotharness import backends
+from dotharness.backends import BackendName
 from dotharness.vibe_heal.cleanup.orchestrator import CleanupResult, FileCleanupResult
 from dotharness.vibe_heal.cli import app
 from dotharness.vibe_heal.config import VibeHealConfig
@@ -104,7 +105,7 @@ class TestFixCommand:
                 "--min-severity",
                 "MAJOR",
                 "--ai-tool",
-                "claude-code",
+                "claude",
                 "--verbose",
             ],
         )
@@ -115,7 +116,7 @@ class TestFixCommand:
         assert call_kwargs["dry_run"] is True
         assert call_kwargs["max_issues"] == 5
         assert call_kwargs["min_severity"] == "MAJOR"
-        assert mock_config.ai_tool == AIToolType.CLAUDE_CODE
+        assert mock_config.ai_tool == BackendName.CLAUDE
 
     @patch("dotharness.vibe_heal.cli.initialize_ai_tool")
     @patch("dotharness.vibe_heal.cli.VibeHealConfig")
@@ -175,7 +176,7 @@ class TestCleanupCommand:
         # Setup AI tool mock
         mock_ai_tool = MagicMock()
         mock_ai_tool.is_available.return_value = True
-        mock_ai_factory.detect_available.return_value = AIToolType.CLAUDE_CODE
+        mock_ai_factory.detect_available.return_value = BackendName.CLAUDE
         mock_ai_factory.create.return_value = mock_ai_tool
 
         # Setup client mock
@@ -234,7 +235,7 @@ class TestCleanupCommand:
         # Setup AI tool mock
         mock_ai_tool = MagicMock()
         mock_ai_tool.is_available.return_value = True
-        mock_ai_factory.detect_available.return_value = AIToolType.CLAUDE_CODE
+        mock_ai_factory.detect_available.return_value = BackendName.CLAUDE
         mock_ai_factory.create.return_value = mock_ai_tool
 
         # Setup client mock
@@ -268,7 +269,7 @@ class TestCleanupCommand:
                 "--pattern",
                 "*.ts",
                 "--ai-tool",
-                "claude-code",
+                "claude",
                 "--verbose",
             ],
         )
@@ -279,7 +280,7 @@ class TestCleanupCommand:
         assert call_kwargs["base_branch"] == "develop"
         assert call_kwargs["max_iterations"] == 5
         assert call_kwargs["file_patterns"] == ["*.py", "*.ts"]
-        assert mock_config.ai_tool == AIToolType.CLAUDE_CODE
+        assert mock_config.ai_tool == BackendName.CLAUDE
 
     @patch("dotharness.vibe_heal.cli.SonarQubeClient")
     @patch("dotharness.vibe_heal.cli.AIToolFactory")
@@ -302,7 +303,7 @@ class TestCleanupCommand:
         # Setup AI tool mock
         mock_ai_tool = MagicMock()
         mock_ai_tool.is_available.return_value = True
-        mock_ai_factory.detect_available.return_value = AIToolType.CLAUDE_CODE
+        mock_ai_factory.detect_available.return_value = BackendName.CLAUDE
         mock_ai_factory.create.return_value = mock_ai_tool
 
         # Setup client mock
@@ -369,7 +370,7 @@ class TestCleanupCommand:
         """Test cleanup command displays per-file results."""
         # Setup config mock
         mock_config = MagicMock(spec=VibeHealConfig)
-        mock_config.ai_tool = AIToolType.CLAUDE_CODE
+        mock_config.ai_tool = BackendName.CLAUDE
         mock_config.base_branch = None
         mock_config_class.return_value = mock_config
 
@@ -570,7 +571,7 @@ class TestConfigCommand:
         mock_config.sonarqube_url = "https://sonar.example.com"
         mock_config.sonarqube_project_key = "test-project"
         mock_config.use_token_auth = True
-        mock_config.ai_tool = AIToolType.CLAUDE_CODE
+        mock_config.ai_tool = BackendName.CLAUDE
         mock_config.code_context_lines = 5
         mock_config.include_rule_description = True
         mock_config_class.return_value = mock_config
@@ -1378,7 +1379,7 @@ _AI_TOOL_COMMANDS: list[tuple[list[str], str]] = [
 
 
 class TestAiToolChoices:
-    """The supported --ai-tool values are exactly claude-code and opencode (AC4)."""
+    """The supported --ai-tool values are exactly claude and opencode (AC4); claude-code is an alias."""
 
     @pytest.mark.parametrize("removed_tool", ["aider", "gemini"])
     @pytest.mark.parametrize(("args", "orchestrator"), _AI_TOOL_COMMANDS)
@@ -1391,7 +1392,7 @@ class TestAiToolChoices:
             result = runner.invoke(app, [*args, "--ai-tool", removed_tool])
 
         assert result.exit_code != 0
-        assert "claude-code" in result.output
+        assert "claude" in result.output
         assert "opencode" in result.output
         mock_orchestrator_class.assert_not_called()
         mock_config_class.assert_not_called()
@@ -1409,11 +1410,26 @@ class TestAiToolChoices:
             mock_config_class.return_value = mock_config
             runner.invoke(app, [*args, "--ai-tool", "opencode"])
 
-        assert mock_config.ai_tool == AIToolType.OPENCODE
+        assert mock_config.ai_tool == BackendName.OPENCODE
 
     def test_enum_has_only_supported_tools(self) -> None:
-        """AIToolType exposes exactly claude-code and opencode."""
-        assert {t.value for t in AIToolType} == {"claude-code", "opencode"}
+        """The registered backends (config and --ai-tool names) are exactly claude, opencode and pi."""
+        assert {str(name) for name in backends.names()} == {"claude", "opencode", "pi"}
+
+    @pytest.mark.parametrize(("args", "orchestrator"), _AI_TOOL_COMMANDS)
+    def test_claude_code_alias_is_accepted(self, args: list[str], orchestrator: str) -> None:
+        """--ai-tool claude-code is the permanent alias of claude and applies BackendName.CLAUDE."""
+        with (
+            patch("dotharness.vibe_heal.cli.VibeHealConfig") as mock_config_class,
+            patch("dotharness.vibe_heal.cli.initialize_ai_tool"),
+            patch("dotharness.vibe_heal.cli.SonarQubeClient"),
+            patch(f"dotharness.vibe_heal.cli.{orchestrator}"),
+        ):
+            mock_config = MagicMock(spec=VibeHealConfig)
+            mock_config_class.return_value = mock_config
+            runner.invoke(app, [*args, "--ai-tool", "claude-code"])
+
+        assert mock_config.ai_tool == BackendName.CLAUDE
 
     @pytest.mark.parametrize("removed_tool", ["aider", "gemini"])
     def test_config_rejects_removed_tool_from_environment(
