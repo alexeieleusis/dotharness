@@ -112,31 +112,35 @@ def _is_candidate(rel: str) -> bool:
     return classify_path(rel) == "source"
 
 
-def _claim_siblings(slugs_longest_first: list[str], ts_names: list[str]) -> dict[str, list[str]]:
-    """Map each slug to the ``.ts`` file names it claims, longest slug first, each file once."""
+def _claim(slugs_longest_first: list[str], names: list[str], pattern_for: Callable[[str], str]) -> dict[str, list[str]]:
+    """Map each slug to the names matching ``pattern_for(slug)``, longest slug first, each name once."""
     claimed: set[str] = set()
     result: dict[str, list[str]] = {slug: [] for slug in slugs_longest_first}
-    for name in ts_names:
+    for name in names:
         for slug in slugs_longest_first:
-            pattern = re.compile(rf"^(use-{re.escape(slug)}(-.*)?|{re.escape(slug)}-domain)\.ts$")
-            if pattern.match(name) and name not in claimed:
+            if re.match(pattern_for(slug), name) and name not in claimed:
                 result[slug].append(name)
                 claimed.add(name)
                 break
     return result
+
+
+def _claim_siblings(slugs_longest_first: list[str], ts_names: list[str]) -> dict[str, list[str]]:
+    """Map each slug to the ``.ts`` file names it claims, longest slug first, each file once."""
+    return _claim(
+        slugs_longest_first,
+        ts_names,
+        lambda slug: rf"^(use-{re.escape(slug)}(-.*)?|{re.escape(slug)}-domain)\.ts$",
+    )
 
 
 def _claim_tests(slugs_longest_first: list[str], test_names: list[str]) -> dict[str, list[str]]:
-    claimed: set[str] = set()
-    result: dict[str, list[str]] = {slug: [] for slug in slugs_longest_first}
-    for name in test_names:
-        for slug in slugs_longest_first:
-            pattern = re.compile(rf"^(use-)?{re.escape(slug)}(-.*)?\.(test|spec)\.tsx?$")
-            if pattern.match(name) and name not in claimed:
-                result[slug].append(name)
-                claimed.add(name)
-                break
-    return result
+    """Map each slug to the ``__tests__`` file names it claims, longest slug first, each file once."""
+    return _claim(
+        slugs_longest_first,
+        test_names,
+        lambda slug: rf"^(use-)?{re.escape(slug)}(-.*)?\.(test|spec)\.tsx?$",
+    )
 
 
 def _join(directory: str, name: str) -> str:
