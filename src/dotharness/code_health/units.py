@@ -7,6 +7,7 @@ hotspot script: each ``.tsx`` file anchors a unit that claims sibling ``use-<slu
 All paths are POSIX paths relative to ``cwd``; the root is given the same way.
 """
 
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -69,11 +70,12 @@ def _walk(cwd: Path, root: str) -> list[str]:
     found: list[str] = []
     if not base.is_dir():
         return found
-    for path in base.rglob("*"):
-        rel = path.relative_to(cwd)
-        if any(part in _SKIPPED_DIRS for part in rel.parts) or not path.is_file():
-            continue
-        found.append(rel.as_posix())
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [d for d in dirnames if d not in _SKIPPED_DIRS]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_file():
+                found.append(path.relative_to(cwd).as_posix())
     return sorted(found)
 
 
