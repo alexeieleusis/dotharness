@@ -45,8 +45,10 @@ registered in a registry. `ai_backend.launch`, `select_backend`, the config vali
 3. Import the module at the bottom of `backends/__init__.py` so that importing the package
    registers it, and add the options dataclass to `BackendOptions` in `ai_backend.py`.
 4. Add a display name to `_DISPLAY_NAMES` in `vibe_heal/ai_tools/base.py` and a profile (the
-   options each tool passes) to `pr_review/backend.py`, `spec_prism_flow/prose_review.py` and
-   `sisyphus/agent.py` / `sisyphus/present.py`.
+   options each tool passes) to the profile table of each consumer (`PR_REVIEW_PROFILES` in
+   `pr_review/backend.py`, `PROSE_REVIEW_PROFILES` in `spec_prism_flow/prose_review.py`,
+   `AGENT_PROFILES` in `sisyphus/agent.py`, `PRESENT_PROFILES` in `sisyphus/present.py`).
+   `tests/backends/test_backend_profiles.py` fails until every table has an entry for the new name.
 5. Run the conformance suite, `tests/backends/test_backend_conformance.py`
    (`dotharness.backends.testing`), which runs over every registered backend, and add argv tests
    for the new builder.

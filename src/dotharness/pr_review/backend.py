@@ -16,16 +16,32 @@ Neither argv, env nor backend output is logged here.
 import functools
 import logging
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from dotharness import backends
 from dotharness.ai_backend import BackendOptions, ClaudeOptions, OpencodeOptions, PiOptions, launch
+from dotharness.backends import BackendName
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import IdentityCheck, RepoIdentityError
 
 __all__ = ["Backend", "BackendCwdDivergedError", "OpencodePluginError", "RepoIdentityError", "find_harness_checkout"]
 
 logger = logging.getLogger(__name__)
+
+
+def _opencode_profile(opencode_dir: str | None) -> BackendOptions:
+    return OpencodeOptions(standalone=True, auto=True, opencode_dir=opencode_dir, monitor_cwd=True, check_plugins=True)
+
+
+# One entry per registered backend; tests/backends asserts the keys equal ``BackendName``. A missing entry is a
+# ``KeyError`` here, not a silent fall-through to another backend's options.
+PR_REVIEW_PROFILES: dict[BackendName, Callable[[str | None], BackendOptions]] = {
+    BackendName.OPENCODE: _opencode_profile,
+    # cwd scopes Pi, so opencode_dir is ignored. Context files stay on: Pi reads the target repo's, like opencode.
+    BackendName.PI: lambda _opencode_dir: PiOptions(no_session=True),
+    BackendName.CLAUDE: lambda _opencode_dir: ClaudeOptions(skip_permissions=True, disable_slash_commands=True),
+}
 
 
 @functools.cache
@@ -70,15 +86,7 @@ class Backend:
     ) -> subprocess.CompletedProcess:
         # Flag mapping per the I-2 "Contract for I-3, I-4 and I-5". The guards are opt-in in the shared layer, so they
         # are passed explicitly; max_retries is passed explicitly too (adapter default 1, shared default 0).
-        if self.backend_name == "opencode":
-            options: BackendOptions = OpencodeOptions(
-                standalone=True, auto=True, opencode_dir=opencode_dir, monitor_cwd=True, check_plugins=True
-            )
-        elif self.backend_name == "pi":
-            # cwd scopes Pi, so opencode_dir is ignored. Context files stay on: Pi reads the target repo's, like opencode.
-            options = PiOptions(no_session=True)
-        else:
-            options = ClaudeOptions(skip_permissions=True, disable_slash_commands=True)
+        options = PR_REVIEW_PROFILES[BackendName(self.backend_name)](opencode_dir)
         if self.harness_repo_root is None:
             logger.debug("no dotharness checkout found (installed package); harness-HEAD guard skipped")
         result = await launch(
