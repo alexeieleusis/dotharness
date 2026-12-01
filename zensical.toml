@@ -54,6 +54,10 @@ nav = [
         { "Configuration" = "sisyphus/configuration.md" },
         { "Usage" = "sisyphus/usage.md" },
     ] },
+    { "code_health" = [
+        "code_health.md",
+        { "Overview" = "code_health/overview.md" },
+    ] },
     { "Contributing" = "contributing.md" },
     { "Migration ledger" = "migration-ledger.md" },
 ]

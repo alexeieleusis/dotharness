@@ -2,8 +2,8 @@
 
 Personal AI tooling for automating recurring engineering workflows with
 configurable AI backends (Claude Code, opencode or Pi). It is one uv project,
-`dotharness`, with four console scripts: `vibe_heal`, `pr_review`,
-`spec_prism_flow` and `sisyphus`.
+`dotharness`, with five console scripts: `vibe_heal`, `pr_review`,
+`spec_prism_flow`, `sisyphus` and `code_health`.
 
 ## Tools
 
@@ -14,6 +14,8 @@ configurable AI backends (Claude Code, opencode or Pi). It is one uv project,
   purpose.
 - [`spec_prism_flow`](docs/spec_prism_flow.md)
 - [`sisyphus`](docs/sisyphus.md)
+- `code_health` — Code health reports (refactor hotspots from smells and churn).
+  Docs: `docs/code_health.md`.
 
 ## Prerequisites
 
@@ -32,8 +34,9 @@ uv run pytest         # confirm it works
 uv tool install --editable ~/.harness
 ```
 
-All four tools are migrated into `dotharness` (see
-[`docs/migration-ledger.md`](docs/migration-ledger.md)).
+The first four tools are migrated into `dotharness` (see
+[`docs/migration-ledger.md`](docs/migration-ledger.md)); `code_health` was written
+in `dotharness` directly.
 
 ## Layout
 

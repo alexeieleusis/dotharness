@@ -32,6 +32,7 @@ vibe_heal = "dotharness.cli:vibe_heal"
 pr_review = "dotharness.cli:pr_review"
 spec_prism_flow = "dotharness.cli:spec_prism_flow"
 sisyphus = "dotharness.cli:sisyphus"
+code_health = "dotharness.cli:code_health"
 
 [project.urls]
 Homepage = "https://alexeieleusis.github.io/dotharness/"
