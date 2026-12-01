@@ -1,0 +1,204 @@
+{
+  "since": "2000-01-01",
+  "author": "me@example.com",
+  "scenarios": {
+    "mine": {
+      "flags": [],
+      "units": [
+        {
+          "key": "src/other/panel",
+          "dir": "src/other",
+          "slug": "panel",
+          "loc": 267,
+          "smells": [
+            "no-domain-file",
+            "monolithic-file(use-panel.ts:263L)",
+            "mutation-outside-mutations-hook(3)"
+          ],
+          "smellScore": 11,
+          "commitsAll": 3,
+          "commitsMine": 3,
+          "fixCommits": 1,
+          "churnScore": 3.5,
+          "finalScore": 49.5
+        },
+        {
+          "key": "src/feat/widget",
+          "dir": "src/feat",
+          "slug": "widget",
+          "loc": 11,
+          "smells": [
+            "state-outside-state-hook(2)",
+            "mutation-outside-mutations-hook(1)"
+          ],
+          "smellScore": 4,
+          "commitsAll": 3,
+          "commitsMine": 2,
+          "fixCommits": 1,
+          "churnScore": 3.5,
+          "finalScore": 18
+        },
+        {
+          "key": "src/feat/widget-form",
+          "dir": "src/feat",
+          "slug": "widget-form",
+          "loc": 4,
+          "smells": [
+            "no-domain-file",
+            "state-outside-state-hook(1)"
+          ],
+          "smellScore": 4,
+          "commitsAll": 2,
+          "commitsMine": 1,
+          "fixCommits": 1,
+          "churnScore": 3.084962500721156,
+          "finalScore": 16.339850002884624
+        },
+        {
+          "key": "src/feat/big",
+          "dir": "src/feat",
+          "slug": "big",
+          "loc": 306,
+          "smells": [
+            "no-hook-separation(big.tsx:306L)"
+          ],
+          "smellScore": 3,
+          "commitsAll": 3,
+          "commitsMine": 3,
+          "fixCommits": 0,
+          "churnScore": 2,
+          "finalScore": 9
+        }
+      ]
+    },
+    "everyone": {
+      "flags": [
+        "--all"
+      ],
+      "units": [
+        {
+          "key": "src/other/panel",
+          "dir": "src/other",
+          "slug": "panel",
+          "loc": 267,
+          "smells": [
+            "no-domain-file",
+            "monolithic-file(use-panel.ts:263L)",
+            "mutation-outside-mutations-hook(3)"
+          ],
+          "smellScore": 11,
+          "commitsAll": 3,
+          "commitsMine": 3,
+          "fixCommits": 1,
+          "churnScore": 3.5,
+          "finalScore": 49.5
+        },
+        {
+          "key": "src/feat/widget",
+          "dir": "src/feat",
+          "slug": "widget",
+          "loc": 11,
+          "smells": [
+            "state-outside-state-hook(2)",
+            "mutation-outside-mutations-hook(1)"
+          ],
+          "smellScore": 4,
+          "commitsAll": 3,
+          "commitsMine": 2,
+          "fixCommits": 1,
+          "churnScore": 3.5,
+          "finalScore": 18
+        },
+        {
+          "key": "src/feat/widget-form",
+          "dir": "src/feat",
+          "slug": "widget-form",
+          "loc": 4,
+          "smells": [
+            "no-domain-file",
+            "state-outside-state-hook(1)"
+          ],
+          "smellScore": 4,
+          "commitsAll": 2,
+          "commitsMine": 1,
+          "fixCommits": 1,
+          "churnScore": 3.084962500721156,
+          "finalScore": 16.339850002884624
+        },
+        {
+          "key": "src/other/gadget",
+          "dir": "src/other",
+          "slug": "gadget",
+          "loc": 8,
+          "smells": [
+            "state-outside-state-hook(2)",
+            "domain-file-untested"
+          ],
+          "smellScore": 4,
+          "commitsAll": 5,
+          "commitsMine": 1,
+          "fixCommits": 0,
+          "churnScore": 2.584962500721156,
+          "finalScore": 14.339850002884624
+        },
+        {
+          "key": "src/feat/big",
+          "dir": "src/feat",
+          "slug": "big",
+          "loc": 306,
+          "smells": [
+            "no-hook-separation(big.tsx:306L)"
+          ],
+          "smellScore": 3,
+          "commitsAll": 3,
+          "commitsMine": 3,
+          "fixCommits": 0,
+          "churnScore": 2,
+          "finalScore": 9
+        }
+      ]
+    },
+    "top2": {
+      "flags": [
+        "--all",
+        "--top",
+        "2"
+      ],
+      "units": [
+        {
+          "key": "src/other/panel",
+          "dir": "src/other",
+          "slug": "panel",
+          "loc": 267,
+          "smells": [
+            "no-domain-file",
+            "monolithic-file(use-panel.ts:263L)",
+            "mutation-outside-mutations-hook(3)"
+          ],
+          "smellScore": 11,
+          "commitsAll": 3,
+          "commitsMine": 3,
+          "fixCommits": 1,
+          "churnScore": 3.5,
+          "finalScore": 49.5
+        },
+        {
+          "key": "src/feat/widget",
+          "dir": "src/feat",
+          "slug": "widget",
+          "loc": 11,
+          "smells": [
+            "state-outside-state-hook(2)",
+            "mutation-outside-mutations-hook(1)"
+          ],
+          "smellScore": 4,
+          "commitsAll": 3,
+          "commitsMine": 2,
+          "fixCommits": 1,
+          "churnScore": 3.5,
+          "finalScore": 18
+        }
+      ]
+    }
+  }
+}
