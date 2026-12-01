@@ -4,10 +4,11 @@ import math
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from dotharness.code_health.churn import Commit
-from dotharness.code_health.providers import ProviderResult, Smell
-from dotharness.code_health.units import Unit
+from dotharness.code_health.providers import ProviderResult, Smell, SmellProvider
+from dotharness.code_health.units import Unit, UnitStrategy
 
 FIX_PATTERN = re.compile(r"\b(fix|bug)\b", re.IGNORECASE)
 FIX_COMMIT_WEIGHT = 1.5
@@ -94,3 +95,26 @@ def rank(
     kept = [s for s in kept if s.smell_score > 0]
     kept.sort(key=lambda s: (-s.final_score, s.key))
     return kept[: max(top, 0)]
+
+
+def compute_hotspots(
+    root: str,
+    *,
+    cwd: Path,
+    strategy: UnitStrategy,
+    providers: Sequence[SmellProvider],
+    commits: Iterable[Commit],
+    author: str,
+    top: int,
+    min_commits: int,
+    ownership: float,
+    everyone: bool,
+) -> list[UnitStats]:
+    """Build units under ``root``, score them against ``commits`` and return the ranked hotspots."""
+    units = strategy.build_units(root, cwd=cwd)
+    by_unit = commits_by_unit(units, commits)
+    stats = [
+        score_unit(u, [p.analyze(u, cwd=cwd) for p in providers], by_unit.get(u.key, {}).values(), author)
+        for u in units
+    ]
+    return rank(stats, top=top, min_commits=min_commits, ownership=ownership, everyone=everyone)

@@ -75,13 +75,18 @@ def hotspots(
         fail("cannot determine author: git user.email is not set; use --author EMAIL or --all")
 
     typer.echo(report.header_line(root, since, None if all_authors else email))
-    units = strategy.build_units(root, cwd=cwd)
-    by_unit = scoring.commits_by_unit(units, commits)
-    stats = [
-        scoring.score_unit(u, [p.analyze(u, cwd=cwd) for p in providers], by_unit.get(u.key, {}).values(), email)
-        for u in units
-    ]
-    ranked = scoring.rank(stats, top=top, min_commits=min_commits, ownership=ownership, everyone=all_authors)
+    ranked = scoring.compute_hotspots(
+        root,
+        cwd=cwd,
+        strategy=strategy,
+        providers=providers,
+        commits=commits,
+        author=email,
+        top=top,
+        min_commits=min_commits,
+        ownership=ownership,
+        everyone=all_authors,
+    )
     if json_path is not None:
         # Always write, even when empty, so consumers never read a stale file from an earlier run.
         try:

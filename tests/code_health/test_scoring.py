@@ -6,6 +6,7 @@ from dotharness.code_health.scoring import (
     UnitStats,
     churn_score,
     commits_by_unit,
+    compute_hotspots,
     final_score,
     owned,
     rank,
@@ -77,3 +78,34 @@ def test_rank_filters_sorts_ties_and_top():
     assert [s.key for s in got] == ["c", "a", "b"]
     assert [s.key for s in rank(items, top=2, min_commits=2, ownership=0.25, everyone=True)] == ["x", "c"]
     assert rank(items, top=0, min_commits=2, ownership=0.25, everyone=True) == []
+
+
+def test_compute_hotspots_builds_scores_and_ranks(tmp_path):
+    unit = _unit()
+
+    class Strategy:
+        name = "fake"
+
+        def build_units(self, root, *, cwd):
+            assert (root, cwd) == ("src", tmp_path)
+            return [unit]
+
+    class Provider:
+        name = "fake"
+
+        def analyze(self, u, *, cwd):
+            return ProviderResult(smells=(Smell("s", 3, "m"),), signals={})
+
+    ranked = compute_hotspots(
+        "src",
+        cwd=tmp_path,
+        strategy=Strategy(),
+        providers=[Provider()],
+        commits=[_commit("h1"), _commit("h2")],
+        author="me@x",
+        top=5,
+        min_commits=2,
+        ownership=0.25,
+        everyone=False,
+    )
+    assert [(s.key, s.commits_all, s.commits_mine, s.smell_score) for s in ranked] == [(unit.key, 2, 2, 3)]
