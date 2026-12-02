@@ -36,6 +36,7 @@ from dotharness.sisyphus.digest import (
     needs_from_stop,
     write_digest,
 )
+from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, gate_entries
 from dotharness.sisyphus.gaterecord import write_gate_record
 from dotharness.sisyphus.intake import AgentRunner, BoundaryViolation, resolve_brief_path, run_intake
 from dotharness.sisyphus.lock import clone_lock
@@ -339,49 +340,15 @@ def read_build_commands(path: Path) -> list[str] | None:
     return list(cmds) or None
 
 
-@dataclass(frozen=True)
-class GateEntry:
-    """One ``[[build.gate]]`` table: a command and, optionally, the repo-relative package dirs it applies to."""
-
-    run: str
-    packages: tuple[str, ...] | None = None
-
-
-_GATE_KEYS = frozenset({"run", "packages"})
-
-
-def _gate_entry(path: Path, index: int, raw: object) -> GateEntry:
-    where = f"{path}: build.gate[{index}]"
-    if not isinstance(raw, dict):
-        raise OrchestratorError(f"{where} must be a table")
-    unknown = sorted(set(raw) - _GATE_KEYS)
-    if unknown:
-        raise OrchestratorError(f"{where} has unknown keys: {', '.join(map(str, unknown))}")
-    run = raw.get("run")
-    if not isinstance(run, str) or not run.strip():
-        raise OrchestratorError(f"{where}.run must be a non-empty string")
-    packages = raw.get("packages")
-    if packages is None:
-        return GateEntry(run)
-    if not isinstance(packages, list) or not all(isinstance(p, str) and p.strip() for p in packages):
-        raise OrchestratorError(f"{where}.packages must be a list of non-empty strings")
-    for pkg in packages:
-        pure = Path(pkg)
-        if pure.is_absolute() or ".." in pure.parts:
-            raise OrchestratorError(f"{where}.packages: {pkg!r} must be repo-relative with no '..' segment")
-    return GateEntry(run, tuple(packages))
-
-
 def read_gate_entries(path: Path) -> list[GateEntry] | None:
     """``[[build.gate]]`` entries, validated; ``None`` when the file, the table or the key is absent or empty."""
     data = read_spf_config(path)
     build = data.get("build") if data else None
     raw = build.get("gate") if isinstance(build, dict) else None
-    if raw is None:
-        return None
-    if not isinstance(raw, list) or not all(isinstance(e, dict) for e in raw):
-        raise OrchestratorError(f"{path}: build.gate must be an array of tables")
-    return [_gate_entry(path, i, e) for i, e in enumerate(raw)] or None
+    try:
+        return gate_entries(path, raw)
+    except GateConfigError as exc:
+        raise OrchestratorError(str(exc)) from exc
 
 
 def _gate_applies(entry: GateEntry, repo_dir: Path, directory: Path) -> bool:
