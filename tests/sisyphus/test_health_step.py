@@ -225,7 +225,7 @@ async def test_leftover_edits_are_committed_before_the_command(env: Env) -> None
     env.fake.dirty = " M a.py\n"
     await env.run.stage_refactor()
     commit = ("git", "commit", "-m", HEALTH_LEFTOVER_MESSAGE)
-    assert env.fake.calls.index(("git", "add", "-A")) < env.fake.index(commit) < env.fake.index(env.cmd)
+    assert env.fake.index(("git", "add", "-u")) < env.fake.index(commit) < env.fake.index(env.cmd)
     assert env.fake.messages == [HEALTH_LEFTOVER_MESSAGE]
     assert env.fake.dirty == ""
     assert any("committed leftover vibe_heal edits before cleanup-pr as h1" in n for n in env.run.notes)
@@ -236,7 +236,7 @@ async def test_leftover_edits_are_committed_before_the_command(env: Env) -> None
 
 async def test_leftover_edits_are_committed_after_the_command(env: Env) -> None:
     def dirty(fake: Fake) -> None:
-        fake.dirty = "?? new.py\n"
+        fake.dirty = " M new.py\n"
 
     env.fake.vh_hook = dirty
     await env.run.stage_refactor()

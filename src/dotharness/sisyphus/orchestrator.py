@@ -1219,10 +1219,14 @@ class _Run:
         return self.handoff_dir / "health-cleanup.done"
 
     async def commit_leftover_edits(self, when: str) -> None:
-        """Commit a dirty tree (cleanup-pr refuses one and ``ensure_clean`` would stop a resume); note the commit."""
-        if not (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip():
+        """Commit tracked edits (cleanup-pr refuses a dirty tree and ``ensure_clean`` would stop a resume); note it.
+
+        Tracked files only: untracked files (the env file holding the SonarQube token, ``.scannerwork/``, crash
+        debris) must never be swept into a commit that the push stage publishes.
+        """
+        if not (await self.git("status", "--porcelain", "--untracked-files=no")).stdout.strip():
             return
-        await self.git("add", "-A")
+        await self.git("add", "-u")
         await self.git("commit", "-m", HEALTH_LEFTOVER_MESSAGE)
         self.note(f"health: committed leftover vibe_heal edits {when} cleanup-pr as {await self.rev_parse_head()}")
 
