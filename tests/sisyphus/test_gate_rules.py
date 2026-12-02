@@ -30,8 +30,18 @@ def test_entry_with_packages() -> None:
         ({"run": "x", "zzz": 1, "aaa": 2}, "cfg.toml: build.gate[2] has unknown keys: aaa, zzz"),
         ({"run": "  "}, "cfg.toml: build.gate[2].run must be a non-empty string"),
         ({}, "cfg.toml: build.gate[2].run must be a non-empty string"),
-        ({"run": "x", "packages": "a"}, "cfg.toml: build.gate[2].packages must be a list of non-empty strings"),
-        ({"run": "x", "packages": [" "]}, "cfg.toml: build.gate[2].packages must be a list of non-empty strings"),
+        (
+            {"run": "x", "packages": "a"},
+            "cfg.toml: build.gate[2].packages must be a non-empty list of non-empty strings",
+        ),
+        (
+            {"run": "x", "packages": []},
+            "cfg.toml: build.gate[2].packages must be a non-empty list of non-empty strings",
+        ),
+        (
+            {"run": "x", "packages": [" "]},
+            "cfg.toml: build.gate[2].packages must be a non-empty list of non-empty strings",
+        ),
         ({"run": "x", "packages": ["/abs"]}, "must be repo-relative with no '..' segment"),
         ({"run": "x", "packages": ["a/../b"]}, "must be repo-relative with no '..' segment"),
     ],

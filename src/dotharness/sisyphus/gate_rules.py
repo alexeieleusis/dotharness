@@ -37,8 +37,8 @@ def gate_entry(path: Path, index: int, raw: object) -> GateEntry:
     packages = raw.get("packages")
     if packages is None:
         return GateEntry(run)
-    if not isinstance(packages, list) or not all(isinstance(p, str) and p.strip() for p in packages):
-        raise GateConfigError(f"{where}.packages must be a list of non-empty strings")  # noqa: TRY003
+    if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and p.strip() for p in packages):
+        raise GateConfigError(f"{where}.packages must be a non-empty list of non-empty strings")  # noqa: TRY003
     for pkg in packages:
         pure = Path(pkg)
         if pure.is_absolute() or ".." in pure.parts:
