@@ -53,3 +53,22 @@ def gate_entries(path: Path, raw: object) -> list[GateEntry] | None:
     if not isinstance(raw, list) or not all(isinstance(e, dict) for e in raw):
         raise GateConfigError(f"{path}: build.gate must be an array of tables")  # noqa: TRY003
     return [gate_entry(path, i, e) for i, e in enumerate(raw)] or None
+
+
+@dataclass(frozen=True)
+class GateFailure:
+    """The first failing gate command: what ran, where, its exit code and the output tail."""
+
+    command: str
+    directory: Path
+    returncode: int
+    tail: str
+
+
+def gate_evidence(failure: GateFailure | None, failed_earlier: object, gated: bool) -> str:
+    """One evidence line for the digest: this run's failure, an earlier run's failure, or passed / not run."""
+    if failure is not None:
+        return f"gate failed: {failure.command} in {failure.directory} (exit {failure.returncode})"
+    if failed_earlier:
+        return "gate failed in an earlier run"
+    return "gate passed" if gated else "gate not run"

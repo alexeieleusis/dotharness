@@ -3,7 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, gate_entries, gate_entry
+from dotharness.sisyphus.gate_rules import (
+    GateConfigError,
+    GateEntry,
+    GateFailure,
+    gate_entries,
+    gate_entry,
+    gate_evidence,
+)
 
 P = Path("cfg.toml")
 
@@ -50,3 +57,12 @@ def test_entries_validated_in_order() -> None:
     assert gate_entries(P, [{"run": "a"}, {"run": "b", "packages": ["p"]}]) == [GateEntry("a"), GateEntry("b", ("p",))]
     with pytest.raises(GateConfigError, match=r"build.gate\[1\]"):
         gate_entries(P, [{"run": "a"}, {"run": ""}])
+
+
+def test_gate_evidence_lines() -> None:
+    failure = GateFailure("make test", Path("/r/pkg"), 2, "boom")
+    assert gate_evidence(failure, None, True) == "gate failed: make test in /r/pkg (exit 2)"
+    assert gate_evidence(failure, 1, False) == "gate failed: make test in /r/pkg (exit 2)"
+    assert gate_evidence(None, 1, True) == "gate failed in an earlier run"
+    assert gate_evidence(None, None, True) == "gate passed"
+    assert gate_evidence(None, 0, False) == "gate not run"

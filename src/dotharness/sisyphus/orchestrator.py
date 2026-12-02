@@ -36,7 +36,7 @@ from dotharness.sisyphus.digest import (
     needs_from_stop,
     write_digest,
 )
-from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, gate_entries
+from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
 from dotharness.sisyphus.intake import AgentRunner, BoundaryViolation, resolve_brief_path, run_intake
 from dotharness.sisyphus.lock import clone_lock
@@ -65,6 +65,7 @@ from dotharness.sisyphus.rails import (
     push_guard,
 )
 from dotharness.sisyphus.refactor_handoff import parse_listed_edits, scope_violations
+from dotharness.sisyphus.refactor_input_rules import refactor_input_problem
 from dotharness.sisyphus.resume import answer_path, consume_answer, is_parked, read_answer
 from dotharness.sisyphus.runrecord import STAGE_COMPLETE, RunRecord
 from dotharness.sisyphus.settled import is_settled
@@ -133,7 +134,6 @@ SPF_CONFIG_NAME = ".spec-prism-flow.toml"
 STOP_SUFFIX = ".stop.json"
 REFACTOR_INPUT_FILE = "refactor-input.json"
 PREWORK_INPUT_FILE = "prework-input.json"  # same schema as the refactor input; a refactor stage never reads it
-_REFACTOR_INPUT_KEYS = ("set", "files", "tests", "evidence", "fallback", "head_before")
 
 BRANCH_CREATED_KEY = "branch-created"
 NO_CODE_HOST_NOTE = "no code host configured: pull request skipped"
@@ -276,7 +276,7 @@ class _Stop(Exception):
 def _load_refactor_input(path: Path, *, strict: bool) -> list[Any]:
     """The single reader of the refactor input file; ``strict`` picks the failure policy.
 
-    Strict: ``[]`` if the file is absent; a malformed top level, entry or missing ``_REFACTOR_INPUT_KEYS`` key raises
+    Strict: ``[]`` if the file is absent; a malformed top level, entry or missing ``REFACTOR_INPUT_KEYS`` key raises
     ``OrchestratorError``. Lenient (PR body): the parsed top-level list unchanged, entries unvalidated, and ``[]`` for
     any unusable file (``OSError``, ``ValueError`` incl. ``UnicodeDecodeError``/``JSONDecodeError``, ``RecursionError``
     from deeply nested JSON, or a non-list top level); never raises.
@@ -291,16 +291,11 @@ def _load_refactor_input(path: Path, *, strict: bool) -> list[Any]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            raise TypeError("not a list")  # noqa: TRY301
-        for entry in data:
-            if not isinstance(entry, dict):
-                raise TypeError("entry is not an object")  # noqa: TRY301
-            missing = [k for k in _REFACTOR_INPUT_KEYS if k not in entry]
-            if missing:
-                raise KeyError(", ".join(missing))  # noqa: TRY301
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError) as exc:
         raise OrchestratorError(f"unreadable refactor input {path}: {exc}") from exc
+    problem = refactor_input_problem(data)
+    if problem is not None:
+        raise OrchestratorError(f"unreadable refactor input {path}: {problem}")
     return data
 
 
@@ -354,16 +349,6 @@ def read_gate_entries(path: Path) -> list[GateEntry] | None:
 def _gate_applies(entry: GateEntry, repo_dir: Path, directory: Path) -> bool:
     """An entry without ``packages`` applies everywhere; otherwise only to a listed directory (equality)."""
     return entry.packages is None or any((repo_dir / pkg).resolve() == directory.resolve() for pkg in entry.packages)
-
-
-@dataclass(frozen=True)
-class GateFailure:
-    """The first failing gate command: what ran, where, its exit code and the output tail."""
-
-    command: str
-    directory: Path
-    returncode: int
-    tail: str
 
 
 # --------------------------------------------------------------- the run
@@ -1629,12 +1614,7 @@ async def run_item(
 
 
 def _gate_evidence(run: _Run) -> str:
-    if run.gate_failure is not None:
-        f = run.gate_failure
-        return f"gate failed: {f.command} in {f.directory} (exit {f.returncode})"
-    if run.rec.retries.get(GATE_FAILED_KEY):
-        return "gate failed in an earlier run"
-    return "gate passed" if run.gated else "gate not run"
+    return gate_evidence(run.gate_failure, run.rec.retries.get(GATE_FAILED_KEY), run.gated)
 
 
 def _report(run: _Run) -> DigestReport:
