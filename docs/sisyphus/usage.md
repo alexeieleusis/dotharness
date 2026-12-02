@@ -37,7 +37,7 @@ sisyphus archive --config <file>
      whose front matter is invalid (see "Ticket files and the producer") is skipped with a one-line note on
      stderr. Finished ticket files stay in place: they are skipped because the item has a run record, not
      because the file is removed.
-5. Runs each item through the orchestrator (intake, plan, prework, build, refactor, push, open PR; with `[project] code_host = false` the open-PR stage is skipped, see [No code host](#no-code-host)) and
+5. Runs each item through the orchestrator (intake, plan, prework, build, refactor (which ends with a `vibe_heal cleanup-pr` pass, see [Health step](#health-step)), push, open PR; with `[project] code_host = false` the open-PR stage is skipped, see [No code host](#no-code-host)) and
    stops at the first checkpoint (C1..C8). Before starting each further item it checks `max_run_minutes`. Once
    exceeded it starts nothing else and notes it under "Limits hit" (exit 0).
    An item is finished when its draft PR is open: "draft PR open, handed to the human". Nothing runs after
@@ -257,7 +257,7 @@ continued or abandoned. A workspace holding only a parked item still writes a di
 | C2 | OPEN_QUESTIONS.md unresolved after draft-overview | write the answer file | automatic (answer file) | re-runs the plan stage with your answer, then build |
 | C3 | a leaf has an open question | write the answer file | automatic (answer file) | re-runs build with your answer. The build prompt continues from the stopped leaf. A refactor or prework stop at C3 or C4 uses the same answer-file flow |
 | C4 | a leaf deviation may change later leaves | write the answer file (accept or redirect) | automatic (answer file) | same as C3 |
-| C5 | retries exhausted or scope violation, or intake changing the target repository. In the refactor stage: retries exhausted, a refactor gate failure, or a scope violation (code edits outside the group's files without a listed reason). The prework stage stops at C5 for the same reasons, and also when a `vibe_heal` command exits non-zero | decide: change the leaf or config, or fix the cause. For an intake stop, revert or remove the paths listed in the detail by hand and run `sisyphus resume REF --config F`. No `--reset-retries` is needed. To give the stage that stopped another budget, run `sisyphus resume REF --config F --reset-retries` | explicit | re-runs the stage. Build, refactor and prework each have their own retry budget, 3 each (`DEFAULT_MAX_RETRY_CYCLES`). Build uses `build:retry-cycles`, refactor uses `refactor:retry-cycles` and prework uses `prework:retry-cycles`. The budget of the stage that stopped is kept, so an exhausted budget stops again at C5 without a new agent run, unless you pass `--reset-retries` (below), which gives that stage a fresh budget of 3 (it does not skip the stage) |
+| C5 | retries exhausted or scope violation, or intake changing the target repository. In the refactor stage: retries exhausted, a refactor gate failure, a scope violation (code edits outside the group's files without a listed reason), a `vibe_heal cleanup-pr` run that exits non-zero without making a commit, or `health gate failed` (the gate over the commits of the health step). The prework stage stops at C5 for the same reasons, and also when a `vibe_heal` command exits non-zero | decide: change the leaf or config, or fix the cause. For an intake stop, revert or remove the paths listed in the detail by hand and run `sisyphus resume REF --config F`. No `--reset-retries` is needed. To give the stage that stopped another budget, run `sisyphus resume REF --config F --reset-retries` | explicit | re-runs the stage. Build, refactor and prework each have their own retry budget, 3 each (`DEFAULT_MAX_RETRY_CYCLES`). Build uses `build:retry-cycles`, refactor uses `refactor:retry-cycles` (the health step shares it) and prework uses `prework:retry-cycles`. The budget of the stage that stopped is kept, so an exhausted budget stops again at C5 without a new agent run, unless you pass `--reset-retries` (below), which gives that stage a fresh budget of 3 (it does not skip the stage) |
 | C6 | a limit was hit | raise the limit in `.sisyphus.toml` (`max_run_minutes` needs nothing: the clock is per invocation) | explicit | leaf limit: re-counts the leaves, no re-plan. Time limit: continues at the next stage |
 | C7 | branch cannot be updated without rebase | no automatic way out: run `sisyphus abandon REF --config F` (the branch and any PR stay as they are for you to handle) | explicit | after you fixed the branch outside Sisyphus: re-runs the push stage on the same branch and PR |
 | C8 | a code host call (see "Failure text" below), Linear or git network call failed, or a dirty clone. In the prework stage: the push of the pre-work branch or the opening of its draft PR failed | fix access. For a dirty clone, clean it yourself | automatic retry after 30 minutes, 3 times, then explicit | retries the failed call in the same stage. A prework stage that stopped at C8 runs again from its start (see "Prework stage" below) |
@@ -292,7 +292,7 @@ It resets the counters of the stage recorded in the item's run record, nothing e
 | intake, plan, push, open-pr | `auto-retry` | `build:retry-cycles`, `refactor:retry-cycles`, `prework:retry-cycles`, `plan:leaf-limit`, `branch-created` |
 | prework | `prework:retry-cycles`, `auto-retry` | `build:retry-cycles`, `refactor:retry-cycles`, `plan:leaf-limit`, `branch-created` |
 | build | `build:retry-cycles`, `auto-retry` | `refactor:retry-cycles`, `prework:retry-cycles`, `plan:leaf-limit`, `branch-created` |
-| refactor | `refactor:retry-cycles`, `auto-retry` | `plan:leaf-limit`, `build:retry-cycles`, `prework:retry-cycles`, `branch-created` |
+| refactor (agent groups and the health step share this one budget) | `refactor:retry-cycles`, `auto-retry` | `plan:leaf-limit`, `build:retry-cycles`, `prework:retry-cycles`, `branch-created` |
 
 `auto-retry` is the C8 automatic-resume count (stage independent). `branch-created` is not a retry counter (it
 records that Sisyphus made the branch, which the push guard relies on) and `plan:leaf-limit` is a marker that
@@ -415,7 +415,7 @@ The refactor stage works on candidates: source files added on the branch (git st
 (status `M`) that are heavily modified. A file is heavily modified when at least 50% of it was written on the branch:
 the lines added against the base, divided by the lines of the file at the tip, is 0.50 or more. Such a file is
 refactored as a whole, like an added file. The threshold is a constant, not a config key. If there are no candidates,
-the stage ends `complete` with the note `refactor: no added or heavily modified source files` and makes no agent call.
+the stage ends `complete` with the note `refactor: no added or heavily modified source files` and makes no agent call. The [health step](#health-step) still runs.
 The PR "Refactor" section lists the modified files with their share.
 
 Known limits:
@@ -446,6 +446,37 @@ budget: `resume --reset-retries`" above).
 
 `refactor-<set>.md` never matches the leaf handoff pattern `NN-<stem>.md`, so the build completion check ignores
 it. A refactor that makes no commits skips the gate and is not an error.
+
+### Health step
+
+The last part of the refactor stage is a `vibe_heal cleanup-pr` pass over the feature branch. It is not a stage of its
+own, has no config key and no PR-body section, and it makes no push (the push stage does that).
+
+- **When it runs.** Only when vibe_heal is configured (same detection as the prework stage, see
+  [`[prework]`](configuration.md#prework)) and the branch has commits ahead of the base. Otherwise it only adds a
+  note (`health: vibe_heal not configured` or `health: no commits on the branch`). It runs even when the refactor
+  found no candidate files. It does not run when `[refactor] enabled = false`.
+- **Command.** `vibe_heal cleanup-pr --base-branch origin/<base>` in the repository, on the feature branch, with
+  `--env-file <path>` added when an env file was detected. `<base>` is the effective base (the stacked prework
+  branch when the prework stage opened one). No other option is passed, so the defaults apply and the AI tool comes
+  from the env file.
+- **Requirements.** vibe_heal needs a SonarQube server and `sonar-scanner`. On a large repository the scanner may
+  need a longer timeout: raise `SCANNER_TIMEOUT_SECONDS` in the env file (`.env.vibeheal.example` sets 300; Sisyphus
+  does not check it).
+- **Clean tree.** `cleanup-pr` needs a clean working tree, so Sisyphus commits leftover edits (including untracked
+  files) before the command, and again after it. Each such commit is noted as `health: committed leftover vibe_heal
+  edits before|after cleanup-pr as <sha>`.
+- **Exit handling.** Exit 0 is success. A non-zero exit is not fatal when the pass made at least one commit since
+  just before the command (the exit code and output tail are noted). With no commits it is a C5 stop,
+  `vibe_heal cleanup-pr failed (exit N): <tail>`, and counts one cycle of `refactor:retry-cycles`.
+- **Gate.** The existing gate runs over all commits the step made. A failing gate counts one cycle of
+  `refactor:retry-cycles` and stops at C5 with `health gate failed: ...`. The commits stay. When the gate cannot be
+  planned it is noted as `health gate not run: <reason>`.
+- **Marker.** After the command, `health-cleanup.done` is written in `<handoff dir>` (two lines: the HEAD the step
+  started from, then the final HEAD). A resume at the same HEAD skips the command and re-runs only the gate. A
+  marker that does not match HEAD is stale and is removed. Delete the file to force a new pass.
+- **Retries.** The step shares the refactor budget (`refactor:retry-cycles`, 3). `sisyphus resume REF --config F
+  --reset-retries` at a stopped refactor gives it a fresh budget (see above).
 
 ## Dead ends: `sisyphus abandon`
 

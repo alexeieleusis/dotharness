@@ -201,7 +201,12 @@ Optional.
 | `enabled` | bool | `true` |
 | `pattern_set` | string | none |
 
-- `enabled = false` records the `refactor` stage as skipped. It shows as `stages_skipped` in the digest.
+- `enabled = false` records the `refactor` stage as skipped. It shows as `stages_skipped` in the digest. It also
+  skips the health step (the closing `vibe_heal cleanup-pr` pass, see [Usage](usage.md#health-step)). There is no
+  separate key for it.
+- The health step runs only when vibe_heal is configured. vibe_heal needs SonarQube and `sonar-scanner`. A large
+  repository may need a longer scanner timeout: set `SCANNER_TIMEOUT_SECONDS` in the env file (the
+  `.env.vibeheal.example` default is 300; Sisyphus does not check it).
 - `pattern_set` names a directory under `knowledge/patterns/`. The packaged sets are `generic`, `fastapi` and
   `react`.
 - An unknown `pattern_set` name is a `ConfigError` at load time, and the message lists the valid names (the
