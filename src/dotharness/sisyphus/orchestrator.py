@@ -1257,8 +1257,8 @@ class _Run:
         if detection.env_file is not None:
             args += ["--env-file", str(detection.env_file)]
         res = await self.sh(args, self.repo)
+        commits = await self.commits_since(cmd_head)  # fix commits only; the leftover commit below must not count
         await self.commit_leftover_edits("after")
-        commits = await self.commits_since(cmd_head)
         if res.returncode != 0:
             if commits == 0:
                 self.rec.increment_retry(REFACTOR_RETRY_KEY)

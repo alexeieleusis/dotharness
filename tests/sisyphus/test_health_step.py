@@ -246,16 +246,18 @@ async def test_leftover_edits_are_committed_after_the_command(env: Env) -> None:
     assert env.run.health_marker.read_text(encoding="utf-8") == "h0\nh1\n"
 
 
-async def test_leftover_edits_after_a_failing_command_count_as_commits(env: Env) -> None:
+async def test_leftover_edits_after_a_failing_command_do_not_count_as_fix_commits(env: Env) -> None:
     def dirty(fake: Fake) -> None:
-        fake.dirty = " M a.py\n"
+        fake.dirty = " M sonar-project.properties\n"
 
     env.fake.vh_rc = 1
     env.fake.vh_hook = dirty
-    await env.run.stage_refactor()  # the leftover commit is a commit since head_before, so the failure is a note
-    assert env.fake.messages == [HEALTH_LEFTOVER_MESSAGE]
-    assert any("exited 1 after 1 commits" in n for n in env.run.notes)
-    assert env.retries() == 0
+    stop = await _stop(env)  # non-zero exit, dirty tree, no fix commits: the leftover commit is not a fix
+    assert stop.checkpoint == Checkpoint.C5
+    assert stop.detail == "vibe_heal cleanup-pr failed (exit 1): vh boom"
+    assert env.fake.messages == [HEALTH_LEFTOVER_MESSAGE]  # still committed, so a resume starts clean
+    assert env.retries() == 1
+    assert not env.run.health_marker.exists()
 
 
 async def test_leftover_edits_before_a_failing_command_without_new_commits_still_stop(env: Env) -> None:
