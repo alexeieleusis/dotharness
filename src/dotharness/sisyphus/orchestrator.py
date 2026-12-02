@@ -130,6 +130,8 @@ class AgentStageSpec:
 
 REFACTOR_SPEC = AgentStageSpec(REFACTOR_STAGE, REFACTOR_RETRY_KEY, "refactor", "refactor", REFACTOR_PROMPT_MODE)
 PREWORK_SPEC = AgentStageSpec(PREWORK_STAGE, PREWORK_RETRY_KEY, "prework", "prework", PREWORK_PROMPT_MODE)
+HEALTH_SPEC = AgentStageSpec(REFACTOR_STAGE, REFACTOR_RETRY_KEY, "health", "health", {})
+HEALTH_LEFTOVER_MESSAGE = "chore: commit leftover vibe_heal edits"
 SPF_CONFIG_NAME = ".spec-prism-flow.toml"
 STOP_SUFFIX = ".stop.json"
 REFACTOR_INPUT_FILE = "refactor-input.json"
@@ -1183,7 +1185,6 @@ class _Run:
             groups = [g for g in all_groups if g.files]
             if not groups:
                 self.note("refactor: no added or heavily modified source files")
-                return
             for index, group in enumerate(groups):
                 if index > 0:
                     self.check_time()
@@ -1210,6 +1211,68 @@ class _Run:
                 head_before = str(recorded["head_before"])
                 await self.check_refactor_group(group, head_before, REFACTOR_SPEC)
                 await self.gate_range(head_before, REFACTOR_SPEC)
+            await self.refactor_health_step(bool(groups))
+
+    @property
+    def health_marker(self) -> Path:
+        """Written once ``vibe_heal cleanup-pr`` completes; not ``.md`` so PR-body handoff selection ignores it."""
+        return self.handoff_dir / "health-cleanup.done"
+
+    async def commit_leftover_edits(self, when: str) -> None:
+        """Commit a dirty tree (cleanup-pr refuses one and ``ensure_clean`` would stop a resume); note the commit."""
+        if not (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip():
+            return
+        await self.git("add", "-A")
+        await self.git("commit", "-m", HEALTH_LEFTOVER_MESSAGE)
+        self.note(f"health: committed leftover vibe_heal edits {when} cleanup-pr as {await self.rev_parse_head()}")
+
+    async def commits_since(self, head: str) -> int:
+        count = (await self.git("rev-list", "--count", f"{head}..HEAD")).stdout.strip()
+        return int(count) if count.isdigit() else 0
+
+    async def refactor_health_step(self, groups_ran: bool) -> None:
+        """Final refactor step: ``vibe_heal cleanup-pr`` over the branch, then the gate over what it committed."""
+        detection = vibeheal_configured(self.repo, self.opt.config_dir)
+        if not detection.configured:
+            self.note("health: vibe_heal not configured")
+            return
+        ahead = (await self.git("rev-list", "--count", f"origin/{self.effective_base}..HEAD")).stdout.strip()
+        if not ahead.isdigit() or int(ahead) == 0:
+            self.note("health: no commits on the branch")
+            return
+        gate_base = await self.rev_parse_head()
+        marker = self.health_marker
+        if marker.is_file():
+            lines = marker.read_text(encoding="utf-8").splitlines()
+            if len(lines) >= 2 and lines[1].strip() == gate_base:
+                self.note("health: vibe_heal cleanup-pr already completed; skipping on resume")
+                await self.gate_range(lines[0].strip(), HEALTH_SPEC)
+                return
+            marker.unlink()
+        await self.commit_leftover_edits("before")
+        if groups_ran:
+            self.check_time()
+        cmd_head = await self.rev_parse_head()
+        args = ["vibe_heal", "cleanup-pr", "--base-branch", f"origin/{self.effective_base}"]
+        if detection.env_file is not None:
+            args += ["--env-file", str(detection.env_file)]
+        res = await self.sh(args, self.repo)
+        await self.commit_leftover_edits("after")
+        commits = await self.commits_since(cmd_head)
+        if res.returncode != 0:
+            if commits == 0:
+                self.rec.increment_retry(REFACTOR_RETRY_KEY)
+                raise _Stop(
+                    Checkpoint.C5,
+                    f"vibe_heal cleanup-pr failed (exit {res.returncode}): {_tail(res.stderr or res.stdout)}",
+                )
+            self.note(
+                f"health: vibe_heal cleanup-pr exited {res.returncode} after {commits} commits: "
+                f"{_tail(res.stderr or res.stdout)}"
+            )
+        self.handoff_dir.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{gate_base}\n{await self.rev_parse_head()}\n", encoding="utf-8")
+        await self.gate_range(gate_base, HEALTH_SPEC)
 
     def refactor_handoff_path(self, set_name: str) -> Path:
         return self.handoff_dir / f"refactor-{set_name}.md"
