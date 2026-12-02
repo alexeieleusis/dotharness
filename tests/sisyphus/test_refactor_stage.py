@@ -11,6 +11,7 @@ import pytest
 from dotharness.paths import data_dir
 from dotharness.sisyphus import orchestrator
 from dotharness.sisyphus.orchestrator import GATE_FAILED_KEY, REFACTOR_RETRY_KEY, OrchestratorError, _Stop
+from dotharness.sisyphus.prework_inputs import VibeHealDetection
 from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.stack import StackGroup
 from dotharness.sisyphus.subproc import CommandResult
@@ -106,6 +107,8 @@ class Env:
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
+    # The health step is covered in test_health_step.py; here vibe_heal is never configured, whatever the host env says.
+    monkeypatch.setattr(orchestrator, "vibeheal_configured", lambda repo, config_dir: VibeHealDetection(False, None))
     return Env(tmp_path, monkeypatch)
 
 
@@ -122,6 +125,12 @@ async def test_t1_no_files(env: Env) -> None:
     assert env.prepared == 1
     assert env.run.rec.stage == "refactor"
     assert env.run.rec.stage_status == "complete"
+
+
+async def test_health_step_is_noted_but_does_not_run_when_not_configured(env: Env) -> None:
+    await env.run.stage_refactor()
+    assert "health: vibe_heal not configured" in env.run.notes
+    assert not [c for c in env.fake.calls if c[0] == "vibe_heal"]
 
 
 async def test_empty_group_dropped(env: Env) -> None:
