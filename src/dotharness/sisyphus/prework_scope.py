@@ -136,6 +136,21 @@ def _test_dirs_for(source_dir: PurePosixPath) -> set[PurePosixPath]:
     return dirs
 
 
+def _leaf_allowed(
+    commits: Sequence[CommitChanges], scope: Sequence[str], sources: set[str], tests: set[str]
+) -> tuple[str, ...]:
+    """Sorted prework-changed paths one leaf may also edit, given its Scope and the classified live paths."""
+    in_scope = _matcher(scope)
+    owned = _derived(commits, in_scope)
+    base_sources = {p for p in sources if in_scope(p) or p in owned}
+    allowed = base_sources | {p for p in tests if in_scope(p) or p in owned}
+    dirs: set[PurePosixPath] = set()
+    for p in base_sources:
+        dirs |= _test_dirs_for(PurePosixPath(p).parent)
+    allowed |= {p for p in tests if PurePosixPath(p).parent in dirs}
+    return tuple(sorted(allowed))
+
+
 def expand_leaf_scopes(
     commits: Sequence[CommitChanges], leaf_scopes: Mapping[str, Sequence[str]]
 ) -> dict[str, tuple[str, ...]]:
@@ -150,18 +165,7 @@ def expand_leaf_scopes(
     classify_paths([p for c in commits for ch in c.changes for p in (ch.path, ch.old_path or ch.path)])
     classified = classify_paths(sorted(_prework_set(commits)))
     sources, tests = set(classified.sources), set(classified.tests)
-    result: dict[str, tuple[str, ...]] = {}
-    for stem, scope in leaf_scopes.items():
-        in_scope = _matcher(scope)
-        owned = _derived(commits, in_scope)
-        base_sources = {p for p in sources if in_scope(p) or p in owned}
-        allowed = base_sources | {p for p in tests if in_scope(p) or p in owned}
-        dirs: set[PurePosixPath] = set()
-        for p in base_sources:
-            dirs |= _test_dirs_for(PurePosixPath(p).parent)
-        allowed |= {p for p in tests if PurePosixPath(p).parent in dirs}
-        result[stem] = tuple(sorted(allowed))
-    return result
+    return {stem: _leaf_allowed(commits, scope, sources, tests) for stem, scope in leaf_scopes.items()}
 
 
 def render_leaf_scope_block(allowed: Mapping[str, Sequence[str]]) -> str:
