@@ -54,7 +54,7 @@ class Env:
         self.values: list[dict[str, str]] = []
         self.prepared = 0
 
-        async def prepare() -> None:
+        async def prepare() -> None:  # NOSONAR python:S7503 - stands in for an awaited method, must stay async
             self.prepared += 1
 
         async def stage(stage: str, **kw: Any) -> None:
