@@ -932,15 +932,15 @@ class _Run:
                 self.rec.increment_retry(LEAF_LIMIT_KEY)
                 raise _Stop(Checkpoint.C6, f"the plan has {leaves} leaves; max_leaves_per_run is {limit}")
 
+    def resolve_phase_dir(self) -> Path | None:
+        """The leaf directory: the ``phase_dir`` option, else ``plan.phase_dir`` of the item config; ``None`` if unset."""
+        return self.opt.phase_dir or plan_path(read_spf_config(self.spf), self.repo, "phase_dir")
+
     def count_leaves(self) -> int:
         self.write_item_config()
-        phase_dir = self.opt.phase_dir
+        phase_dir = self.resolve_phase_dir()
         if phase_dir is None:
-            phase_dir = plan_path(read_spf_config(self.spf), self.repo, "phase_dir")
-            if phase_dir is None:
-                raise OrchestratorError(
-                    f"cannot find the leaf files: set plan.phase_dir in {self.spf} or pass phase_dir"
-                )
+            raise OrchestratorError(f"cannot find the leaf files: set plan.phase_dir in {self.spf} or pass phase_dir")
         if not phase_dir.is_dir():
             raise OrchestratorError(f"phase directory {phase_dir} does not exist after the plan stage")
         return len(leaf_stems(phase_dir))
@@ -950,10 +950,7 @@ class _Run:
         base = self.effective_base
         await self.ensure_clean()
         await self.git("fetch", "origin", base, network=True)
-        exists = (
-            await self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{self.branch}", ok=False)
-        ).returncode == 0
-        if exists:
+        if await self._has_local(self.branch):
             if not self.created_branches():
                 raise OrchestratorError(f"branch {self.branch} exists but Sisyphus did not create it; not touching it")
             await self.git("checkout", self.branch)
@@ -969,10 +966,7 @@ class _Run:
         base = self.opt.base_branch
         await self.ensure_clean()
         await self.git("fetch", "origin", base, network=True)
-        exists = (
-            await self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{self.prework_branch}", ok=False)
-        ).returncode == 0
-        if exists:
+        if await self._has_local(self.prework_branch):
             await self.git("checkout", self.prework_branch)
             return True
         await self.git("checkout", "-b", self.prework_branch, f"origin/{base}")
@@ -1157,7 +1151,7 @@ class _Run:
         configuration in files only. ``PreworkInputError`` and ``ValueError`` become an :class:`OrchestratorError`
         (an error stop with its stop record, like a malformed gate config).
         """
-        phase_dir = self.opt.phase_dir or plan_path(read_spf_config(self.spf), self.repo, "phase_dir")
+        phase_dir = self.resolve_phase_dir()
         if phase_dir is None or not phase_dir.is_dir():
             raise OrchestratorError(f"prework: the phase directory {phase_dir} does not exist")
 
@@ -1347,7 +1341,7 @@ class _Run:
         and the sub-agent's edits uncommitted; the exit code alone cannot tell.
         """
         problems: list[str] = []
-        phase_dir = self.opt.phase_dir or plan_path(read_spf_config(self.spf), self.repo, "phase_dir")
+        phase_dir = self.resolve_phase_dir()
         stems = leaf_stems(phase_dir) if phase_dir is not None and phase_dir.is_dir() else []
         found = prbody.select_handoffs(self.handoff_dir, stems) if self.handoff_dir.is_dir() else {}
         missing = [stem for stem in stems if not found.get(stem)]
