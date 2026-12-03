@@ -21,7 +21,7 @@ from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from dotharness.code_host.errors import CodeHostError
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
@@ -46,10 +46,14 @@ from dotharness.sisyphus.orchestrator_rules import (
     _tail,
     branch_name,
     build_orchestration_prompt,
+    health_marker_resume_base,
+    health_marker_text,
     measured_modified,
     modified_files_text,
     package_dirs,
     plan_dir_name,
+    vibe_heal_args,
+    vibe_heal_failure_text,
 )
 from dotharness.sisyphus.paths import knowledge_file
 from dotharness.sisyphus.pick import LabelRemover, label_removal_number
@@ -1014,24 +1018,20 @@ class _Run:
     async def prework_health_pass(self, files: Sequence[str]) -> None:
         """``vibe_heal dedupe`` then ``vibe_heal fix`` for each file, one at a time; a non-zero exit stops at C5.
 
-        The env file the detection found is passed with ``--env-file``: without it the subprocess would only see
-        ``.env.vibeheal`` or ``.env`` in the repository root and miss a variant such as ``.env.vibeheal.self``.
+        The env file the detection found is passed via ``vibe_heal_args``.
         """
         for index, path in enumerate(files):
             if index > 0:
                 self.check_time()
             for command in ("dedupe", "fix"):
-                args = ["vibe_heal", command, path]
-                if self.prework_vibeheal_env_file is not None:
-                    args += ["--env-file", str(self.prework_vibeheal_env_file)]
-                res = await self.sh(args, self.repo)
+                res = await self.sh(vibe_heal_args([command, path], self.prework_vibeheal_env_file), self.repo)
                 if res.returncode != 0:
-                    self.rec.increment_retry(PREWORK_RETRY_KEY)
-                    raise _Stop(
-                        Checkpoint.C5,
-                        f"vibe_heal {command} failed for {path} (exit {res.returncode}): "
-                        f"{_tail(res.stderr or res.stdout)}",
-                    )
+                    self.stop_vibe_heal_failed(PREWORK_RETRY_KEY, command, res, path)
+
+    def stop_vibe_heal_failed(self, retry_key: str, command: str, res: Any, target: str | None = None) -> NoReturn:
+        """Count one retry under ``retry_key`` and stop at C5 for a non-zero vibe_heal exit."""
+        self.rec.increment_retry(retry_key)
+        raise _Stop(Checkpoint.C5, vibe_heal_failure_text(command, res.returncode, res.stderr or res.stdout, target))
 
     async def prework_pattern_pass(self, files: Sequence[str]) -> None:
         """One pattern-set agent per stack group of the pre-work set, each checked after it ends."""
@@ -1247,35 +1247,29 @@ class _Run:
         gate_base = await self.rev_parse_head()
         marker = self.health_marker
         if marker.is_file():
-            lines = marker.read_text(encoding="utf-8").splitlines()
-            if len(lines) >= 2 and lines[1].strip() == gate_base:
+            resume_base = health_marker_resume_base(marker.read_text(encoding="utf-8"), gate_base)
+            if resume_base is not None:
                 self.note("health: vibe_heal cleanup-pr already completed; skipping on resume")
-                await self.gate_range(lines[0].strip(), HEALTH_SPEC)
+                await self.gate_range(resume_base, HEALTH_SPEC)
                 return
             marker.unlink()
         await self.commit_leftover_edits("before")
         if groups_ran:
             self.check_time()
         cmd_head = await self.rev_parse_head()
-        args = ["vibe_heal", "cleanup-pr", "--base-branch", f"origin/{self.effective_base}"]
-        if detection.env_file is not None:
-            args += ["--env-file", str(detection.env_file)]
+        args = vibe_heal_args(["cleanup-pr", "--base-branch", f"origin/{self.effective_base}"], detection.env_file)
         res = await self.sh(args, self.repo)
         commits = await self.commits_since(cmd_head)  # fix commits only; the leftover commit below must not count
         await self.commit_leftover_edits("after")
         if res.returncode != 0:
             if commits == 0:
-                self.rec.increment_retry(REFACTOR_RETRY_KEY)
-                raise _Stop(
-                    Checkpoint.C5,
-                    f"vibe_heal cleanup-pr failed (exit {res.returncode}): {_tail(res.stderr or res.stdout)}",
-                )
+                self.stop_vibe_heal_failed(REFACTOR_RETRY_KEY, "cleanup-pr", res)
             self.note(
                 f"health: vibe_heal cleanup-pr exited {res.returncode} after {commits} commits: "
                 f"{_tail(res.stderr or res.stdout)}"
             )
         self.handoff_dir.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"{gate_base}\n{await self.rev_parse_head()}\n", encoding="utf-8")
+        marker.write_text(health_marker_text(gate_base, await self.rev_parse_head()), encoding="utf-8")
         await self.gate_range(gate_base, HEALTH_SPEC)
 
     def refactor_handoff_path(self, set_name: str) -> Path:
