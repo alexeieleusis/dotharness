@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dotharness.sisyphus.plan import read_scope, scope_section
+from dotharness.sisyphus.plan import bullet_item, read_scope, scope_section
 from dotharness.sisyphus.prework_inputs import PreworkInputError, glob_to_regex, prework_set
 
 TREE = [
@@ -137,3 +137,11 @@ def test_git_failure_raised(tmp_path):
 def test_literal_path_with_glob_chars_is_kept(tmp_path):
     leaf(tmp_path, "01-a", ["- app/[id]/page.tsx"])
     assert run(tmp_path, tree=["app/[id]/page.tsx", "app/i/page.tsx"]) == ("app/[id]/page.tsx",)
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [("- src/a.py", "src/a.py"), ("-   x  ", "x"), ("- ", ""), ("-x", ""), ("* x", ""), ("text", "")],
+)
+def test_bullet_item(line, expected):
+    assert bullet_item(line) == expected

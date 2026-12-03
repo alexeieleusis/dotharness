@@ -98,6 +98,11 @@ def scope_section(text: str) -> list[str]:
     return body
 
 
+def bullet_item(line: str) -> str:
+    """The item of a ``- `` bullet line (``line[2:].strip()``); ``""`` for a non-bullet line or an empty bullet."""
+    return line[2:].strip() if line.startswith("- ") else ""
+
+
 def read_scope(phase_dir: Path) -> ScopeRead:
     """Scope entries of every leaf in ``leaf_stems(phase_dir)``, in leaf order (duplicates kept).
 
@@ -112,7 +117,7 @@ def read_scope(phase_dir: Path) -> ScopeRead:
         except (OSError, UnicodeDecodeError):
             continue
         for line in scope_section(text):
-            item = line[2:].strip() if line.startswith("- ") else ""
+            item = bullet_item(line)
             if item:
                 entries.append(item)
             else:
