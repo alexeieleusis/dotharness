@@ -52,6 +52,7 @@ def test_read_issues_one_git_call_and_raises_on_failure() -> None:
 
     out = asyncio.run(read_prework_changes(git, "main", "pw"))
     assert git.await_count == 1
+    assert git.await_args is not None
     argv = git.await_args.args[0]
     assert "origin/main..pw" in argv and "--name-status" in argv
     assert out[0].changes[0].path == "a.py"
