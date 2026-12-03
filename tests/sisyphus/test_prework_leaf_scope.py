@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -47,18 +48,15 @@ def test_parse_rejects_garbage() -> None:
 
 
 def test_read_issues_one_git_call_and_raises_on_failure() -> None:
-    calls = []
-
-    async def git(argv):
-        calls.append(list(argv))
-        return SimpleNamespace(returncode=0, stdout=log(["A", "a.py"]), stderr="")
+    git = AsyncMock(return_value=SimpleNamespace(returncode=0, stdout=log(["A", "a.py"]), stderr=""))
 
     out = asyncio.run(read_prework_changes(git, "main", "pw"))
-    assert len(calls) == 1 and "origin/main..pw" in calls[0] and "--name-status" in calls[0]
+    assert git.await_count == 1
+    argv = git.await_args.args[0]
+    assert "origin/main..pw" in argv and "--name-status" in argv
     assert out[0].changes[0].path == "a.py"
 
-    async def bad(argv):
-        return SimpleNamespace(returncode=128, stdout="", stderr="bad range")
+    bad = AsyncMock(return_value=SimpleNamespace(returncode=128, stdout="", stderr="bad range"))
 
     with pytest.raises(PreworkScopeError, match="bad range"):
         asyncio.run(read_prework_changes(bad, "main", "pw"))
