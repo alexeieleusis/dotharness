@@ -80,3 +80,38 @@ def measured_modified(files: Sequence[str], ratios: Mapping[str, float] | None) 
     """``(path, ratio)`` for the files found in ``ratios``, sorted by path, ratio rounded to two places."""
     measured = ratios or {}
     return [(p, round(measured[p], 2)) for p in sorted(files) if p in measured]
+
+
+def vibe_heal_args(command: Sequence[str], env_file: Path | None) -> list[str]:
+    """``vibe_heal <command...>`` plus ``--env-file`` when the detection found one.
+
+    Without ``--env-file`` the subprocess only sees ``.env.vibeheal`` or ``.env`` in the repository root and
+    misses a variant such as ``.env.vibeheal.self``. Every vibe_heal call site builds its argv here.
+    """
+    args = ["vibe_heal", *command]
+    if env_file is not None:
+        args += ["--env-file", str(env_file)]
+    return args
+
+
+def vibe_heal_failure_text(command: str, returncode: int, output: str, target: str | None = None) -> str:
+    """``vibe_heal <command> [failed for <target>] (exit N): <tail>``; the one wording for a non-zero exit."""
+    where = f" for {target}" if target else ""
+    return f"vibe_heal {command} failed{where} (exit {returncode}): {_tail(output)}"
+
+
+def health_marker_text(start_head: str, end_head: str) -> str:
+    """Marker body for a completed ``cleanup-pr``: the HEAD it started from and the HEAD it left."""
+    return f"{start_head}\n{end_head}\n"
+
+
+def health_marker_resume_base(marker_text: str, head: str) -> str | None:
+    """The gate base recorded in the marker when it is still current (its end HEAD is ``head``), else None.
+
+    A marker whose end HEAD differs from the current HEAD is stale: commits landed after ``cleanup-pr`` finished,
+    so it must run again.
+    """
+    lines = marker_text.splitlines()
+    if len(lines) >= 2 and lines[1].strip() == head:
+        return lines[0].strip()
+    return None
