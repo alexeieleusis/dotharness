@@ -10,7 +10,7 @@ Public API for wiring: ``read_prework_changes`` (async, git) -> ``parse_prework_
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
@@ -100,13 +100,13 @@ def _prework_set(commits: Sequence[CommitChanges]) -> set[str]:
     return live
 
 
-def _matcher(scope: Sequence[str]):
+def _matcher(scope: Sequence[str]) -> Callable[[str], bool]:
     literals = set(scope)
     patterns = [glob_to_regex(e) for e in scope if "*" in e]
     return lambda p: p in literals or any(rx.fullmatch(p) for rx in patterns)
 
 
-def _derived(commits: Sequence[CommitChanges], in_scope) -> set[str]:
+def _derived(commits: Sequence[CommitChanges], in_scope: Callable[[str], bool]) -> set[str]:
     """Paths derived from a Scope path: rename targets (chained) and ``A`` paths of a commit that also modifies or
     renames a Scope path (split, D-1)."""
     owned: set[str] = set()
