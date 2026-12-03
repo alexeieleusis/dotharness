@@ -257,7 +257,7 @@ continued or abandoned. A workspace holding only a parked item still writes a di
 | C2 | OPEN_QUESTIONS.md unresolved after draft-overview | write the answer file | automatic (answer file) | re-runs the plan stage with your answer, then build |
 | C3 | a leaf has an open question | write the answer file | automatic (answer file) | re-runs build with your answer. The build prompt continues from the stopped leaf. A refactor or prework stop at C3 or C4 uses the same answer-file flow |
 | C4 | a leaf deviation may change later leaves | write the answer file (accept or redirect) | automatic (answer file) | same as C3 |
-| C5 | retries exhausted or scope violation, or intake changing the target repository. In the refactor stage: retries exhausted, a refactor gate failure, a scope violation (code edits outside the group's files without a listed reason), a `vibe_heal cleanup-pr` run that exits non-zero without making a commit, or `health gate failed` (the gate over the commits of the health step). The prework stage stops at C5 for the same reasons, and also when a `vibe_heal` command exits non-zero | decide: change the leaf or config, or fix the cause. For an intake stop, revert or remove the paths listed in the detail by hand and run `sisyphus resume REF --config F`. No `--reset-retries` is needed. To give the stage that stopped another budget, run `sisyphus resume REF --config F --reset-retries` | explicit | re-runs the stage. Build, refactor and prework each have their own retry budget, 3 each (`DEFAULT_MAX_RETRY_CYCLES`). Build uses `build:retry-cycles`, refactor uses `refactor:retry-cycles` (the health step shares it) and prework uses `prework:retry-cycles`. The budget of the stage that stopped is kept, so an exhausted budget stops again at C5 without a new agent run, unless you pass `--reset-retries` (below), which gives that stage a fresh budget of 3 (it does not skip the stage) |
+| C5 | retries exhausted or scope violation (in the build stage, an edit outside the declared Scope, test files and the leaf's prework allowed list, see [Per-leaf allowed list](#per-leaf-allowed-list); the detail names the declared and the prework-expanded scope), or intake changing the target repository. In the refactor stage: retries exhausted, a refactor gate failure, a scope violation (code edits outside the group's files without a listed reason), a `vibe_heal cleanup-pr` run that exits non-zero without making a commit, or `health gate failed` (the gate over the commits of the health step). The prework stage stops at C5 for the same reasons, and also when a `vibe_heal` command exits non-zero | decide: change the leaf or config, or fix the cause. For an intake stop, revert or remove the paths listed in the detail by hand and run `sisyphus resume REF --config F`. No `--reset-retries` is needed. To give the stage that stopped another budget, run `sisyphus resume REF --config F --reset-retries` | explicit | re-runs the stage. Build, refactor and prework each have their own retry budget, 3 each (`DEFAULT_MAX_RETRY_CYCLES`). Build uses `build:retry-cycles`, refactor uses `refactor:retry-cycles` (the health step shares it) and prework uses `prework:retry-cycles`. The budget of the stage that stopped is kept, so an exhausted budget stops again at C5 without a new agent run, unless you pass `--reset-retries` (below), which gives that stage a fresh budget of 3 (it does not skip the stage) |
 | C6 | a limit was hit | raise the limit in `.sisyphus.toml` (`max_run_minutes` needs nothing: the clock is per invocation) | explicit | leaf limit: re-counts the leaves, no re-plan. Time limit: continues at the next stage |
 | C7 | branch cannot be updated without rebase | no automatic way out: run `sisyphus abandon REF --config F` (the branch and any PR stay as they are for you to handle) | explicit | after you fixed the branch outside Sisyphus: re-runs the push stage on the same branch and PR |
 | C8 | a code host call (see "Failure text" below), Linear or git network call failed, or a dirty clone. In the prework stage: the push of the pre-work branch or the opening of its draft PR failed | fix access. For a dirty clone, clean it yourself | automatic retry after 30 minutes, 3 times, then explicit | retries the failed call in the same stage. A prework stage that stopped at C8 runs again from its start (see "Prework stage" below) |
@@ -359,6 +359,41 @@ the stored effective base, not a freshly resolved one. When the `prework` stage 
 first and works from the resolved base. Sisyphus does not retarget the feature PR after the pre-work PR is merged
 and does not store the pre-work PR number. The pre-work branch is not in the set of branches Sisyphus cleans up,
 abandons or archives; remove it by hand when the stack is done.
+
+### Per-leaf allowed list
+
+Prework edits files that leaf `Scope` sections name, so a build leaf can find its files already changed, moved or
+split. To keep that from looking like a scope violation, the build stage computes, for each leaf, a list of
+prework-changed files the leaf may also edit, and the build orchestration prompt gives the orchestrator each
+leaf's list under the heading `Files prework changed that this leaf may also edit: <leaf>`. The prompt also says to
+give a leaf's sub-agent only its own section, and the build execution prompt lets the leaf edit those files in
+addition to its declared `Scope`.
+
+When it is computed:
+
+- In the build stage, after the feature branch is prepared, and only when the stored base branch is the pre-work
+  branch (the pre-work stage pushed commits). With no pre-work base nothing is computed and the prompt is the same as
+  before.
+- From git on every run, including a resume at build; nothing is stored. The range is
+  `origin/<resolved base>..<item-branch>-prework`.
+- If the git call fails, its output cannot be read, or a Scope path is absolute or contains `..`, the build runs with
+  no list (the declared `Scope` alone applies) and the digest records a note. This is not a stop. With no
+  prework changes to any leaf's files, no list is given either.
+
+Which files a leaf may also edit. A path that prework added, modified or renamed (not deleted, and still present on
+the pre-work branch) is on a leaf's list when any of these holds:
+
+- it matches an entry of the leaf's `Scope`;
+- it derives from a path in the leaf's `Scope`, by rename, or by split (the path was added in a commit that also
+  modified an in-scope path);
+- it is a test file next to an allowed source path: in the same directory, or in a `tests` or `__tests__` sibling
+  of it.
+
+A file that derives from several leaves is on the list of each. Only leaf `Scope` sections are read; phase files are
+never modified. There is no configuration switch, and the prework stage, C5 and the retry bounds are unchanged.
+
+An edit outside the declared `Scope`, test files and the leaf's list is still a C5 stop. Its detail says the file
+is outside both the declared scope and the prework-expanded scope and names both.
 
 ### Which vibe_heal setups count as configured
 
