@@ -57,10 +57,10 @@ class Env:
         async def prepare() -> None:  # NOSONAR python:S7503 - stands in for an awaited method, must stay async
             self.prepared += 1
 
-        async def stage(stage: str, **kw: Any) -> None:
+        async def stage(stage: str, **kw: Any) -> None:  # NOSONAR python:S7503 - async stub, must stay async
             self.values.append(kw.get("extra_values") or {})
 
-        async def complete() -> None:
+        async def complete() -> None:  # NOSONAR python:S7503 - stands in for an awaited method, must stay async
             return None
 
         monkeypatch.setattr(self.run, "prepare_branch", prepare)
