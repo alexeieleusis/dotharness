@@ -123,3 +123,20 @@ def read_scope(phase_dir: Path) -> ScopeRead:
             else:
                 skipped.append(line)
     return ScopeRead(tuple(entries), tuple(skipped))
+
+
+def read_leaf_scopes(phase_dir: Path) -> dict[str, tuple[str, ...]]:
+    """Scope entries per leaf, keyed by stem of ``leaf_stems(phase_dir)`` (leaf order, duplicates kept per leaf).
+
+    Same section and bullet rule as ``read_scope`` (``scope_section`` + ``bullet_item``); non-bullet lines are skipped.
+    A leaf that is unreadable or has no Scope section maps to ``()``.
+    """
+    scopes: dict[str, tuple[str, ...]] = {}
+    for stem in leaf_stems(phase_dir):
+        try:
+            text = (phase_dir / f"{stem}.md").read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            scopes[stem] = ()
+            continue
+        scopes[stem] = tuple(item for item in map(bullet_item, scope_section(text)) if item)
+    return scopes

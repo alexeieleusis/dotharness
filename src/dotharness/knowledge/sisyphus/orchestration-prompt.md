@@ -49,7 +49,7 @@ parallel. For each leaf:
 Run every sub-agent in the foreground and wait for its report. Never use `run_in_background`, and never
 end your turn while a sub-agent is running: when your session ends, the sub-agent is killed mid-edit
 and its work is lost. The stage is complete only when every leaf has a commit and a saved handoff and
-`git status` is clean. The orchestrator checks this and stops the item otherwise.
+`git status` is clean. The orchestrator checks this and stops the item otherwise.<prework scope block>
 
 Commit only to the target branch. Never do any of the following:
 

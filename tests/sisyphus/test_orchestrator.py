@@ -1507,6 +1507,7 @@ PARAMS = [
     "build prompt path",
     "max retry cycles",
     "stop report path",
+    "prework scope block",
 ]
 
 
@@ -2653,7 +2654,12 @@ async def test_resume_with_a_stored_base_stacks_build_gate_pr_and_phase_list(
     assert _calls(world, "checkout", "-b") == [cut, cut]  # build, then refactor (the fake never keeps the branch)
     assert ("git", "rev-list", "--count", f"origin/{PREWORK_BRANCH}..HEAD") in [c for c, _ in world.shell_calls]
     assert ("git", "diff", "--name-only", f"origin/{PREWORK_BRANCH}...HEAD") in [c for c, _ in world.shell_calls]
-    assert world.log_calls == [["log", "--reverse", "--format=%h%x09%s", f"origin/{PREWORK_BRANCH}..HEAD"]]
+    # The build stage reads what prework changed (resolved base .. prework branch), then the phase list runs.
+    assert [c[-1] for c in world.log_calls] == [
+        f"origin/fresh-base..{PREWORK_BRANCH}",
+        f"origin/{PREWORK_BRANCH}..HEAD",
+    ]
+    assert world.log_calls[1] == ["log", "--reverse", "--format=%h%x09%s", f"origin/{PREWORK_BRANCH}..HEAD"]
     branch, base, _title, body = world.opened[0]
     assert (branch, base) == (branch_name(ITEM), PREWORK_BRANCH)
     assert body.count("Stacked on the pre-work PR: https://example.test/pr/7") == 1

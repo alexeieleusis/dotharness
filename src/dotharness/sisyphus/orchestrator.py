@@ -57,9 +57,15 @@ from dotharness.sisyphus.orchestrator_rules import (
 )
 from dotharness.sisyphus.paths import knowledge_file
 from dotharness.sisyphus.pick import LabelRemover, label_removal_number
-from dotharness.sisyphus.plan import leaf_stems, plan_path
+from dotharness.sisyphus.plan import leaf_stems, plan_path, read_leaf_scopes
 from dotharness.sisyphus.plan import read_spf_config as _read_spf_config
 from dotharness.sisyphus.prework_inputs import PreworkInputError, prework_set, vibeheal_configured
+from dotharness.sisyphus.prework_scope import (
+    PreworkScopeError,
+    expand_leaf_scopes,
+    read_prework_changes,
+    render_leaf_scope_block,
+)
 from dotharness.sisyphus.rails import (
     DEFAULT_MAX_RETRY_CYCLES,
     Checkpoint,
@@ -139,6 +145,18 @@ HEALTH_LEFTOVER_MESSAGE = "chore: commit leftover vibe_heal edits"
 SPF_CONFIG_NAME = ".spec-prism-flow.toml"
 STOP_SUFFIX = ".stop.json"
 REFACTOR_INPUT_FILE = "refactor-input.json"
+# The orchestration prompt holds only this placeholder, glued to the end of a paragraph; the whole value (intro
+# included) is empty when prework changed no leaf file, so such a run's prompt stays byte-identical.
+PREWORK_SCOPE_PLACEHOLDER = "prework scope block"
+PREWORK_SCOPE_INTRO = (
+    "\n\n"
+    "The prework stage already refactored files named by leaf Scope sections. Each section below lists, for one "
+    "leaf, files prework changed that this leaf may also edit. Give each leaf's sub-agent that leaf's section only, "
+    "together with its `Scope`; it is not a permission for any other leaf. When you stop a leaf (checkpoint `C5`) "
+    "for editing a file outside the declared Scope, test files and its section, the `detail` of the stop report "
+    "must say the file is outside both the declared scope and the prework-expanded scope, and name both.\n\n"
+)
+
 PREWORK_INPUT_FILE = "prework-input.json"  # same schema as the refactor input; a refactor stage never reads it
 
 BRANCH_CREATED_KEY = "branch-created"
@@ -1325,7 +1343,8 @@ class _Run:
             if bound.escalate:
                 raise _Stop(Checkpoint.C5, f"build already failed {bound.attempts} retry cycles; not launching again")
             await self.prepare_branch()
-            await self.run_agent_stage(BUILD_STAGE)
+            block = await self.prework_scope_block()
+            await self.run_agent_stage(BUILD_STAGE, extra_values={PREWORK_SCOPE_PLACEHOLDER: block})
             current = (await self.git("rev-parse", "--abbrev-ref", "HEAD")).stdout.strip()
             if current != self.branch:
                 raise OrchestratorError(f"build left the checkout on {current!r}, expected {self.branch!r}")
@@ -1333,6 +1352,32 @@ class _Run:
             if not ahead.isdigit() or int(ahead) == 0:
                 raise OrchestratorError(f"build produced no commits on {self.branch}")
             await self.check_build_complete()
+
+    async def prework_scope_block(self) -> str:
+        """The build prompt's per-leaf "files prework changed" text, or ``""`` when there is nothing to add.
+
+        Recomputed from git on every call (a resume at build has no in-memory prework state). Only a run whose
+        base is the pushed pre-work branch has such files; a missing phase directory or a git or scope error
+        also gives ``""``, so the prompt is then the one a run without prework gets.
+        """
+        if self.rec.base_branch != self.prework_branch:
+            return ""
+        phase_dir = self.resolve_phase_dir()
+        if phase_dir is None or not phase_dir.is_dir():
+            return ""
+
+        async def log_git(args: Sequence[str]) -> CommandResult:
+            return await self.git(*args, ok=False)
+
+        try:
+            # The range is the resolved base up to the pre-work branch: ``effective_base`` is the pre-work branch itself.
+            commits = await read_prework_changes(log_git, self.opt.base_branch, self.prework_branch)
+            allowed = expand_leaf_scopes(commits, read_leaf_scopes(phase_dir))
+        except (PreworkScopeError, ValueError) as exc:
+            self.note(f"build: cannot read the files prework changed ({exc}); the build prompt omits them")
+            return ""
+        block = render_leaf_scope_block(allowed)
+        return PREWORK_SCOPE_INTRO + block if block else ""
 
     async def check_build_complete(self) -> None:
         """Stop at C5 unless every leaf has a handoff and the clone is clean.

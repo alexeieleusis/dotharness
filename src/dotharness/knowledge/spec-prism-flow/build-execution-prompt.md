@@ -67,7 +67,9 @@ For each phase, in order:
    `Requirements`, and `Acceptance criteria`, word for word. Also give it the paths of the
    handoff summary files of the phases already done (see "Handoff summary" below). Tell it to check its
    own work against the `Manual test checklist` before it reports that it is done. It must
-   not touch files outside the declared `Scope`. The one exception is test files for the
+   not touch files outside the declared `Scope`, plus the files in the leaf's "Files prework
+   changed that this leaf may also edit" list when you were given one. Without such a list,
+   the declared `Scope` alone applies. The one exception is test files for the
    phase's own new or changed code. Tell it to write tests for the behaviour the phase
    implements, and to create or change those test files even when they are not in `Scope`.
    Adding these tests is not a reason to stop or to raise an open question. It must not
