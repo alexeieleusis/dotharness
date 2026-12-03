@@ -107,8 +107,8 @@ def _matcher(scope: Sequence[str]) -> Callable[[str], bool]:
 
 
 def _derived(commits: Sequence[CommitChanges], in_scope: Callable[[str], bool]) -> set[str]:
-    """Paths derived from a Scope path: rename targets (chained) and ``A`` paths of a commit that also modifies or
-    renames a Scope path (split, D-1)."""
+    """Paths derived from a Scope path: rename targets (chained) and ``A`` paths of a commit that also modifies,
+    renames or deletes a Scope path (split, D-1; a move git reports as ``D`` + ``A`` below the similarity threshold)."""
     owned: set[str] = set()
 
     def mine(p: str) -> bool:
@@ -116,7 +116,7 @@ def _derived(commits: Sequence[CommitChanges], in_scope: Callable[[str], bool]) 
 
     for commit in commits:
         touches = any(
-            ch.status in ("M", "R") and (mine(ch.path) or (ch.old_path is not None and mine(ch.old_path)))
+            ch.status in ("M", "R", "D") and (mine(ch.path) or (ch.old_path is not None and mine(ch.old_path)))
             for ch in commit.changes
         )
         for ch in commit.changes:
@@ -157,7 +157,7 @@ def expand_leaf_scopes(
     """Per leaf stem, the sorted, de-duplicated prework-changed paths the leaf may also edit.
 
     A path qualifies by Scope match (literal or ``glob_to_regex`` full match), by derivation from a Scope path
-    (rename, or ``A`` in a commit that also modifies/renames a Scope path), or as a test file beside (or in a
+    (rename, or ``A`` in a commit that also modifies/renames/deletes a Scope path), or as a test file beside (or in a
     ``tests``/``__tests__`` sibling of) a qualifying non-test path. Deleted paths never appear; a path may go to several
     leaves. Every leaf stem is a key (``()`` when empty). ``ValueError`` for an absolute or ``..`` path; paths with a
     non-source suffix are dropped.

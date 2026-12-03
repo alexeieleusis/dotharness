@@ -69,6 +69,13 @@ def test_a1_split_goes_to_owner_only() -> None:
     assert got["other"] == ()
 
 
+def test_delete_plus_add_move_is_attributed_to_owner() -> None:
+    text = log(["D", "src/foo.ts", "A", "src/foo/index.ts"])
+    got = expand(text, {"own": ["src/foo.ts"], "other": ["src/bar.ts"]})
+    assert got["own"] == ("src/foo/index.ts",)
+    assert got["other"] == ()
+
+
 def test_a4_rename_delete_and_multi_leaf() -> None:
     text = log(["R100", "src/old.py", "src/new.py", "D", "src/gone.py", "M", "src/shared.py"])
     got = expand(text, {"a": ["src/old.py", "src/gone.py", "src/shared.py"], "b": ["src/*.py"]})
