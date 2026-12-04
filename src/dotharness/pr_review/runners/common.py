@@ -416,6 +416,80 @@ async def discover_convention_docs(cwd: str, base_branch: str, extra_paths: Sequ
     return docs
 
 
+_MD_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+\S")
+_MD_FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)")
+_CONVENTION_DROP_ORDER: tuple[ConventionCategory, ...] = ("extra", "fallback", "linked")
+
+
+def _reduce_to_touched_sections(text: str, touched: Sequence[str]) -> str:
+    """The heading lines of ``text`` plus every section (heading and body, subsections included) containing a
+    non-empty ``touched`` string. Lines inside code fences are never headings. Only removes text."""
+    lines = text.splitlines(keepends=True)
+    levels: list[int | None] = []  # heading level per line, None for body lines
+    fence: str | None = None
+    for line in lines:
+        fence_match = _MD_FENCE_RE.match(line)
+        if fence_match:
+            fence = None if fence == fence_match.group(1) else (fence or fence_match.group(1))
+            levels.append(None)
+            continue
+        heading = None if fence else _MD_HEADING_RE.match(line)
+        levels.append(len(heading.group(1)) if heading else None)
+    needles = [t for t in touched if t]
+    keep = [level is not None for level in levels]
+    heading_idx = [i for i, level in enumerate(levels) if level is not None]
+    # Section spans: (start, end) with end exclusive; the preamble is span (0, first heading).
+    spans: list[tuple[int, int]] = []
+    if heading_idx and heading_idx[0] > 0:
+        spans.append((0, heading_idx[0]))
+    elif not heading_idx:
+        spans.append((0, len(lines)))
+    for start in heading_idx:
+        level = levels[start]
+        end = next((j for j in range(start + 1, len(lines)) if (levels[j] or 7) <= (level or 0)), len(lines))
+        spans.append((start, end))
+    for start, end in spans:
+        if any(n in "".join(lines[start:end]) for n in needles):
+            keep[start:end] = [True] * (end - start)
+    return "".join(line for line, k in zip(lines, keep, strict=True) if k)
+
+
+def _total_chars(docs: Sequence[ConventionDoc]) -> int:
+    return sum(len(d.text) for d in docs)
+
+
+def reduce_conventions(docs: Sequence[ConventionDoc], cap: int, touched: Sequence[str]) -> list[ConventionDoc]:
+    """Fit ``docs`` into ``cap`` total characters; pure, input order kept, inputs never mutated.
+
+    Under or at the cap the docs are returned unchanged. Otherwise: (1) each doc longer than ``cap`` is cut to its
+    heading lines plus the sections matching ``touched``; (2) while still over, whole docs are dropped, ``extra``
+    then ``fallback`` then ``linked``, last in input order first; (3) ``agents`` docs are never dropped, only
+    hard-truncated (last first) once nothing else remains. Raises ``ValueError`` for a negative ``cap``."""
+    if cap < 0:
+        msg = f"cap must be >= 0, got {cap}"
+        raise ValueError(msg)
+    result = list(docs)
+    if _total_chars(result) <= cap:
+        return result
+    if cap > 0:  # a zero cap leaves no room for any section: go straight to dropping
+        result = [
+            d._replace(text=_reduce_to_touched_sections(d.text, touched)) if len(d.text) > cap else d for d in result
+        ]
+    for category in _CONVENTION_DROP_ORDER:
+        for i in reversed(range(len(result))):
+            if cap > 0 and _total_chars(result) <= cap:  # cap 0 drops every non-agents doc, even empty ones
+                return result
+            if result[i].category == category:
+                del result[i]
+    for i in reversed(range(len(result))):
+        excess = _total_chars(result) - cap
+        if excess <= 0:
+            break
+        doc = result[i]
+        result[i] = doc._replace(text=doc.text[: max(0, len(doc.text) - excess)])
+    return result
+
+
 async def git_restore(original_sha: str, branch: str, cwd: str, env: dict, *, pr_number: int | None = None) -> None:
     """Restore the checkout; cancellation-safe: a CancelledError lets the restore finish, then re-raises.
 

@@ -15,6 +15,7 @@ from dotharness.pr_review.runners.common import (
     git_fetch_and_checkout,
     git_restore,
     local_identity_check,
+    reduce_conventions,
     repo_identity_check,
     run_cmd,
 )
@@ -643,3 +644,106 @@ async def test_discover_prefers_origin_base_ref(tmp_path):
     (repo / "AGENTS.md").write_text("local")
     _git(repo, "commit", "-qam", "local")
     assert (await discover_convention_docs(str(repo), "main", []))[0].text == "origin"
+
+
+def _doc(category, text, path=None):
+    return ConventionDoc(path or f"{category}.md", text, category)
+
+
+def _paths(docs):
+    return [d.path for d in docs]
+
+
+def test_reduce_conventions_passthrough_at_and_under_cap():
+    docs = [_doc("agents", "aaaa"), _doc("extra", "bb")]
+    for cap in (6, 100):
+        out = reduce_conventions(docs, cap, ["x"])
+        assert out == docs
+        assert all(a is b for a, b in zip(out, docs, strict=True))
+
+
+def test_reduce_conventions_step1_keeps_toc_and_matching_sections():
+    text = (
+        "intro text\n# Top\nTop body\n# Alpha\nalpha body mentions foo.py\n### Deep\ndeep body\n"
+        "# Beta\nbeta body unrelated\n# Gamma\nfoo_func here\n"
+    )
+    docs = [_doc("agents", text)]
+    out = reduce_conventions(docs, len(text) - 1, ["foo.py", "foo_func", ""])
+    kept = out[0].text
+    for heading in ("# Top", "# Alpha", "### Deep", "# Beta", "# Gamma"):
+        assert heading in kept
+    assert "alpha body mentions foo.py" in kept
+    assert "deep body" in kept  # subsection of a matching section
+    assert "foo_func here" in kept
+    assert "beta body unrelated" not in kept
+    assert "intro text" not in kept
+    assert "Top body" not in kept
+    assert out[0].category == "agents"
+
+
+def test_reduce_conventions_step1_no_match_gives_toc_and_no_headings_gives_empty():
+    with_headings = _doc("linked", "# A\nbody\n## B\nmore body\n", "a.md")
+    no_headings = _doc("agents", "just prose " * 5, "b.md")
+    out = reduce_conventions([with_headings, no_headings], 10, ["zzz"])
+    assert [(d.path, d.text) for d in out] == [("a.md", "# A\n## B\n"), ("b.md", "")]
+    toc_only = reduce_conventions([with_headings], 12, ["zzz"])
+    assert toc_only[0].text == "# A\n## B\n"
+    assert reduce_conventions([no_headings], 10, ["zzz"])[0].text == ""
+
+
+def test_reduce_conventions_step1_ignores_headings_in_code_fences_and_small_docs():
+    big = "# H\n```\n# not heading\n```\nbody\n"
+    out = reduce_conventions([_doc("agents", big), _doc("extra", "# S\nsmall\n")], 20, ["nomatch"])
+    assert out[0].text == "# H\n"
+    assert out[1].text == "# S\nsmall\n"
+
+
+def test_reduce_conventions_step2_drop_order_by_shrinking_cap():
+    docs = [
+        _doc("linked", "L" * 10),
+        _doc("extra", "E" * 10),
+        _doc("agents", "A" * 10),
+        _doc("fallback", "F" * 10),
+    ]
+    # no heading -> step 1 empties nothing relevant (docs not over cap)
+    assert [d.category for d in reduce_conventions(docs, 39, [])] == ["linked", "agents", "fallback"]
+    assert [d.category for d in reduce_conventions(docs, 29, [])] == ["linked", "agents"]
+    assert [d.category for d in reduce_conventions(docs, 19, [])] == ["agents"]
+    assert [d.category for d in reduce_conventions(docs, 10, [])] == ["agents"]
+
+
+def test_reduce_conventions_step2_drops_last_in_category_first_and_rechecks():
+    docs = [_doc("extra", "1" * 10, "e1"), _doc("extra", "2" * 10, "e2"), _doc("agents", "A" * 10)]
+    assert _paths(reduce_conventions(docs, 20, [])) == ["e1", "agents.md"]
+
+
+def test_reduce_conventions_agents_never_dropped_even_cap_zero():
+    docs = [_doc("extra", "e"), _doc("agents", "AAA"), _doc("linked", "l")]
+    out = reduce_conventions(docs, 0, [])
+    assert [(d.category, d.text) for d in out] == [("agents", "")]
+    out = reduce_conventions([_doc("agents", "# T\nbody\n")], 0, ["body"])
+    assert [(d.category, d.text) for d in out] == [("agents", "")]
+
+
+def test_reduce_conventions_agents_truncated_last_to_exact_fit():
+    docs = [_doc("agents", "A" * 30, "a1"), _doc("agents", "B" * 30, "a2"), _doc("extra", "x" * 5)]
+    docs = [d._replace(text="# H\n" + d.text) if d.category == "agents" else d for d in docs]
+    out = reduce_conventions(docs, 40, [])
+    assert [(d.path, len(d.text)) for d in out] == [("a1", 34), ("a2", 6)]
+    out = reduce_conventions([_doc("agents", "# H\n" + "A" * 30)], 12, ["A"])
+    assert out[0].text == "# H\n" + "A" * 8
+
+
+def test_reduce_conventions_empty_and_negative_cap():
+    assert reduce_conventions([], 5, ["x"]) == []
+    with pytest.raises(ValueError):
+        reduce_conventions([], -1, [])
+
+
+def test_reduce_conventions_does_not_mutate_inputs():
+    docs = [_doc("agents", "# H\n" + "x" * 50), _doc("extra", "e" * 50)]
+    snapshot = list(docs)
+    touched = ["x"]
+    reduce_conventions(docs, 10, touched)
+    assert docs == snapshot
+    assert touched == ["x"]
