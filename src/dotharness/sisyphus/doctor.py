@@ -10,14 +10,22 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from dotharness import backends
-from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
+from dotharness.code_host.errors import AuthenticationError, CodeHostError, CodeHostTimeoutError
+from dotharness.sisyphus.cli_rules import (
+    BASE_SOURCE_CONFIG,
+    BASE_SOURCE_FLAG,
+    BASE_SOURCE_HOST,
+    _resolve_base,
+)
+from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER, ConfigError, uses_host_items
 from dotharness.sisyphus.digest import DIGEST_PATH_PLACEHOLDERS
 from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
 from dotharness.sisyphus.orchestrator import (
@@ -27,8 +35,10 @@ from dotharness.sisyphus.orchestrator import (
     read_gate_entries,
     read_spf_config,
 )
+from dotharness.sisyphus.pick import HostRepository
 
 if TYPE_CHECKING:
+    from dotharness.code_host import CodeHost
     from dotharness.sisyphus.cli import Services
     from dotharness.sisyphus.config import SisyphusConfig
     from dotharness.sisyphus.orchestrator import SubprocessRunner
@@ -64,7 +74,9 @@ class CheckContext:
     config: SisyphusConfig
     config_path: Path
     services: Services
-    base: str | None = None  # ``--base`` exactly as given; resolution is a later slice (D-14)
+    base: str | None = None  # ``--base`` exactly as given; the Git and code host group resolves it (D-14)
+    # Per-invocation memo shared by the checks of one run (the code host is built once, so ``token_cmd`` runs once).
+    cache: dict[str, Any] = field(default_factory=dict, compare=False)
 
 
 # A registered check takes the context; a bare zero-arg function is also accepted (it is called without context).
@@ -665,3 +677,404 @@ def check_git_gh(ctx: CheckContext) -> list[Check]:
 def check_linear_key(ctx: CheckContext) -> Check:
     work_item = ctx.config.source.work_item
     return linear_key_check(work_item.kind if work_item else None, ctx.services.env)
+
+
+# --- Git and code host group ---------------------------------------------------------------------------------------
+
+_GIT_HOST = "Git and code host"
+_REMOTE_NAME = "Remote reachable"
+_NO_SISYPHUS_NAME = "No remote branch named sisyphus"
+_STALE_NAME = "No stale origin/sisyphus ref"
+_BASE_NAME = "Base branch exists on origin"
+_USER_NAME = "Session.current_user() works"
+_PROBE_NAME = "Pick label and assignee probe"
+_HOST_TIMEOUT = 10.0
+_EXIT_NO_MATCH = 2
+_NO_HOST = "no code host"
+
+# O-2: stderr substrings (lower case) that classify a failed ``ls-remote``. stderr itself is never printed.
+# Network substrings are tested first: a DNS failure also says "unable to access".
+_NETWORK_MARKERS = (
+    "could not resolve host",
+    "could not resolve hostname",
+    "name or service not known",
+    "temporary failure in name resolution",
+    "connection timed out",
+    "operation timed out",
+    "connection refused",
+    "network is unreachable",
+    "could not connect",
+    "failed to connect",
+    "connection reset",
+)
+_AUTH_MARKERS = (
+    "authentication failed",
+    "permission denied",
+    "could not read username",
+    "could not read password",
+    "terminal prompts disabled",
+    "access denied",
+    "invalid credentials",
+    "repository not found",
+    "requested url returned error: 403",
+    "requested url returned error: 401",
+    "publickey",
+)
+_UNDEFINED_MARKERS = ("does not appear to be a git repository", "no such remote", "no path specified")
+
+
+def _git_host(name: str, status: Status, detail: str, fix: str = "") -> Check:
+    return Check(_GIT_HOST, name, status, detail, fix)
+
+
+def _classify_remote_failure(stderr: str) -> str:
+    """One of ``network``, ``auth``, ``undefined`` or ``other`` from the (never printed) stderr text."""
+    text = stderr.lower()
+    for kind, markers in (("network", _NETWORK_MARKERS), ("auth", _AUTH_MARKERS), ("undefined", _UNDEFINED_MARKERS)):
+        if any(marker in text for marker in markers):
+            return kind
+    return "other"
+
+
+def _repo_path(repo_dir: str | None) -> Path | None:
+    if not repo_dir:
+        return None
+    path = Path(repo_dir).expanduser()
+    return path if path.is_dir() else None
+
+
+def _skipped_no_repo(name: str) -> Check:
+    return _git_host(name, "warn", f"skipped: {_REPO_KEY} is not a usable directory (see the Config checks)")
+
+
+async def _git_raw(runner: SubprocessRunner, repo: Path, args: Sequence[str]) -> CommandResult | None:
+    """``git -C <repo> <args>`` bounded to ``_GIT_TIMEOUT``; ``None`` when it timed out (applied via wait_for)."""
+    try:
+        return await asyncio.wait_for(runner(["git", "-C", str(repo), *args], None), timeout=_GIT_TIMEOUT)
+    except TimeoutError:
+        return None
+
+
+def _heads(stdout: str) -> set[str]:
+    return {parts[1] for line in stdout.splitlines() if len(parts := line.split("\t", 1)) == 2}
+
+
+def _unquerable(name: str, res: CommandResult | None) -> Check:
+    """WARN for a read of origin that failed for a reason other than the answer (never prints stderr)."""
+    if res is None or res.returncode == _EXIT_TIMEOUT:
+        cause = "timed out after 10s"
+    elif res.returncode == _EXIT_NOT_FOUND:
+        cause = "git executable not found on PATH"
+    else:
+        cause = f"{_classify_remote_failure(res.stderr)} problem, exit {res.returncode}; see {_REMOTE_NAME}"
+    return _git_host(name, "warn", f"could not query origin: {cause}")
+
+
+async def remote_reachable_check(runner: SubprocessRunner, repo_dir: str | None) -> Check:
+    """7.1: ``git ls-remote --exit-code origin``; exit 0 or 2 passes."""
+    repo = _repo_path(repo_dir)
+    if repo is None:
+        return _skipped_no_repo(_REMOTE_NAME)
+    res = await _git_raw(runner, repo, ["ls-remote", "--exit-code", "origin"])
+    if res is None or res.returncode == _EXIT_TIMEOUT:
+        return _git_host(_REMOTE_NAME, "warn", "origin did not answer within 10s (timed out)")
+    if res.returncode == _EXIT_NOT_FOUND:
+        return _git_host(_REMOTE_NAME, "fail", "git executable not found on PATH", "install git or add it to PATH")
+    if res.returncode in (0, _EXIT_NO_MATCH):
+        return _git_host(_REMOTE_NAME, "pass", "origin answered")
+    kind = _classify_remote_failure(res.stderr)
+    if kind == "network":
+        return _git_host(_REMOTE_NAME, "warn", f"origin is unreachable (network error, exit {res.returncode})")
+    if kind == "auth":
+        return _git_host(
+            _REMOTE_NAME,
+            "fail",
+            f"origin rejected the credentials (authentication or permission error, exit {res.returncode})",
+            "run `git remote -v` and check your code host login: switch to the account that can push to origin",
+        )
+    if kind == "undefined":
+        return _git_host(
+            _REMOTE_NAME,
+            "fail",
+            "remote origin is not defined or is not a git repository",
+            f"run `git remote add origin <url>` (or `git remote set-url origin <url>`) in {repo}",
+        )
+    return _git_host(_REMOTE_NAME, "warn", f"origin could not be read (unclassified error, exit {res.returncode})")
+
+
+async def no_remote_sisyphus_check(runner: SubprocessRunner, repo_dir: str | None) -> Check:
+    """7.2: no remote branch named exactly ``sisyphus`` (it blocks ``sisyphus/<slug>`` pushes)."""
+    repo = _repo_path(repo_dir)
+    if repo is None:
+        return _skipped_no_repo(_NO_SISYPHUS_NAME)
+    res = await _git_raw(runner, repo, ["ls-remote", "--heads", "origin", "sisyphus"])
+    if res is None or res.returncode != 0:
+        return _unquerable(_NO_SISYPHUS_NAME, res)
+    if "refs/heads/sisyphus" in _heads(res.stdout):
+        return _git_host(
+            _NO_SISYPHUS_NAME,
+            "fail",
+            "origin has a branch named sisyphus, which blocks pushes to sisyphus/<slug>-<8 hex> (BRANCH_PREFIX)",
+            "delete the remote branch: `git push origin --delete sisyphus`",
+        )
+    return _git_host(_NO_SISYPHUS_NAME, "pass", "origin has no branch named sisyphus")
+
+
+async def stale_origin_ref_check(runner: SubprocessRunner, repo_dir: str | None) -> Check:
+    """7.3: no local ``refs/remotes/origin/sisyphus`` (refs under ``origin/sisyphus/`` do not count)."""
+    repo = _repo_path(repo_dir)
+    if repo is None:
+        return _skipped_no_repo(_STALE_NAME)
+    res = await _git_raw(runner, repo, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/sisyphus"])
+    if res is None or res.returncode != 0:
+        return _unquerable(_STALE_NAME, res)
+    if "refs/remotes/origin/sisyphus" in {line.strip() for line in res.stdout.splitlines()}:
+        return _git_host(
+            _STALE_NAME,
+            "fail",
+            "the local ref refs/remotes/origin/sisyphus exists and blocks fetching origin/sisyphus/...",
+            f"run `git remote prune origin` in {repo}",
+        )
+    return _git_host(_STALE_NAME, "pass", "no local refs/remotes/origin/sisyphus ref")
+
+
+_SOURCE_LABELS = {
+    BASE_SOURCE_FLAG: "--base flag",
+    BASE_SOURCE_CONFIG: "[project].base_branch",
+    BASE_SOURCE_HOST: "host default branch",
+}
+
+
+def _source_label(source: str) -> str:
+    return _SOURCE_LABELS.get(source, "fallback default")
+
+
+def _base_fix(source: str, base: str) -> str:
+    if source == BASE_SOURCE_FLAG:
+        return f"pass an existing branch with --base, or push {base} to origin"
+    if source == BASE_SOURCE_CONFIG:
+        return f"fix [project].base_branch in .sisyphus.toml, or push {base} to origin"
+    return f"set [project].base_branch in .sisyphus.toml to an existing branch, or push {base} to origin"
+
+
+async def base_exists_check(
+    runner: SubprocessRunner, repo_dir: str | None, flag: str | None, configured: str | None, default_branch: str | None
+) -> Check:
+    """7.4: the resolved base (D-14: flag, config, host default, ``main``) exists on origin."""
+    base, source = _resolve_base(flag, configured, default_branch)
+    repo = _repo_path(repo_dir)
+    if repo is None:
+        return _skipped_no_repo(_BASE_NAME)
+    res = await _git_raw(runner, repo, ["ls-remote", "--exit-code", "--heads", "origin", base])
+    where = f"{base} ({_source_label(source)})"
+    if res is not None and res.returncode in (0, _EXIT_NO_MATCH):
+        present = res.returncode == 0 and f"refs/heads/{base}" in _heads(res.stdout)
+        if present:
+            return _git_host(_BASE_NAME, "pass", f"{where} exists on origin")
+        return _git_host(_BASE_NAME, "fail", f"{where} does not exist on origin", _base_fix(source, base))
+    return _unquerable(_BASE_NAME, res)
+
+
+# -- the code host: built once per doctor invocation, every call bounded to 10 s --
+
+
+@dataclass(frozen=True)
+class _HostState:
+    """The memoized host build: a host, or why there is none (``status`` ``fail`` or ``warn``)."""
+
+    host: CodeHost | None
+    status: Status = "pass"
+    detail: str = ""
+    fix: str = ""
+
+
+def _call_bounded(fn: Callable[[], Any], timeout: float) -> Any:
+    """Run ``fn`` in a daemon thread and wait at most ``timeout`` seconds; raises ``TimeoutError`` if it is still running."""
+    box: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise TimeoutError
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def _build_host(ctx: CheckContext) -> _HostState:
+    """O-1: the sync ``create_host`` (via ``Services.host_factory``) called from this sync path under a 10 s bound."""
+    factory = ctx.services.host_factory
+    if factory is None:
+        return _HostState(None, "warn", "no code host session is available to doctor")
+    repo_dir = Path(ctx.config.project.repo_dir or ".").expanduser()
+    try:
+        host = _call_bounded(lambda: factory(ctx.config, repo_dir), _HOST_TIMEOUT)
+    except TimeoutError:
+        return _HostState(None, "warn", "building the code host timed out after 10s (token_cmd or host)")
+    except (ConfigError, CodeHostError) as exc:
+        message = str(exc)
+        if "timed out" in message:
+            return _HostState(None, "warn", message)
+        return _HostState(
+            None,
+            "fail",
+            message,
+            "fix [source.host] (name, options, token_cmd) in .sisyphus.toml, or set [project] code_host = false",
+        )
+    return _HostState(host)
+
+
+def _host_state(ctx: CheckContext) -> _HostState:
+    if "host" not in ctx.cache:
+        ctx.cache["host"] = _build_host(ctx)
+    return ctx.cache["host"]
+
+
+async def _bounded_host_call(coro: Any) -> Any:
+    return await asyncio.wait_for(coro, timeout=_HOST_TIMEOUT)
+
+
+def _host_read(ctx: CheckContext, host: CodeHost, call: Callable[[CodeHost, Any], Any]) -> Any:
+    """Run ``call(host, repo_ref)`` (a coroutine factory) under the 10 s bound from the sync path."""
+    repo = ctx.cache.setdefault("repo", HostRepository(host))
+
+    async def go() -> Any:
+        return await call(host, await repo.ref())
+
+    return asyncio.run(_bounded_host_call(go()))
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    return isinstance(exc, (TimeoutError, CodeHostTimeoutError))
+
+
+def current_user_check(ctx: CheckContext) -> Check:
+    """7.5: one check covering ``token_cmd`` (through the host build) and ``Session.current_user()``."""
+    if ctx.config.project.no_code_host:
+        return _git_host(_USER_NAME, "pass", _NO_HOST)
+    state = _host_state(ctx)
+    if state.host is None:
+        return _git_host(_USER_NAME, state.status, state.detail, state.fix)
+    try:
+        login = asyncio.run(_bounded_host_call(state.host.session.current_user()))
+    except Exception as exc:
+        if _is_timeout(exc):
+            return _git_host(_USER_NAME, "warn", "current_user() timed out after 10s")
+        if isinstance(exc, AuthenticationError):
+            return _git_host(
+                _USER_NAME,
+                "fail",
+                "the host rejected the credential (not authenticated)",
+                "check [source.host] token_cmd in .sisyphus.toml, or log in to the code host as the right account",
+            )
+        if isinstance(exc, CodeHostError):
+            return _git_host(_USER_NAME, "warn", f"current_user() failed ({type(exc).__name__})")
+        raise
+    if not str(login).strip():
+        return _git_host(
+            _USER_NAME,
+            "fail",
+            "current_user() returned no login",
+            "check [source.host] token_cmd in .sisyphus.toml, or log in to the code host",
+        )
+    return _git_host(_USER_NAME, "pass", f"authenticated as {login}")
+
+
+def _probe_one(ctx: CheckContext, host: CodeHost, title: str, **kwargs: str) -> Check:
+    name = f"{title} probe"
+    shown = ", ".join(f"{k}={v}" for k, v in kwargs.items())
+    try:
+        items = _host_read(ctx, host, lambda h, ref: h.work_items.list_open(ref, **kwargs))
+    except Exception as exc:
+        if _is_timeout(exc):
+            return _git_host(name, "warn", f"list_open({shown}) timed out after 10s")
+        if isinstance(exc, CodeHostError):
+            return _git_host(name, "warn", f"list_open({shown}) failed ({type(exc).__name__})")
+        raise
+    if items:
+        return _git_host(name, "pass", f"{len(items)} open work item(s) match {shown}")
+    return _git_host(
+        name,
+        "warn",
+        f"unknown: no open work item matches {shown} (the {title.lower()} may be misspelled or there may be none open)",
+        f"check the {title.lower()} in [source.work_item] of .sisyphus.toml",
+    )
+
+
+def probe_checks(ctx: CheckContext) -> list[Check]:
+    """7.6: ``WorkItems.list_open`` with the pick label, then the assignee. Empty is WARN (unknown), never FAIL."""
+    work_item = ctx.config.source.work_item
+    if ctx.config.project.no_code_host:
+        return [_git_host(_PROBE_NAME, "pass", _NO_HOST)]
+    if not uses_host_items(work_item):
+        return [_git_host(_PROBE_NAME, "pass", "not used ([source.work_item] kind is not host or github)")]
+    label = work_item.pick_label if work_item else None
+    assignee = work_item.assignee if work_item else None
+    if not label and not assignee:
+        return [_git_host(_PROBE_NAME, "pass", "no pick_label or assignee configured; nothing to probe")]
+    state = _host_state(ctx)
+    if state.host is None:
+        return [_git_host(_PROBE_NAME, "warn", f"skipped: code host unavailable ({_USER_NAME})")]
+    out: list[Check] = []
+    if label:
+        out.append(_probe_one(ctx, state.host, "Pick label", label=label))
+    if assignee:
+        out.append(_probe_one(ctx, state.host, "Assignee", assignee=assignee))
+    return out
+
+
+def _host_default_branch(ctx: CheckContext) -> tuple[str | None, str]:
+    """The host default branch and a note for the detail when it could not be read (D-14 falls through to main)."""
+    if ctx.config.project.no_code_host:
+        return None, ""
+    state = _host_state(ctx)
+    if state.host is None:
+        return None, " (host unavailable, so the host default branch was skipped)"
+    try:
+        return _host_read(ctx, state.host, lambda h, ref: h.repository.default_branch(ref)), ""
+    except Exception as exc:
+        if isinstance(exc, (TimeoutError, CodeHostError)):
+            return None, " (host default branch could not be read, so main is assumed)"
+        raise
+
+
+@register(_GIT_HOST, _REMOTE_NAME)
+def check_remote_reachable(ctx: CheckContext) -> Check:
+    return asyncio.run(remote_reachable_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
+
+
+@register(_GIT_HOST, _NO_SISYPHUS_NAME)
+def check_no_remote_sisyphus(ctx: CheckContext) -> Check:
+    return asyncio.run(no_remote_sisyphus_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
+
+
+@register(_GIT_HOST, _STALE_NAME)
+def check_stale_origin_ref(ctx: CheckContext) -> Check:
+    return asyncio.run(stale_origin_ref_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
+
+
+@register(_GIT_HOST, _BASE_NAME)
+def check_base_exists(ctx: CheckContext) -> Check:
+    flag, configured = ctx.base or None, ctx.config.project.base_branch
+    default_branch, note = (None, "") if flag or configured else _host_default_branch(ctx)
+    check = asyncio.run(
+        base_exists_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir, flag, configured, default_branch)
+    )
+    return replace(check, detail=check.detail + note) if note else check
+
+
+@register(_GIT_HOST, _USER_NAME)
+def check_current_user(ctx: CheckContext) -> Check:
+    return current_user_check(ctx)
+
+
+@register(_GIT_HOST, _PROBE_NAME)
+def check_probe(ctx: CheckContext) -> list[Check]:
+    return probe_checks(ctx)
