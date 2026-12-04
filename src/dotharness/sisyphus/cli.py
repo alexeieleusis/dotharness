@@ -20,8 +20,9 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import shutil
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,6 +41,7 @@ from dotharness.code_host.errors import (
     TokenCommandError,
 )
 from dotharness.code_host.factory import HostSelection, create_code_host
+from dotharness.sisyphus import doctor
 from dotharness.sisyphus.agent import Launcher, make_agent_runner
 from dotharness.sisyphus.archive import archive_item, check_archive_dir, resolve_archive_dir
 from dotharness.sisyphus.cleanup import PrInfo
@@ -220,6 +222,9 @@ class Services:
     present_launcher: Launcher = launch
     # Fetches a host-backed work item's rendered ticket text for intake; `None` for linear/file trackers and no code host.
     fetch_ticket: HostTicketFetcher | None = None
+    # `doctor` only: executable lookup and environment, injectable so checks never read the real machine in tests.
+    which: Callable[[str], str | None] = shutil.which
+    env: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
 ServicesFactory = Callable[[SisyphusConfig], Services]
@@ -704,6 +709,38 @@ def run_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption 
 
     # One non-blocking lock for the whole invocation: pick, every item, digest.
     asyncio.run(_run_locked(config, services, state, phase))
+
+
+@app.command("doctor")
+def doctor_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption = None) -> None:
+    """Read-only preflight: run the registered checks and print one line each plus a summary. Exit 1 on any FAIL."""
+    factory: ServicesFactory | None = ctx.obj
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        # The only early end: a single FAIL line, no summary (D-A), no other check, no lock probe.
+        failed = doctor.Check(
+            "Config",
+            "Config loads",
+            "fail",
+            str(exc),
+            f"fix the section and key named above in {config_path}",
+        )
+        typer.echo(doctor.format_line(failed))
+        raise typer.Exit(1) from None
+    _require(config, "repo_dir")
+    assert config.project.repo_dir  # noqa: S101
+    services = _services(factory, config)
+    # Momentary non-blocking acquire and release (D-B): a free lock stays free, a held one refuses without blocking.
+    try:
+        with clone_lock(config.project.repo_dir, services.lock_dir):
+            pass
+    except LockHeld as exc:
+        fail(f"doctor: another run holds the clone lock, no checks run ({exc})")
+    check_ctx = doctor.CheckContext(config=config, config_path=Path(config_path), services=services, base=base)
+    checks = doctor.run_checks(doctor.bind_context(check_ctx))
+    typer.echo(doctor.format_report(checks))
+    raise typer.Exit(doctor.exit_code(checks))
 
 
 @app.command("intake")

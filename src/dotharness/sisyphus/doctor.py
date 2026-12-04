@@ -9,7 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from dotharness.sisyphus.cli import Services
+    from dotharness.sisyphus.config import SisyphusConfig
 
 Status = Literal["pass", "fail", "warn"]
 
@@ -33,18 +39,37 @@ class Check:
 
 CheckFn = Callable[[], Check | Sequence[Check]]
 
+
+@dataclass(frozen=True)
+class CheckContext:
+    """What a registered check receives. Injectable fakes (runner, which, env, host callables) live on ``services``."""
+
+    config: SisyphusConfig
+    config_path: Path
+    services: Services
+    base: str | None = None  # ``--base`` exactly as given; resolution is a later slice (D-14)
+
+
+# A registered check takes the context; a bare zero-arg function is also accepted (it is called without context).
+RegisteredFn = Callable[..., Check | Sequence[Check]]
+
 # Registered (group, name, fn) in registration order; group/name label the synthetic FAIL if ``fn`` raises.
-_REGISTRY: list[tuple[str, str, CheckFn]] = []
+_REGISTRY: list[tuple[str, str, RegisteredFn]] = []
 
 
-def register(group: str, name: str) -> Callable[[CheckFn], CheckFn]:
+def register(group: str, name: str) -> Callable[[RegisteredFn], RegisteredFn]:
     """Decorator adding a check function to the registry; returns the function unchanged."""
 
-    def decorator(fn: CheckFn) -> CheckFn:
+    def decorator(fn: RegisteredFn) -> RegisteredFn:
         _REGISTRY.append((group, name, fn))
         return fn
 
     return decorator
+
+
+def bind_context(ctx: CheckContext) -> list[tuple[str, str, CheckFn]]:
+    """The registry as ``run_checks`` triples, each function called with ``ctx``."""
+    return [(group, name, partial(fn, ctx)) for group, name, fn in _REGISTRY]
 
 
 def _run_one(group: str, name: str, fn: CheckFn) -> list[Check]:
