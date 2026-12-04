@@ -30,13 +30,16 @@ def _default_not_previously_requested():
 def _cfg(tmp_path):
     from dotharness.pr_review.config import HarnessConfig, HarnessSection, RepoConfig, VibehealConfig
 
-    return HarnessConfig(
+    cfg = HarnessConfig(
         harness=HarnessSection(
             "opencode", "echo tok", knowledge_dir=tmp_path / "k", path_prepend=[], env={}, backend_timeout_seconds=10
         ),
         repo=RepoConfig("acme/frontend", tmp_path),
         vibe_heal=VibehealConfig(),
     )
+    # The convention pass is on by default; only the tests for it opt in, so the older tests keep their meaning.
+    cfg.convention_docs.enabled = False
+    return cfg
 
 
 def _setup_knowledge(tmp_path, content="instructions"):
@@ -48,6 +51,7 @@ def _setup_knowledge(tmp_path, content="instructions"):
     (kdir / "review-traceability.md").write_text(content)
     (kdir / "review-regret.md").write_text(content)
     (kdir / "review-test-layers.md").write_text(content)
+    (kdir / "review-conventions.md").write_text(content)
 
 
 async def test_skips_already_reviewed_pr(tmp_xdg, tmp_path):
@@ -1723,3 +1727,214 @@ async def test_test_layer_not_run_when_design_already_done(tmp_xdg, tmp_path):
         state.add_design_reviewed_pr("acme-frontend", 76)
         await self_review._run_locked(run.cfg)
     assert run.contexts() == []
+
+
+# --- convention pass ----------------------------------------------------------------------------------------
+
+_SR = "dotharness.pr_review.runners.self_review"
+
+
+async def _conventions_cycle(
+    tmp_path,
+    number,
+    *,
+    docs,
+    enabled=True,
+    marker_before=False,
+    marker_after=True,
+    backend_rc=0,
+    design_done=True,
+    design_rc=0,
+    discover_error=None,
+    prestate=True,
+):
+    """One `_run_locked` cycle for PR `number` where only the convention pass (and, when `design_done` is
+    False, the design pass) is outstanding. Returns the backend mock's `run` and the discovery mock."""
+    _setup_knowledge(tmp_path)
+    if prestate:
+        state.write_self_review_state("acme-frontend", [number])
+        state.add_traceability_reviewed_pr("acme-frontend", number)
+        state.add_regret_reviewed_pr("acme-frontend", number)
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = enabled
+    discover = AsyncMock(side_effect=discover_error) if discover_error else AsyncMock(return_value=docs)
+
+    async def backend_run(prompt, **kwargs):
+        rc = design_rc if kwargs["context"].endswith("design review") else backend_rc
+        return MagicMock(returncode=rc, stdout=b"")
+
+    with (
+        patch(f"{_SR}.open_host", return_value=make_scaffold()),
+        patch(f"{_SR}.host_current_user", return_value="alice"),
+        patch(f"{_SR}._list_my_prs", return_value=[make_change_request(number, url="u", head_reference="b")]),
+        patch(f"{_SR}.has_design_review_comment", return_value=design_done),
+        patch(f"{_SR}.check_design_review_comment_status", return_value=True),
+        patch(f"{_SR}.has_conventions_review_comment", return_value=marker_before),
+        patch(f"{_SR}.check_conventions_review_comment_status", return_value=marker_after),
+        patch(f"{_SR}.get_conventions_review_flagged_locations", return_value=[]),
+        patch(f"{_SR}.discover_convention_docs", discover),
+        patch(f"{_SR}.git_detach_and_record", return_value="sha"),
+        patch(f"{_SR}.git_fetch_and_checkout"),
+        patch(f"{_SR}.git_restore"),
+        patch(f"{_SR}.get_vibe_heal_context", return_value=None),
+        patch(f"{_SR}.get_pr_description", return_value=None),
+        patch(f"{_SR}.get_pr_base_branch", return_value="main"),
+        patch(f"{_SR}.get_pr_head_sha", return_value="abc123"),
+        patch(f"{_SR}.get_change_request", return_value=make_change_request(number)),
+        patch(f"{_SR}.get_changed_files", return_value=[]),
+        patch(f"{_SR}.Backend") as mock_be,
+    ):
+        mock_be.return_value.run = AsyncMock(side_effect=backend_run)
+        await self_review._run_locked(cfg)
+    return mock_be.return_value.run, discover
+
+
+def _doc(text="# Rules\nUse tabs.\n"):
+    from dotharness.pr_review.runners.common import ConventionDoc
+
+    return [ConventionDoc("AGENTS.md", text, "agents")]
+
+
+async def test_conventions_pass_runs_once_with_doc_and_records_done(tmp_xdg, tmp_path):
+    run, discover = await _conventions_cycle(tmp_path, 60, docs=_doc())
+    assert run.call_count == 1
+    assert run.call_args.kwargs["context"] == "PR #60 conventions review"
+    prompt = run.call_args.args[0]
+    assert "## Repository Conventions" in prompt
+    assert "### AGENTS.md" in prompt
+    assert "Use tabs." in prompt
+    assert discover.call_args.args[:2] == (str(tmp_path), "main")
+    assert 60 in state.get_conventions_reviewed_prs("acme-frontend")
+
+
+async def test_conventions_pass_not_rerun_once_recorded(tmp_xdg, tmp_path):
+    state.add_conventions_reviewed_pr("acme-frontend", 61)
+    run, discover = await _conventions_cycle(tmp_path, 61, docs=_doc())
+    run.assert_not_called()
+    discover.assert_not_called()
+
+
+async def test_conventions_pass_no_doc_makes_no_backend_call_and_is_not_recorded(tmp_xdg, tmp_path, caplog):
+    import logging
+
+    with caplog.at_level(logging.DEBUG):
+        run, _ = await _conventions_cycle(tmp_path, 62, docs=[])
+    run.assert_not_called()
+    assert 62 not in state.get_conventions_reviewed_prs("acme-frontend")
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "no convention doc found" in caplog.text
+
+
+async def test_conventions_pass_disabled_makes_no_run_and_reads_no_instructions(tmp_xdg, tmp_path):
+    _setup_knowledge(tmp_path)
+    (tmp_path / "k" / "pr-review" / "review-conventions.md").unlink()
+    run, discover = await _conventions_cycle(tmp_path, 63, docs=_doc(), enabled=False)
+    run.assert_not_called()
+    discover.assert_not_called()
+    assert 63 not in state.get_conventions_reviewed_prs("acme-frontend")
+
+
+@pytest.mark.parametrize(("backend_rc", "marker_after"), [(1, True), (0, False), (0, None)])
+async def test_conventions_pass_failed_or_markerless_run_is_not_recorded(tmp_xdg, tmp_path, backend_rc, marker_after):
+    run, _ = await _conventions_cycle(tmp_path, 64, docs=_doc(), backend_rc=backend_rc, marker_after=marker_after)
+    assert run.call_count == 1
+    assert 64 not in state.get_conventions_reviewed_prs("acme-frontend")
+
+
+async def test_conventions_pass_existing_marker_records_done_without_backend_call(tmp_xdg, tmp_path):
+    run, discover = await _conventions_cycle(tmp_path, 65, docs=_doc(), marker_before=True)
+    run.assert_not_called()
+    discover.assert_not_called()
+    assert 65 in state.get_conventions_reviewed_prs("acme-frontend")
+
+
+async def test_conventions_pass_exception_is_logged_and_other_passes_still_ran(tmp_xdg, tmp_path, caplog):
+    run, _ = await _conventions_cycle(
+        tmp_path, 66, docs=_doc(), design_done=False, discover_error=RuntimeError("boom"), prestate=True
+    )
+    # Design (earlier pass) ran and was recorded; the convention failure was contained and unrecorded.
+    assert [c.kwargs["context"] for c in run.call_args_list] == ["PR #66 design review"]
+    assert 66 in state.get_design_reviewed_prs("acme-frontend")
+    assert 66 not in state.get_conventions_reviewed_prs("acme-frontend")
+    assert "PR #66: conventions review error" in caplog.text
+    assert 66 in state.read_self_review_state("acme-frontend")["reviewed_prs"]
+
+
+async def test_design_backend_failure_does_not_stop_conventions_pass(tmp_xdg, tmp_path):
+    run, _ = await _conventions_cycle(tmp_path, 67, docs=_doc(), design_done=False, design_rc=1)
+    assert [c.kwargs["context"] for c in run.call_args_list] == ["PR #67 design review", "PR #67 conventions review"]
+    assert 67 not in state.get_design_reviewed_prs("acme-frontend")
+    assert 67 in state.get_conventions_reviewed_prs("acme-frontend")
+
+
+async def test_conventions_failure_does_not_reset_other_passes_state(tmp_xdg, tmp_path):
+    state.add_design_reviewed_pr("acme-frontend", 68)
+    await _conventions_cycle(tmp_path, 68, docs=_doc(), backend_rc=1)
+    assert 68 in state.get_design_reviewed_prs("acme-frontend")
+    assert 68 in state.get_traceability_reviewed_prs("acme-frontend")
+    assert 68 in state.get_regret_reviewed_prs("acme-frontend")
+    assert 68 in state.read_self_review_state("acme-frontend")["reviewed_prs"]
+
+
+@pytest.mark.parametrize("which", ["files", "design", "traceability", "regret", "conventions"])
+async def test_skip_pr_check_requires_all_five_flags_false(tmp_xdg, tmp_path, which):
+    """A PR is skipped entirely (no checkout) only when every pass is done; any one outstanding flag processes it."""
+    _setup_knowledge(tmp_path)
+    number = 70
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = True
+    cfg.regret_review.enabled = True
+    if which != "files":
+        state.write_self_review_state("acme-frontend", [number])
+    if which != "design":
+        state.add_design_reviewed_pr("acme-frontend", number)
+    if which != "traceability":
+        state.add_traceability_reviewed_pr("acme-frontend", number)
+    if which != "regret":
+        state.add_regret_reviewed_pr("acme-frontend", number)
+    if which != "conventions":
+        state.add_conventions_reviewed_pr("acme-frontend", number)
+    with (
+        patch(f"{_SR}.open_host", return_value=make_scaffold()),
+        patch(f"{_SR}.host_current_user", return_value="alice"),
+        patch(f"{_SR}._list_my_prs", return_value=[make_change_request(number, url="u", head_reference="b")]),
+        patch(f"{_SR}.check_review_summary_comment_status", return_value=False),
+        patch(f"{_SR}.git_detach_and_record", return_value="sha"),
+        patch(f"{_SR}._process_single_pr") as mock_process,
+        patch(f"{_SR}.Backend"),
+    ):
+        await self_review._run_locked(cfg)
+    assert mock_process.call_count == 1
+    flags = mock_process.call_args.args[4]
+    assert {
+        "files": flags.files_summary,
+        "design": flags.design,
+        "traceability": flags.traceability,
+        "regret": flags.regret,
+        "conventions": flags.conventions,
+    }[which]
+
+
+async def test_skip_pr_check_all_five_done_skips_without_processing(tmp_xdg, tmp_path):
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = True
+    cfg.regret_review.enabled = True
+    state.write_self_review_state("acme-frontend", [71])
+    for add in (
+        state.add_design_reviewed_pr,
+        state.add_traceability_reviewed_pr,
+        state.add_regret_reviewed_pr,
+        state.add_conventions_reviewed_pr,
+    ):
+        add("acme-frontend", 71)
+    with (
+        patch(f"{_SR}.open_host", return_value=make_scaffold()),
+        patch(f"{_SR}.host_current_user", return_value="alice"),
+        patch(f"{_SR}._list_my_prs", return_value=[make_change_request(71, url="u", head_reference="b")]),
+        patch(f"{_SR}.git_detach_and_record", return_value="sha"),
+        patch(f"{_SR}._process_single_pr") as mock_process,
+        patch(f"{_SR}.Backend"),
+    ):
+        await self_review._run_locked(cfg)
+    mock_process.assert_not_called()

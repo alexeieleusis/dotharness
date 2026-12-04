@@ -29,6 +29,7 @@ def test_read_self_review_defaults(tmp_xdg):
         "design_reviewed_prs": [],
         "traceability_reviewed_prs": [],
         "regret_reviewed_prs": [],
+        "conventions_reviewed_prs": [],
     }
 
 
@@ -217,6 +218,7 @@ def test_read_self_review_corrupted_json_fallback(tmp_xdg, caplog):
         "design_reviewed_prs": [],
         "traceability_reviewed_prs": [],
         "regret_reviewed_prs": [],
+        "conventions_reviewed_prs": [],
     }
     assert "Corrupted state file" in caplog.text
 
@@ -599,3 +601,61 @@ def test_bare_sha_last_main_sha_loads_without_corruption_log(tmp_xdg, caplog):
 def test_composite_last_main_sha_round_trips(tmp_xdg):
     state.write_vibe_heal_state("acme-frontend", last_main_sha="develop@" + "b" * 40)
     assert state.read_vibe_heal_state("acme-frontend")["last_main_sha"] == "develop@" + "b" * 40
+
+
+def test_add_conventions_reviewed_pr_is_independent_of_other_state(tmp_xdg):
+    state.write_self_review_state("acme-frontend", [7])
+    state.add_design_reviewed_pr("acme-frontend", 8)
+    state.add_regret_reviewed_pr("acme-frontend", 85)
+    state.add_conventions_reviewed_pr("acme-frontend", 9)
+    got = state.get_conventions_reviewed_prs("acme-frontend")
+    assert got == {9}
+    assert isinstance(got, set)
+    assert state.get_design_reviewed_prs("acme-frontend") == {8}
+    assert state.get_regret_reviewed_prs("acme-frontend") == {85}
+    assert state.read_self_review_state("acme-frontend")["reviewed_prs"] == [7]
+
+
+def test_add_conventions_reviewed_pr_is_idempotent_and_sorted(tmp_xdg, monkeypatch):
+    state.add_conventions_reviewed_pr("acme-frontend", 9)
+    state.add_conventions_reviewed_pr("acme-frontend", 3)
+    assert state.read_self_review_state("acme-frontend")["conventions_reviewed_prs"] == [3, 9]
+    calls = []
+    monkeypatch.setattr(state, "atomic_write_text", lambda *a: calls.append(a))
+    state.add_conventions_reviewed_pr("acme-frontend", 9)
+    assert calls == []
+
+
+def test_prune_self_review_state_drops_conventions_reviewed_prs_too(tmp_xdg):
+    state.add_conventions_reviewed_pr("acme-frontend", 7)
+    state.add_conventions_reviewed_pr("acme-frontend", 9)
+    result = state.prune_self_review_state("acme-frontend", {9})
+    assert result["conventions_reviewed_prs"] == [9]
+    assert state.get_conventions_reviewed_prs("acme-frontend") == {9}
+
+
+def test_prune_detects_change_in_conventions_field_only(tmp_xdg, monkeypatch):
+    state.write_self_review_state("acme-frontend", [9])
+    state.add_conventions_reviewed_pr("acme-frontend", 7)
+    state.add_conventions_reviewed_pr("acme-frontend", 9)
+    calls = []
+    real = state.atomic_write_text
+    monkeypatch.setattr(state, "atomic_write_text", lambda *a: (calls.append(a), real(*a)))
+    state.prune_self_review_state("acme-frontend", {9})
+    assert len(calls) == 1
+    calls.clear()
+    state.prune_self_review_state("acme-frontend", {9})
+    assert calls == []
+
+
+def test_legacy_state_file_without_conventions_key_does_not_raise(tmp_xdg):
+    state_file = tmp_xdg / "state" / "acme-frontend" / "self_review.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        '{"version": 1, "reviewed_prs": [1], "partial_reviews": {}, "design_reviewed_prs": [],'
+        ' "traceability_reviewed_prs": [], "regret_reviewed_prs": []}'
+    )
+    assert state.get_conventions_reviewed_prs("acme-frontend") == set()
+    assert state.prune_self_review_state("acme-frontend", {1})["conventions_reviewed_prs"] == []
+    state.add_conventions_reviewed_pr("acme-frontend", 1)
+    assert state.get_conventions_reviewed_prs("acme-frontend") == {1}

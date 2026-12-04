@@ -23,18 +23,22 @@ from dotharness.pr_review.runners.common import (
     TEST_LAYER_FAILED,
     FatalGitError,
     LinkedTicket,
+    build_conventions_review_prompt,
     build_design_review_prompt,
     build_early_comment_context,
     build_file_review_section,
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
+    check_conventions_review_comment_status,
     check_design_review_comment_status,
     check_regret_review_comment_status,
     check_review_summary_comment_status,
     check_traceability_review_comment_status,
+    discover_convention_docs,
     get_change_request,
     get_changed_files,
+    get_conventions_review_flagged_locations,
     get_design_review_flagged_locations,
     get_file_diff,
     get_pr_base_branch,
@@ -46,6 +50,7 @@ from dotharness.pr_review.runners.common import (
     git_detach_and_record,
     git_fetch_and_checkout,
     git_restore,
+    has_conventions_review_comment,
     has_design_review_comment,
     has_regret_review_comment,
     has_test_and_non_test_files,
@@ -55,6 +60,7 @@ from dotharness.pr_review.runners.common import (
     parse_test_layer_reply,
     post_no_linked_ticket_comment,
     preserve_reviewer_request,
+    reduce_conventions,
     repo_identity_check,
     resolve_linked_tickets,
     run_pr_level_pass,
@@ -372,6 +378,73 @@ async def _run_design_review(
         state.add_design_reviewed_pr(config.repo_slug, number)
 
 
+async def _run_conventions_review(
+    conventions_instructions: str,
+    number: int,
+    config,
+    ctx: dict,
+    backend: Backend,
+    wdir: str,
+    current_user: str,
+    env: dict,
+) -> None:
+    """Tracked independently of every other pass (state.conventions_reviewed_prs), mirroring
+    _run_design_review. The convention docs are read from the PR's base branch (never the PR
+    head) by common.discover_convention_docs, then fitted to [convention_docs].max_chars.
+
+    When no doc is found the pass makes no backend call, posts nothing and does not record the PR
+    (the next cycle re-checks, which is file-only and cheap, so a doc added later is picked up);
+    that is not a failure and logs at debug level only. An existing marker comment records the
+    pass as done without a backend call. Otherwise exactly one backend call runs, and the PR is
+    recorded only when the marker comment is confirmed afterwards."""
+    is_done = await has_conventions_review_comment(ctx["host"], ctx["repo"], number, current_user)
+    convention_text = ""
+
+    async def short_circuit() -> bool | None:
+        nonlocal convention_text
+        docs = await discover_convention_docs(wdir, ctx["base_branch"], config.repo.extra_convention_docs)
+        docs = reduce_conventions(docs, config.convention_docs.max_chars, ctx["files"])
+        if not docs:
+            logger.debug("PR #%d: no convention doc found — conventions review skipped this run", number)
+            return False
+        convention_text = "\n\n".join(f"### {doc.path}\n\n{doc.text}" for doc in docs)
+        return None
+
+    async def build_prompt() -> str:
+        diff_sections = "".join([
+            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
+            for file in ctx["files"]
+        ])
+        prior_flagged_locations = await get_conventions_review_flagged_locations(
+            ctx["host"], ctx["repo"], number, current_user
+        )
+        return build_conventions_review_prompt(
+            conventions_instructions,
+            convention_text,
+            diff_sections,
+            _change_request(ctx, number),
+            number,
+            config.repo.name,
+            ctx["commit_sha"],
+            ctx["pr_description"],
+            ctx["vibe_heal_context"],
+            prior_flagged_locations,
+        )
+
+    result = await run_pr_level_pass(
+        number,
+        backend,
+        wdir,
+        is_done=is_done,
+        build_prompt=build_prompt,
+        has_comment_fn=lambda: check_conventions_review_comment_status(ctx["host"], ctx["repo"], number, current_user),
+        label="conventions review",
+        short_circuit=short_circuit,
+    )
+    if result:
+        state.add_conventions_reviewed_pr(config.repo_slug, number)
+
+
 async def _build_traceability_prompt(
     traceability_instructions: str,
     extra_knowledge: str | None,
@@ -652,6 +725,7 @@ class _CycleContext:
     test_layer_instructions: str
     traceability_instructions: str
     regret_instructions: str
+    conventions_instructions: str
     extra_knowledge: str | None
     reviewed: set
     original_sha: str
@@ -668,6 +742,7 @@ class _PassFlags:
     design: bool
     traceability: bool
     regret: bool
+    conventions: bool
 
 
 async def _process_single_pr(
@@ -768,6 +843,14 @@ async def _process_single_pr(
                     current_user,
                     env,
                 )
+            if flags.conventions:
+                # Own error handling: an exception here is logged and never reaches the other passes.
+                try:
+                    await _run_conventions_review(
+                        cycle.conventions_instructions, number, config, ctx, backend, wdir, current_user, env
+                    )
+                except Exception:
+                    logger.exception("PR #%d: conventions review error", number)
     except Exception:
         logger.exception("PR #%d: error", number)
     finally:
@@ -788,6 +871,7 @@ async def _run_locked(config: HarnessConfig) -> None:
     design_reviewed = set(pruned_state["design_reviewed_prs"])
     traceability_reviewed = set(pruned_state["traceability_reviewed_prs"])
     regret_reviewed = set(pruned_state["regret_reviewed_prs"])
+    conventions_reviewed = set(pruned_state["conventions_reviewed_prs"])
 
     knowledge_dir = Path(config.harness.knowledge_dir) / "pr-review"
     variables = await host.discussion.prompt_variables()
@@ -807,6 +891,11 @@ async def _run_locked(config: HarnessConfig) -> None:
         if config.regret_review.enabled
         else ""
     )
+    conventions_instructions = (
+        render_prompt((knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables)
+        if config.convention_docs.enabled
+        else ""
+    )
     extra_knowledge = _get_extra_knowledge(config)
     backend = await _build_backend(config, host, repo, env)
     wdir = str(config.repo.working_dir)
@@ -822,6 +911,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         test_layer_instructions=test_layer_instructions,
         traceability_instructions=traceability_instructions,
         regret_instructions=regret_instructions,
+        conventions_instructions=conventions_instructions,
         extra_knowledge=extra_knowledge,
         reviewed=reviewed,
         original_sha=original_sha,
@@ -835,6 +925,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         run_design = number not in design_reviewed
         run_traceability = number not in traceability_reviewed
         run_regret = config.regret_review.enabled and number not in regret_reviewed
+        run_conventions = config.convention_docs.enabled and number not in conventions_reviewed
         skip = await _should_skip_pr(number, host, repo, current_user, reviewed)
         run_files_summary = skip is False
         if skip is None:
@@ -849,7 +940,7 @@ async def _run_locked(config: HarnessConfig) -> None:
             sr_state["partial_reviews"].pop(str(number), None)
             state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
 
-        if not run_files_summary and not run_design and not run_traceability and not run_regret:
+        if not run_files_summary and not run_design and not run_traceability and not run_regret and not run_conventions:
             continue
 
         logger.info("PR #%d: starting", number)
@@ -859,7 +950,7 @@ async def _run_locked(config: HarnessConfig) -> None:
             number,
             cycle,
             partial_files,
-            _PassFlags(run_files_summary, run_design, run_traceability, run_regret),
+            _PassFlags(run_files_summary, run_design, run_traceability, run_regret, run_conventions),
         )
 
 
