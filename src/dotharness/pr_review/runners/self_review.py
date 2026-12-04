@@ -585,6 +585,27 @@ async def _run_regret_review(
         state.add_regret_reviewed_pr(config.repo_slug, number)
 
 
+def _build_summary_prompt(
+    summary_instructions: str,
+    extra_knowledge: str | None,
+    pr: ChangeRequest,
+    number: int,
+    repo_name: str,
+    files: list[str],
+    pr_description: str | None,
+    vibe_heal_context: str | None,
+) -> str:
+    return (
+        summary_instructions
+        + (f"\n\n## Additional Review Guide\n{extra_knowledge}" if extra_knowledge else "")
+        + f"\n\nPR URL: {pr.url}\nPR number: {number}\n"
+        + f"Repo: {repo_name}\nFiles reviewed:\n"
+        + "\n".join(files)
+        + (f"\n\n{pr_description}" if pr_description else "")
+        + (f"\n\n## Static Analysis\n{vibe_heal_context}" if vibe_heal_context else "")
+    )
+
+
 async def _run_summary(
     summary_instructions: str,
     extra_knowledge: str | None,
@@ -601,14 +622,8 @@ async def _run_summary(
     current_user: str,
     env: dict,
 ) -> bool:
-    summary_prompt = (
-        summary_instructions
-        + (f"\n\n## Additional Review Guide\n{extra_knowledge}" if extra_knowledge else "")
-        + f"\n\nPR URL: {pr.url}\nPR number: {number}\n"
-        + f"Repo: {config.repo.name}\nFiles reviewed:\n"
-        + "\n".join(files)
-        + (f"\n\n{pr_description}" if pr_description else "")
-        + (f"\n\n## Static Analysis\n{vibe_heal_context}" if vibe_heal_context else "")
+    summary_prompt = _build_summary_prompt(
+        summary_instructions, extra_knowledge, pr, number, config.repo.name, files, pr_description, vibe_heal_context
     )
     try:
         result = await backend.run(summary_prompt, cwd=wdir, context=f"PR #{number} summary")
