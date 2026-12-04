@@ -18,6 +18,14 @@ from dotharness.subprocess_runner import run
 DEFAULT_COMMAND_TIMEOUT = 3600.0
 
 
+class CommandFailed(Exception):
+    """Marker base for an error that derives from a failed subprocess (non-zero exit, timeout, missing executable).
+
+    ``cli.py`` tests ``isinstance(error, CommandFailed)`` to decide whether to suggest ``sisyphus doctor``; it never
+    parses messages. Concrete errors keep their own message and mix this class in.
+    """
+
+
 @dataclass(frozen=True)
 class CommandResult:
     """Outcome of one subprocess call."""

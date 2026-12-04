@@ -31,6 +31,7 @@ from dotharness.sisyphus.paths import knowledge_file
 from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.runrecord import RunRecord, encode_item
 from dotharness.sisyphus.stages import INTAKE_STAGE
+from dotharness.sisyphus.subproc import CommandFailed
 from dotharness.sisyphus.ticketfile import ticket_path, valid_file_ref
 
 PROMPT_FILE = "sisyphus/intake-prompt.md"
@@ -47,6 +48,10 @@ HOST_TICKET_SENTENCE = "The ticket for this work item is the ticket file named i
 
 class IntakeError(Exception):
     """Raised for an unusable config, a missing brief after the runner, or a git failure."""
+
+
+class IntakeGitFailed(IntakeError, CommandFailed):
+    """A git call made by intake failed (non-zero exit or git could not be started)."""
 
 
 class BoundaryViolation(IntakeError):
@@ -282,9 +287,9 @@ def _git(repo_dir: Path, *args: str, ok_codes: tuple[int, ...] = (0,)) -> bytes:
             check=False,
         )
     except OSError as exc:
-        raise IntakeError(f"git {' '.join(args)} failed in {repo_dir}: {exc}") from exc
+        raise IntakeGitFailed(f"git {' '.join(args)} failed in {repo_dir}: {exc}") from exc
     if proc.returncode not in ok_codes:
-        raise IntakeError(f"git {' '.join(args)} failed in {repo_dir}: exit status {proc.returncode}")
+        raise IntakeGitFailed(f"git {' '.join(args)} failed in {repo_dir}: exit status {proc.returncode}")
     return proc.stdout
 
 

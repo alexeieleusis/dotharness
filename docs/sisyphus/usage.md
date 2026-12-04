@@ -9,6 +9,7 @@ sisyphus intake <work-item-ref> --config <file>
 sisyphus status [--all] [--check-prs] [<work-item-ref>] --config <file>
 sisyphus resume <work-item-ref> --config <file> [--base <branch>]
 sisyphus archive --config <file>
+sisyphus doctor --config <file> [--base <branch>]
 ```
 
 `resume` also continues an item that finished `intake` cleanly (see "`sisyphus intake`").
@@ -615,12 +616,126 @@ Without `--check-prs`, an item stopped at a checkpoint (for example C5) stays vi
 
 When records exist but every one is hidden, `status` prints `no items needing attention (N hidden; use --all)` and exits 0, where N is the number of hidden records. `no items` is kept for an empty or missing workspace. When only some items are hidden, only the shown blocks print, with no "N hidden" trailer.
 
+## `sisyphus doctor`
+
+```
+sisyphus doctor --config .sisyphus.toml [--base <branch>]
+```
+
+A read-only preflight. It runs every check, prints one line each and a summary, and exits. Run it before the first
+`sisyphus run`, after changing the config, or when `run` or `intake` fails on a git or tool error. `--base` is the
+same override as for `run`; it only decides which base branch the base check looks up.
+
+`doctor` changes nothing: it has no `--fix` and it never runs `git remote prune`, `git fetch`, a gate command or
+the agent. Each `fix:` line only tells you what to do. It makes no run record and no digest. `token_cmd` (the
+`[source.host]` credential command) runs once, through the code host build, and every network-facing call (git
+against `origin`, the code host) is limited to 10 seconds, so a full run against an unreachable network can take
+a minute or more.
+
+### Output
+
+Each check prints one line on stdout:
+
+```
+<STATUS> <group>/<check name>: <detail>
+  fix: <what to do>
+```
+
+The `fix:` line appears for every `FAIL` and for a `WARN` that has one. The last line is the summary,
+`N passed, N failed, N warnings`. Lines are sorted by group, in this order: Config, Repo files, Git and code
+host, Tools and environment, then by check name.
+
+| status | meaning |
+|---|---|
+| `PASS` | the check holds |
+| `FAIL` | `run` or `intake` will fail or misbehave until you fix it |
+| `WARN` | offline, unknown or not verifiable (a timeout, an unclassified `git` error, a detached HEAD, an empty probe result, a gate command first word that cannot be resolved without a shell) |
+
+No detail or `fix:` line contains command arguments, `git` stderr, a token or a credential. If the config cannot
+be loaded, `doctor` prints one `FAIL Config/Config loads: <message>` line (no summary), runs no other check and
+exits 1. If a `run` holds the clone lock, `doctor` prints `Error: doctor: another run holds the clone lock, no
+checks run (...)` on stderr, runs no check and exits 1. `doctor` takes the lock only for an instant, so it never
+blocks a later `run`.
+
+### Exit codes
+
+| code | meaning |
+|---|---|
+| 0 | no check failed (there can be warnings) |
+| 1 | at least one `FAIL`; or the clone lock is held by a running `run` (one-line message, no checks); or the config fails to load |
+
+A `WARN` never changes the exit code.
+
+### Checks
+
+Config:
+- `Config loads`: always `PASS` once the file loaded; a load failure ends `doctor` early (see above).
+- `Brief path template` and `Digest path template`: `FAIL` for a `<token>` that the template does not support, or
+  for `<workspace_dir>` when `[project] workspace_dir` is unset. Supported tokens: `<item-id>` and
+  `<workspace_dir>` in `[project] brief_path_template`; `<date>` and `<workspace_dir>` in `[digest] path_template`.
+  An unset brief template is a `WARN` (intake cannot resolve a brief path).
+- `workspace_dir`: `FAIL` when the directory is missing or not writable. An unset key is a `PASS` ("not set"),
+  although `intake` and `run` refuse to start without it (known gap).
+- `repo_dir is a git repo`: `FAIL` when `[project] repo_dir` is unset, missing or not a git work tree.
+- `repo_dir is clean`: `FAIL` when `git status` lists uncommitted or untracked files (the first 5 are named).
+- `Branch is free`: `FAIL` when the current branch is checked out in another worktree; a detached HEAD is a `WARN`.
+  The last two report "skipped" as a `FAIL` when `repo_dir` is not a git repo.
+
+Repo files:
+- `.spec-prism-flow.toml`: `FAIL` when the file is missing from `repo_dir` or does not parse. This is stricter than
+  `run`, which tolerates a missing file.
+- `Gate command: <first word>`: one row per distinct first word of `build.commands` and `[[build.gate]] run`
+  in `.spec-prism-flow.toml` (for example `make` for `make check` and `make test`). `FAIL` when the word is not
+  on `PATH` (or a relative path is not an executable file under the clone root). A first word that is an
+  environment assignment or a shell builtin is a `WARN`: gates run without a shell, so such a command would fail
+  with exit 127 at run time. Nothing is executed and targets such as `check` are not verified.
+- `Config file hygiene: <file>`: for `.sisyphus.toml` (when inside the clone), `.spec-prism-flow.toml` and
+  `.harness.toml`: `FAIL` when the file exists, is untracked and is not ignored (it would dirty the clone and
+  stop the run). The fix names the `.gitignore` entry.
+
+Git and code host (the base is resolved as `--base`, then `[project] base_branch`, then the host default
+branch, then `main`; the host checks are skipped with `code_host = false`):
+- `Remote reachable`: `git ls-remote origin`. A network error or timeout is a `WARN`; a credential rejection or an
+  undefined `origin` is a `FAIL`.
+- `No remote branch named sisyphus`: `FAIL` when `origin` has a branch named exactly `sisyphus`, which blocks
+  pushes to `sisyphus/<slug>`. The fix is to delete that remote branch.
+- `No stale origin/sisyphus ref`: `FAIL` when the local ref `refs/remotes/origin/sisyphus` exists. The fix asks you
+  to run `git remote prune origin` yourself.
+- `Base branch exists on origin`: `FAIL` when the resolved base is not on `origin` (a failed query is a `WARN`).
+- `Session.current_user() works`: builds the code host (running `token_cmd` once) and asks for the current user.
+  `FAIL` for a rejected credential or a code host that cannot be built; `WARN` for a timeout or other host error.
+- `Pick label probe` and `Assignee probe`: for `kind = "host"` or `"github"`, lists open work items with the
+  configured `pick_label` and `assignee`. No match is a `WARN` (unknown, never a `FAIL`). Other kinds, or neither
+  key set, give a `PASS`.
+
+Tools and environment:
+- `Agent backend executable`: `FAIL` when the backend's executable (for example `claude`) is not on `PATH`. An
+  unset `[agent] backend` checks the default backend, although `run` refuses an unset one (known gap).
+- `git executable` and `gh executable`: `FAIL` when not on `PATH`; `gh` is not required with `code_host = false`.
+- `LINEAR_API_KEY`: `FAIL` when `[source.work_item] kind = "linear"` and the variable is unset or empty (the value
+  is never printed). Other kinds give a `PASS` "not used".
+
+### Hint in `run` and `intake` errors
+
+When `sisyphus run` or `sisyphus intake` ends in an error that comes from a failed subprocess (a `git` call that
+exited non-zero, `git` not installed, a timeout, or the agent backend exiting non-zero, timing out or not
+starting), the error line is followed by one more line on stderr:
+
+```
+hint: run 'sisyphus doctor --config <file>' to check your setup
+```
+
+`<file>` is the `--config` value as you gave it. The hint is only a pointer. It carries no command, stderr or exit
+status, appears once per invocation, and `run` and `intake` do not run `doctor` themselves. It is not printed for
+config errors, a held lock, a digest write failure, or a checkpoint stop (C1..C8, exit 0, shown in the digest),
+even when the stop was caused by a failed `git push` or `git fetch`. `resume` and the other commands print no hint.
+
 ## Exit codes
 
 | code | meaning |
 |---|---|
 | 0 | success, nothing to do (including `archive` with nothing to archive), lock held, or a run stopped at a checkpoint (C1..C8) after its digest was written (the checkpoint is in the digest's "Needs you" section) |
-| 1 | an unhandled error, a config error (including an `[archive] dir` equal to or containing the workspace), `resume`/`status` of an item that has no record (or `resume` of one that is neither stopped nor a parked record after a clean intake), a digest that cannot be written (message on stderr), or `archive` refusing at least one item |
+| 1 | an unhandled error (a subprocess failure adds a `sisyphus doctor` hint line, see "`sisyphus doctor`"; `doctor` itself exits 1 on a failed check, see its own table), a config error (including an `[archive] dir` equal to or containing the workspace), `resume`/`status` of an item that has no record (or `resume` of one that is neither stopped nor a parked record after a clean intake), a digest that cannot be written (message on stderr), or `archive` refusing at least one item |
 
 The digest is always attempted when anything ran, even if the run failed early. The failure is recorded in
 its Deviations section.

@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 
@@ -127,6 +127,7 @@ from dotharness.sisyphus.stoprecord import (
     write_stop_record,
     write_stop_text,
 )
+from dotharness.sisyphus.subproc import CommandFailed
 
 # ------------------------------------------------------------- real services
 
@@ -668,12 +669,28 @@ async def _phase_and_digest(
     return error, _write_digest(config, services, state) if state.has_content else None
 
 
+def _doctor_hint(config_path: str | Path) -> str:
+    """The one-line pointer to ``doctor`` printed after an error that comes from a failed subprocess."""
+    return f"hint: run 'sisyphus doctor --config {config_path}' to check your setup"
+
+
+def _fail_with_hint(error: Exception, config_path: str | Path | None) -> NoReturn:
+    """``fail(str(error))``; a ``CommandFailed`` error is followed by the doctor hint on stderr (once)."""
+    try:
+        fail(str(error))
+    except typer.Exit:
+        if config_path is not None and isinstance(error, CommandFailed):
+            typer.echo(_doctor_hint(config_path), err=True)
+        raise
+
+
 async def _run_locked(
     config: SisyphusConfig,
     services: Services,
     state: _RunState,
     phase: Callable[[], Awaitable[None]],
     prepare: Callable[[], None] | None = None,
+    hint_config: str | Path | None = None,
 ) -> None:
     """Shared skeleton of ``run`` and ``resume``: one lock, ``prepare`` (errors propagate), ``phase``, digest, exit code.
 
@@ -691,7 +708,7 @@ async def _run_locked(
     if isinstance(error, typer.Exit):
         raise error
     if error is not None:
-        fail(str(error))
+        _fail_with_hint(error, hint_config)
     if digest_error is not None:
         raise typer.Exit(1)
 
@@ -726,7 +743,7 @@ def run_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption 
         await _run_phase(picked, config, services, base, state, config_path)
 
     # One non-blocking lock for the whole invocation: pick, every item, digest.
-    asyncio.run(_run_locked(config, services, state, phase))
+    asyncio.run(_run_locked(config, services, state, phase, hint_config=config_path))
 
 
 @app.command("doctor")
@@ -783,7 +800,7 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     except LockHeld:
         return
     except Exception as exc:
-        fail(str(exc))
+        _fail_with_hint(exc, config_path)
     rec_path = record_path(Path(config.project.workspace_dir).expanduser(), work_item_ref)
     if result.blocked:
         texts = tuple(f"{d.number}. {d.text}" for d in result.open_decisions)
