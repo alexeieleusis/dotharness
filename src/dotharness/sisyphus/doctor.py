@@ -438,7 +438,7 @@ _SPF_NAME = "Spec-prism-flow config"
 _GATE_NAME = "Gate commands"
 _HYGIENE_NAME = "Config files untracked and unignored"
 _GATE_KEYS = "build.commands / [[build.gate]]"
-_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=", re.ASCII)
 _SHELL_BUILTINS = frozenset({"cd", "export", "source", ".", "eval", "exec", "set", "unset", "alias", "ulimit", "umask"})
 
 
