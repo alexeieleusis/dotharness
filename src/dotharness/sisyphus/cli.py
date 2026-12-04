@@ -225,6 +225,8 @@ class Services:
     # `doctor` only: executable lookup and environment, injectable so checks never read the real machine in tests.
     which: Callable[[str], str | None] = shutil.which
     env: Mapping[str, str] = field(default_factory=lambda: os.environ)
+    # `doctor` only: builds the code host (and runs `token_cmd`) once; `None` means doctor has no host to probe.
+    host_factory: Callable[[SisyphusConfig, Path], CodeHost] | None = None
 
 
 ServicesFactory = Callable[[SisyphusConfig], Services]
@@ -287,6 +289,22 @@ def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     if tracker is None:  # config load rejects this combination; guard against hand-built configs
         raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
     return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
+
+
+def doctor_host(config: SisyphusConfig, repo_dir: Path) -> CodeHost:
+    """The host for `doctor`: ``create_host`` plus the WorkItems capability gate that ``run`` applies at startup."""
+    host, _token = create_host(config, repo_dir)
+    _require_work_items(host, config.source.work_item)
+    return host
+
+
+def doctor_services(config: SisyphusConfig) -> Services:
+    """Services for `doctor`: no host is built here, so a failing `token_cmd` is a check result, not a startup abort."""
+    return Services(
+        tracker=FileTracker(),  # unused by doctor; never a Linear tracker, which would demand LINEAR_API_KEY
+        agent_runner=_no_backend,
+        host_factory=doctor_host,
+    )
 
 
 def default_services(config: SisyphusConfig) -> Services:
@@ -730,7 +748,7 @@ def doctor_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOpti
         raise typer.Exit(1) from None
     _require(config, "repo_dir")
     assert config.project.repo_dir  # noqa: S101
-    services = _services(factory, config)
+    services = _services(factory, config) if factory is not None else doctor_services(config)
     # Momentary non-blocking acquire and release (D-B): a free lock stays free, a held one refuses without blocking.
     try:
         with clone_lock(config.project.repo_dir, services.lock_dir):
