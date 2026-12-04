@@ -268,6 +268,7 @@ _C3_NAME = "Branch is free"
 _STATUS_PREFIX_LEN = 3
 _EXIT_TIMEOUT = 124
 _EXIT_NOT_FOUND = 127
+_GIT_NOT_FOUND = "git executable not found on PATH"
 
 
 class _GitFailure(Exception):
@@ -291,7 +292,7 @@ def _git_failure(name: str, returncode: int) -> Check | None:
     if returncode == _EXIT_TIMEOUT:
         return _timeout_check(name)
     if returncode == _EXIT_NOT_FOUND:
-        return _fail(name, "git executable not found on PATH", "install git or add it to PATH")
+        return _fail(name, _GIT_NOT_FOUND, "install git or add it to PATH")
     return None
 
 
@@ -765,7 +766,7 @@ def _unquerable(name: str, res: CommandResult | None) -> Check:
     if res is None or res.returncode == _EXIT_TIMEOUT:
         cause = "timed out after 10s"
     elif res.returncode == _EXIT_NOT_FOUND:
-        cause = "git executable not found on PATH"
+        cause = _GIT_NOT_FOUND
     else:
         cause = f"{_classify_remote_failure(res.stderr)} problem, exit {res.returncode}; see {_REMOTE_NAME}"
     return _git_host(name, "warn", f"could not query origin: {cause}")
@@ -780,7 +781,7 @@ async def remote_reachable_check(runner: SubprocessRunner, repo_dir: str | None)
     if res is None or res.returncode == _EXIT_TIMEOUT:
         return _git_host(_REMOTE_NAME, "warn", "origin did not answer within 10s (timed out)")
     if res.returncode == _EXIT_NOT_FOUND:
-        return _git_host(_REMOTE_NAME, "fail", "git executable not found on PATH", "install git or add it to PATH")
+        return _git_host(_REMOTE_NAME, "fail", _GIT_NOT_FOUND, "install git or add it to PATH")
     if res.returncode in (0, _EXIT_NO_MATCH):
         return _git_host(_REMOTE_NAME, "pass", "origin answered")
     kind = _classify_remote_failure(res.stderr)
