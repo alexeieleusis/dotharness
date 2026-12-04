@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, TypeVar
+from typing import Literal, NamedTuple, TypeVar
+from urllib.parse import unquote
 
 from dotharness.code_host import (
     ChangeRequest,
@@ -280,6 +281,139 @@ async def get_head_sha(wdir: str, env: dict) -> str:
     if result.returncode != 0:
         return ""
     return result.stdout.decode("utf-8").strip()
+
+
+ConventionCategory = Literal["agents", "linked", "fallback", "extra"]
+
+_FALLBACK_CONVENTION_FILES = ("CLAUDE.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md", "docs/contributing.md")
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+_MAX_SYMLINK_HOPS = 20
+
+
+class ConventionDoc(NamedTuple):
+    """One convention document: repo-relative POSIX ``path``, base-branch ``text``, and its source ``category``."""
+
+    path: str
+    text: str
+    category: ConventionCategory
+
+
+async def _git_out(args: list[str], cwd: str, env: dict) -> str | None:
+    """Stdout of a git call, or None on any failure (never raises)."""
+    try:
+        result = await run_cmd(["git", *args], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+async def _resolve_base_ref(base_branch: str, cwd: str, env: dict) -> str | None:
+    for ref in (f"origin/{base_branch}", base_branch):
+        if await _git_out(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd, env) is not None:
+            return ref
+    return None
+
+
+async def _tree_entry(ref: str, path: str, cwd: str, env: dict) -> tuple[str, str, str] | None:
+    """(mode, type, sha) of ``path`` in the tree of ``ref``, or None when absent."""
+    out = await _git_out(["ls-tree", "-z", ref, "--", path], cwd, env)
+    if not out:
+        return None
+    meta, _, _name = out.split("\0", 1)[0].partition("\t")
+    parts = meta.split()
+    if len(parts) != 3:
+        return None
+    return parts[0], parts[1], parts[2]
+
+
+async def _resolve_blob(ref: str, path: str, cwd: str, env: dict) -> tuple[str, str] | None:
+    """Resolve ``path`` inside the tree of ``ref`` (following symlinks stored in that tree).
+
+    Returns ``(normalised repo-relative path, blob sha)`` of a regular file, or None when the path is missing,
+    not a file, or escapes the repo root at any point."""
+    pending = path.split("/")
+    resolved: list[str] = []
+    hops = 0
+    while pending:
+        comp = pending.pop(0)
+        if comp in ("", "."):
+            continue
+        if comp == "..":
+            if not resolved:
+                return None
+            resolved.pop()
+            continue
+        candidate = "/".join([*resolved, comp])
+        entry = await _tree_entry(ref, candidate, cwd, env)
+        if entry is None:
+            return None
+        mode, kind, sha = entry
+        if mode == "120000":
+            hops += 1
+            target = await _git_out(["cat-file", "blob", sha], cwd, env) if hops <= _MAX_SYMLINK_HOPS else None
+            if not target or target.startswith("/"):
+                return None
+            pending = [*target.strip().split("/"), *pending]
+            continue
+        if kind == "tree":
+            resolved.append(comp)
+            continue
+        if kind == "blob" and not pending:
+            return candidate, sha
+        return None
+    return None
+
+
+def _markdown_link_paths(text: str) -> list[str]:
+    """Relative link targets in ``text`` in order of first appearance; URLs, anchors and absolute paths dropped."""
+    paths: list[str] = []
+    for match in _MD_LINK_RE.finditer(text):
+        target = match.group(1).strip("<>").split("#", 1)[0].split("?", 1)[0]
+        if not target or target.startswith(("/", "//")) or _URL_SCHEME_RE.match(target):
+            continue
+        paths.append(unquote(target))
+    return paths
+
+
+async def discover_convention_docs(cwd: str, base_branch: str, extra_paths: Sequence[str] = ()) -> list[ConventionDoc]:
+    """Convention docs as they exist on the base branch (never the working tree or PR head).
+
+    Order: root ``AGENTS.md`` (``agents``), then links it contains one level deep (``linked``); without
+    ``AGENTS.md`` the first existing fallback file (``fallback``); then ``extra_paths`` (``extra``). Paths that
+    resolve outside the repo, missing files and git failures are skipped silently. Nothing found returns ``[]``."""
+    env = os.environ.copy()
+    ref = await _resolve_base_ref(base_branch, cwd, env)
+    if ref is None:
+        return []
+    docs: list[ConventionDoc] = []
+    seen: set[str] = set()
+
+    async def read(path: str, category: ConventionCategory) -> ConventionDoc | None:
+        blob = None if not path or path.startswith("/") else await _resolve_blob(ref, path, cwd, env)
+        if blob is None or blob[0] in seen:
+            return None
+        text = await _git_out(["cat-file", "blob", blob[1]], cwd, env)
+        if text is None:
+            return None
+        seen.add(blob[0])
+        doc = ConventionDoc(blob[0], text, category)
+        docs.append(doc)
+        return doc
+
+    agents = await read("AGENTS.md", "agents")
+    if agents is not None:
+        for link in _markdown_link_paths(agents.text):
+            await read(link, "linked")
+    else:
+        for name in _FALLBACK_CONVENTION_FILES:
+            if await read(name, "fallback") is not None:
+                break
+    for extra in extra_paths:
+        await read(extra.strip(), "extra")
+    return docs
 
 
 async def git_restore(original_sha: str, branch: str, cwd: str, env: dict, *, pr_number: int | None = None) -> None:
