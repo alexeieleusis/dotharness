@@ -693,6 +693,7 @@ _USER_NAME = "Session.current_user() works"
 _PROBE_NAME = "Pick label and assignee probe"
 _HOST_TIMEOUT = 10.0
 _EXIT_NO_MATCH = 2
+_EXIT_GIT_FATAL = 128
 _NO_HOST = "no code host"
 
 # O-2: stderr substrings (lower case) that classify a failed ``ls-remote``. stderr itself is never printed.
@@ -801,6 +802,14 @@ async def remote_reachable_check(runner: SubprocessRunner, repo_dir: str | None)
             "fail",
             "remote origin is not defined or is not a git repository",
             f"run `git remote add origin <url>` (or `git remote set-url origin <url>`) in {repo}",
+        )
+    if res.returncode == _EXIT_GIT_FATAL:
+        # git localizes stderr, so an unmatched exit 128 may still be an auth failure (wrong account); never WARN it.
+        return _git_host(
+            _REMOTE_NAME,
+            "fail",
+            f"origin could not be read (git fatal error, unrecognized message, exit {res.returncode})",
+            f"run `git -C {repo} ls-remote origin` with LC_ALL=C to see the error, and check your code host login",
         )
     return _git_host(_REMOTE_NAME, "warn", f"origin could not be read (unclassified error, exit {res.returncode})")
 
