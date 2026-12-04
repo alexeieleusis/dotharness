@@ -6,6 +6,7 @@ Mirrors the harness idea (hash of the resolved path only) without importing harn
 # ruff: noqa: TRY003
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 from collections.abc import Generator
@@ -48,3 +49,24 @@ def clone_lock(
             yield path
     except LockContended:
         raise LockHeld(f"lock held for clone {clone_dir} ({path})") from None
+
+
+def lock_is_held(clone_dir: str | os.PathLike[str], lock_dir: str | os.PathLike[str] | None = None) -> bool:
+    """Whether another process holds the lock for ``clone_dir``, without taking it.
+
+    Read-only: never creates the lock file or its directory (an absent file means nobody holds it). Probes with a
+    shared non-blocking flock, released at once; a holder's exclusive lock refuses it.
+    """
+    try:
+        fd = os.open(lock_path(clone_dir, lock_dir), os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
