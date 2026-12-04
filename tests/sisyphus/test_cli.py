@@ -32,19 +32,22 @@ from dotharness.code_host import (
     UnsupportedCapabilityError,
 )
 from dotharness.code_host.testing import InMemoryCodeHost
-from dotharness.sisyphus import cli
+from dotharness.sisyphus import cli, doctor
+from dotharness.sisyphus import intake as intake_module
 from dotharness.sisyphus.agent import AgentError, make_agent_runner
 from dotharness.sisyphus.cleanup import PrInfo
 from dotharness.sisyphus.cli import Services, app
 from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
-from dotharness.sisyphus.intake import IntakeResult, OpenDecision
+from dotharness.sisyphus.intake import IntakeGitFailed, IntakeResult, OpenDecision
 from dotharness.sisyphus.lock import LockHeld, clone_lock
 from dotharness.sisyphus.orchestrator import (
     BRANCH_CREATED_KEY,
     GATE_FAILED_KEY,
     OPEN_PR_STAGE,
     PR_NUMBER_KEY,
+    GitCommandFailed,
     PullRequest,
+    _Run,
     branch_name,
 )
 from dotharness.sisyphus.pick import (
@@ -59,6 +62,7 @@ from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.resume import is_parked
 from dotharness.sisyphus.runrecord import RunRecord, record_path
 from dotharness.sisyphus.stoprecord import build_abandoned_record, build_stop_record, write_stop_record
+from dotharness.sisyphus.subproc import CommandFailed, CommandResult
 
 TODAY = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -1634,3 +1638,324 @@ def test_status_help_is_host_neutral() -> None:
     assert result.exit_code == 0, result.output
     assert "GitHub" not in result.output
     assert re.search(r"\bgh\b", result.output) is None
+
+
+# ----------------------------------------------------------------------- doctor
+
+
+@pytest.fixture
+def doctor_registry(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Empty registry; returns the list of contexts seen by the fake registered checks."""
+    monkeypatch.setattr(doctor, "_REGISTRY", [])
+    return []
+
+
+def _register(seen: list[Any], *statuses: doctor.Status) -> None:
+    for i, status in enumerate(statuses):
+
+        def fn(ctx: doctor.CheckContext, i: int = i, status: doctor.Status = status) -> doctor.Check:
+            seen.append(ctx)
+            return doctor.Check("Repo files", f"c{i}", status, "d", "do x" if status == "fail" else "")
+
+        doctor.register("Repo files", f"c{i}")(fn)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "code"),
+    [(("pass", "pass"), 0), (("pass", "warn"), 0), (("pass", "fail"), 1)],
+)
+def test_doctor_exit_codes(
+    tmp_path: Path, doctor_registry: list[Any], statuses: tuple[doctor.Status, ...], code: int
+) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, *statuses)
+    result = env.invoke("doctor", "--config", str(env.config))
+    assert result.exit_code == code, result.output
+    assert len(doctor_registry) == len(statuses)
+    assert result.output.splitlines()[-1].endswith("warnings")
+    assert "Repo files/c0" in result.output
+
+
+def test_doctor_config_error_is_single_fail_line(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    bad = tmp_path / "bad.toml"
+    bad.write_text("[project]\nrepo_dir = 5\n")
+    _register(doctor_registry, "pass")
+    result = CliRunner().invoke(app, ["doctor", "--config", str(bad)], obj=lambda _c: pytest.fail("no services"))
+    assert result.exit_code == 1
+    assert result.output.startswith("FAIL Config/Config loads: ")
+    assert "repo_dir" in result.output
+    assert "passed" not in result.output
+    assert doctor_registry == []
+
+
+def test_doctor_refuses_while_lock_held(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, "pass")
+    with clone_lock(tmp_path / "repo", tmp_path / "locks"):
+        result = env.invoke("doctor", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "holds the clone lock" in result.output
+    assert len(result.output.strip().splitlines()) == 1
+    assert doctor_registry == []
+
+
+def test_doctor_leaves_free_lock_free(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, "pass")
+    assert env.invoke("doctor", "--config", str(env.config)).exit_code == 0
+    assert len(doctor_registry) == 1
+    with clone_lock(tmp_path / "repo", tmp_path / "locks"):
+        pass
+
+
+def test_doctor_passes_base_and_services_to_checks(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, "pass")
+    assert env.invoke("doctor", "--config", str(env.config), "--base", " odd/Base ").exit_code == 0
+    (ctx,) = doctor_registry
+    assert ctx.base == " odd/Base "
+    assert ctx.services is env.services
+    assert ctx.config_path == env.config
+    assert env.invoke("doctor", "--config", str(env.config)).exit_code == 0
+    assert doctor_registry[-1].base is None
+
+
+def test_doctor_requires_config() -> None:
+    assert CliRunner().invoke(app, ["doctor"]).exit_code == 2
+
+
+def test_run_and_intake_never_call_doctor_runner(
+    tmp_path: Path, fake_run_item: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_k: object) -> list[doctor.Check]:
+        raise AssertionError("doctor runner called")
+
+    monkeypatch.setattr(doctor, "run_checks", boom)
+    env = make_env(tmp_path)
+    assert env.invoke("run", "--config", str(env.config)).exit_code == 0
+    env.invoke("intake", "ENG-1", "--config", str(env.config))
+
+
+def test_doctor_default_services_build_no_host_and_use_doctor_host(
+    tmp_path: Path, doctor_registry: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an injected factory doctor must not build the host at startup: a bad token_cmd is a check result."""
+    env = make_env(tmp_path)
+    monkeypatch.setattr(cli, "create_host", lambda *_a, **_k: pytest.fail("create_host called at startup"))
+    _register(doctor_registry, "pass")
+    result = CliRunner().invoke(app, ["doctor", "--config", str(env.config)])
+    assert result.exit_code == 0
+    (ctx,) = doctor_registry
+    assert ctx.services.host_factory is cli.doctor_host
+
+
+def test_doctor_host_applies_work_items_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from dotharness.code_host import ConfigurationError
+    from dotharness.sisyphus.config import ProjectConfig, SisyphusConfig
+
+    config = SisyphusConfig(project=ProjectConfig(repo_dir=str(tmp_path)))
+    host = SimpleNamespace(declaration=SimpleNamespace(capabilities=frozenset()))
+    monkeypatch.setattr(cli, "create_host", lambda *_a: (host, None))
+    with pytest.raises(ConfigurationError, match="WorkItems"):
+        cli.doctor_host(config, tmp_path)
+    monkeypatch.setattr(cli, "_require_work_items", lambda *_a: None)
+    assert cli.doctor_host(config, tmp_path) is host
+
+
+def test_doctor_reports_bad_token_cmd_as_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end: the real doctor group, a host factory that fails like create_host, one token_cmd run."""
+    monkeypatch.setattr(doctor, "_REGISTRY", [e for e in doctor._REGISTRY if e[0] == "Git and code host"])
+    env = make_env(tmp_path)
+    calls: list[int] = []
+
+    def factory(*_a: object) -> Any:
+        calls.append(1)
+        raise ConfigError("[source.host] token_cmd failed (exit 3) or printed no token")
+
+    env.services.host_factory = factory
+    result = env.invoke("doctor", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "FAIL" in result.output
+    assert "token_cmd failed (exit 3)" in result.output
+    assert calls == [1]
+
+
+# ------------------------------------------------- doctor hint on subprocess failure
+
+SECRET_STDERR = "fatal: SECRET-STDERR-TEXT ghp_tokentoken"  # noqa: S105
+
+
+def _hint_lines(stderr: str) -> list[str]:
+    return [line for line in stderr.splitlines() if line.startswith("hint:")]
+
+
+def _expected_hint(config: Path) -> str:
+    return f"hint: run 'sisyphus doctor --config {config}' to check your setup"
+
+
+@pytest.mark.parametrize("status", [128, 127, 124])
+def test_run_subprocess_failure_prints_doctor_hint(tmp_path: Path, fake_run_item: dict[str, Any], status: int) -> None:
+    env = make_env(tmp_path, ["ENG-1"])
+    fake_run_item["raise"]["ENG-1"] = GitCommandFailed(f"git fetch origin failed (exit {status}): {SECRET_STDERR}")
+    result = env.invoke("run", "--config", str(env.config), "--base", "b")
+    assert result.exit_code == 1
+    lines = result.stderr.splitlines()
+    error_at = next(i for i, line in enumerate(lines) if line.startswith("Error: git fetch origin failed"))
+    assert lines[error_at + 1] == _expected_hint(env.config)  # right after the unchanged error line
+    assert _hint_lines(result.stderr) == [_expected_hint(env.config)]  # printed once
+
+
+def test_hint_has_no_argv_stderr_status_or_token(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    env = make_env(tmp_path, ["ENG-1"])
+    fake_run_item["raise"]["ENG-1"] = GitCommandFailed(f"git push origin failed (exit 128): {SECRET_STDERR}")
+    result = env.invoke("run", "--config", str(env.config), "--base", "b")
+    (hint,) = _hint_lines(result.stderr)
+    assert hint == _expected_hint(env.config)
+    for leaked in ("SECRET", "ghp_", "push", "128", "exit", "fatal"):
+        assert leaked not in hint
+
+
+def test_run_agent_error_prints_doctor_hint(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    env = make_env(tmp_path, ["ENG-1"])
+    fake_run_item["raise"]["ENG-1"] = AgentError("the claude backend exited with status 3")
+    result = env.invoke("run", "--config", str(env.config), "--base", "b")
+    assert result.exit_code == 1
+    assert _hint_lines(result.stderr) == [_expected_hint(env.config)]
+
+
+def test_run_non_subprocess_error_prints_no_hint(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    env = make_env(tmp_path, ["ENG-1"])
+    fake_run_item["raise"]["ENG-1"] = RuntimeError("agent exploded")
+    result = env.invoke("run", "--config", str(env.config), "--base", "b")
+    assert result.exit_code == 1
+    assert "hint:" not in result.output
+
+
+def test_config_error_prints_no_hint(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.toml"
+    bad.write_text("[nope]\n")
+    for args in (["run", "--config", str(bad)], ["intake", "ENG-1", "--config", str(bad)]):
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 1
+        assert "hint:" not in result.output
+
+
+def test_lock_held_and_missing_backend_print_no_hint(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    env = make_env(tmp_path, ["ENG-1"], agent=False)
+    result = env.invoke("run", "--config", str(env.config), "--base", "b")
+    assert result.exit_code == 1
+    assert "hint:" not in result.output
+    with clone_lock(tmp_path / "repo", tmp_path / "locks"):
+        held = env.invoke("run", "--config", str(env.config), "--base", "b")
+    assert (held.exit_code, held.output) == (0, "")
+
+
+def test_checkpoint_stop_prints_no_hint(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    env = make_env(tmp_path, ["ENG-1"])
+    fake_run_item["checkpoint"]["ENG-1"] = Checkpoint.C8
+    result = env.invoke("run", "--config", str(env.config), "--base", "b")
+    assert result.exit_code == 0
+    assert "hint:" not in result.output
+
+
+def test_run_raw_subprocess_failure_still_prints_hint(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    env = make_env(tmp_path, ["ENG-1"])
+    fake_run_item["raise"]["ENG-1"] = GitCommandFailed("git fetch failed (exit 128): boom")
+    result = env.invoke("run", "--config", str(env.config), "--base", "b", "--raw")
+    assert _hint_lines(result.stderr)  # run hints, even with --raw (the error line is not presentation)
+
+
+@pytest.mark.parametrize("status", [128, 127, 124])
+def test_intake_git_failure_prints_doctor_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    env = make_env(tmp_path)
+
+    def fake_subprocess_run(argv: Any, **_k: Any) -> Any:
+        return SimpleNamespace(returncode=status, stdout=b"", stderr=SECRET_STDERR.encode())
+
+    monkeypatch.setattr(intake_module.subprocess, "run", fake_subprocess_run)
+
+    async def failing_intake(*_a: Any, **_k: Any) -> Any:
+        intake_module._git(tmp_path / "repo", "status")
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(cli, "run_intake", failing_intake)
+    result = env.invoke("intake", "ENG-9", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert f"exit status {status}" in result.stderr
+    assert _hint_lines(result.stderr) == [_expected_hint(env.config)]
+    assert "SECRET" not in _hint_lines(result.stderr)[0]
+
+
+def test_intake_git_not_installed_prints_doctor_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = make_env(tmp_path)
+
+    def missing_git(*_a: Any, **_k: Any) -> Any:
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(intake_module.subprocess, "run", missing_git)
+
+    async def failing_intake(*_a: Any, **_k: Any) -> Any:
+        intake_module._git(tmp_path / "repo", "status")
+
+    monkeypatch.setattr(cli, "run_intake", failing_intake)
+    result = env.invoke("intake", "ENG-9", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert _hint_lines(result.stderr) == [_expected_hint(env.config)]
+
+
+def test_intake_non_subprocess_error_prints_no_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = make_env(tmp_path)
+
+    async def failing_intake(*_a: Any, **_k: Any) -> Any:
+        raise intake_module.IntakeError("the agent did not write the brief")
+
+    monkeypatch.setattr(cli, "run_intake", failing_intake)
+    result = env.invoke("intake", "ENG-9", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "did not write the brief" in result.stderr
+    assert "hint:" not in result.output
+
+
+def test_intake_lock_held_prints_no_hint(tmp_path: Path) -> None:
+    env = make_env(tmp_path)
+    with clone_lock(tmp_path / "repo", tmp_path / "locks"):
+        held = env.invoke("intake", "ENG-9", "--config", str(env.config))
+    assert (held.exit_code, held.output) == (0, "")
+
+
+def _bare_orchestrator(results: list[CommandResult]) -> _Run:
+    orch = object.__new__(_Run)
+    queue = list(results)
+
+    async def sh(_argv: Sequence[str], _cwd: Path | None) -> CommandResult:
+        return queue.pop(0)
+
+    orch.sh = sh
+    orch.repo = Path("/nowhere")
+    return orch
+
+
+@pytest.mark.parametrize("status", [128, 127, 124])
+async def test_orchestrator_git_failure_is_marked_command_failed(status: int) -> None:
+    orch = _bare_orchestrator([CommandResult(status, "", SECRET_STDERR)])
+    with pytest.raises(CommandFailed) as raised:
+        await orch.git("status")
+    assert isinstance(raised.value, GitCommandFailed)
+    assert str(raised.value).startswith(f"git status failed (exit {status}): ")
+
+
+async def test_orchestrator_handled_ls_remote_exit_2_is_silent() -> None:
+    orch = _bare_orchestrator([CommandResult(2)])
+    assert await orch._probe_and_fetch("sisyphus") is False  # no raise, so nothing for the CLI to hint about
+
+
+async def test_orchestrator_unexpected_failures_are_not_marked() -> None:
+    orch = _bare_orchestrator([CommandResult(1)])
+    result = await orch.git("status", ok=False)
+    assert result.returncode == 1
+
+
+def test_agent_and_intake_errors_carry_the_marker() -> None:
+    assert issubclass(AgentError, CommandFailed)
+    assert issubclass(IntakeGitFailed, CommandFailed)
+    assert not issubclass(intake_module.IntakeError, CommandFailed)

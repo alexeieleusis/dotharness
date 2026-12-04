@@ -176,3 +176,23 @@ def test_c8_question_names_code_host_not_github() -> None:
     assert "code host" in question
     assert "Linear" in question
     assert "GitHub" not in question
+
+
+def test_digest_path_placeholder_constants() -> None:
+    from dotharness.sisyphus import intake
+    from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
+
+    assert set(digest.DIGEST_PATH_PLACEHOLDERS) == {"<date>", "<workspace_dir>"}
+    assert WORKSPACE_DIR_PLACEHOLDER in digest.DIGEST_PATH_PLACEHOLDERS
+    assert WORKSPACE_DIR_PLACEHOLDER in intake.BRIEF_PATH_PLACEHOLDERS
+
+
+def test_resolve_digest_path_tokens_and_error_text_unchanged() -> None:
+    today = datetime(2026, 1, 2, tzinfo=UTC)
+    ok = digest.resolve_digest_path(_config("<workspace_dir>/<date>.md", workspace="/ws"), today)
+    assert ok == Path("/ws/2026-01-02.md")
+    with pytest.raises(
+        digest.DigestWriteError,
+        match=r"path_template uses <workspace_dir> but \[project\]\.workspace_dir is not set",
+    ):
+        digest.resolve_digest_path(_config("<workspace_dir>/<date>.md"), today)
