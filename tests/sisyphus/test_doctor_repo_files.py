@@ -138,9 +138,31 @@ def test_gate_relative_path_resolves_against_clone_root(tmp_path: Path) -> None:
     script.chmod(0o755)
     _write(tmp_path, '[build]\ncommands = ["./scripts/x.sh", "./scripts/missing.sh"]\n')
     ok, bad = gate_commands_checks(str(tmp_path), _which())
-    assert ok.status == "pass"
+    assert ok.status == "warn"  # package directory unknown until a run
     assert bad.status == "fail"
     assert "package directory" in bad.detail
+
+
+def test_gate_package_scoped_script_only_at_root_fails(tmp_path: Path) -> None:
+    script = tmp_path / "scripts" / "lint.sh"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    (tmp_path / "web").mkdir()
+    _write(tmp_path, '[[build.gate]]\nrun = "./scripts/lint.sh"\npackages = ["web"]\n')
+    [check] = gate_commands_checks(str(tmp_path), _which())
+    assert check.status == "fail"
+    assert "web" in check.detail
+
+
+def test_gate_package_scoped_script_in_package_passes(tmp_path: Path) -> None:
+    script = tmp_path / "web" / "scripts" / "lint.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    _write(tmp_path, '[[build.gate]]\nrun = "./scripts/lint.sh"\npackages = ["web"]\n')
+    [check] = gate_commands_checks(str(tmp_path), _which())
+    assert check.status == "pass"
 
 
 def test_gate_relative_path_not_executable_fails(tmp_path: Path) -> None:

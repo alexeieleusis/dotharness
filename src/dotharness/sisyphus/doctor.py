@@ -468,8 +468,55 @@ def spf_file_check(repo_dir: str | None) -> Check:
     return Check(_REPO_FILES, _SPF_NAME, "pass", f"{path} exists and parses")
 
 
-def _first_word_check(word: str, source: str, repo: Path, which: Callable[[str], str | None]) -> Check:
-    """One gate first word. Relative paths resolve against the clone root (D-A2-1); no shell is assumed otherwise."""
+def _relative_word_check(word: str, source: str, name: str, repo: Path, dirs: tuple[Path, ...] | None) -> Check:
+    """A path word. Gates run un-shelled in the package directory, not the clone root.
+
+    ``dirs`` are the package directories the entry is scoped to; ``None`` means they depend on the changed files.
+    """
+    path = Path(word).expanduser()
+
+    def runnable(base: Path) -> bool:
+        resolved = path if path.is_absolute() else base / path
+        return resolved.is_file() and os.access(resolved, os.X_OK)
+
+    if dirs is None:
+        if runnable(repo):
+            return Check(
+                _REPO_FILES,
+                name,
+                "warn",
+                f"{word} ({source}) is executable under the clone root, but the gate runs in the touched package "
+                "directory, which is not known until a run",
+                f"use an absolute path or scope the entry with packages = [...] in {SPF_CONFIG_NAME}",
+            )
+    else:
+        missing = [str(d) for d in dirs if not runnable(d)]
+        if not missing:
+            return Check(_REPO_FILES, name, "pass", f"{word} is executable in {', '.join(str(d) for d in dirs)}")
+        return Check(
+            _REPO_FILES,
+            name,
+            "fail",
+            f"{word} ({source}) is not an executable file in the package directory {', '.join(missing)}",
+            f"fix the command in {source} of {SPF_CONFIG_NAME} or make {word} executable there",
+        )
+    return Check(
+        _REPO_FILES,
+        name,
+        "fail",
+        f"{word} ({source}) is not an executable file under {repo} (gates actually run in the package directory)",
+        f"fix the command in {source} of {SPF_CONFIG_NAME} or make {word} executable",
+    )
+
+
+def _first_word_check(
+    word: str,
+    source: str,
+    repo: Path,
+    which: Callable[[str], str | None],
+    dirs: tuple[Path, ...] | None = None,
+) -> Check:
+    """One gate first word. Paths resolve against the entry's package directories; no shell is assumed otherwise."""
     name = f"{_GATE_NAME}: {word}"
     if _ENV_ASSIGNMENT.match(word) or word in _SHELL_BUILTINS:
         return Check(
@@ -479,17 +526,7 @@ def _first_word_check(word: str, source: str, repo: Path, which: Callable[[str],
             f"cannot verify '{word}' ({source}): env assignment or shell builtin; gates run without a shell",
         )
     if "/" in word:
-        path = Path(word).expanduser()
-        resolved = path if path.is_absolute() else repo / path
-        if resolved.is_file() and os.access(resolved, os.X_OK):
-            return Check(_REPO_FILES, name, "pass", f"{word} is executable (resolved against the clone root)")
-        return Check(
-            _REPO_FILES,
-            name,
-            "fail",
-            f"{word} ({source}) is not an executable file under {repo} (gates actually run in the package directory)",
-            f"fix the command in {source} of {SPF_CONFIG_NAME} or make {word} executable",
-        )
+        return _relative_word_check(word, source, name, repo, dirs)
     if which(word):
         return Check(_REPO_FILES, name, "pass", f"{word} found on PATH")
     return Check(
@@ -499,6 +536,13 @@ def _first_word_check(word: str, source: str, repo: Path, which: Callable[[str],
         f"{word} ({source}) not found on PATH",
         f"install {word} or fix {source} in {SPF_CONFIG_NAME}",
     )
+
+
+def _merge_dirs(old: tuple[Path, ...] | None, new: tuple[Path, ...] | None) -> tuple[Path, ...] | None:
+    """Union of package directories; ``None`` (undeterminable) absorbs everything."""
+    if old is None or new is None:
+        return None
+    return tuple(dict.fromkeys((*old, *new)))
 
 
 def gate_commands_checks(repo_dir: str | None, which: Callable[[str], str | None]) -> list[Check]:
@@ -517,16 +561,23 @@ def gate_commands_checks(repo_dir: str | None, which: Callable[[str], str | None
         entries = read_gate_entries(path) or []
     except OrchestratorError as exc:
         return [Check(_REPO_FILES, _GATE_NAME, "fail", str(exc), f"fix {_GATE_KEYS} in {path}")]
-    found: dict[str, str] = {}
+    root = path.parent
+    found: dict[str, tuple[str, tuple[Path, ...] | None]] = {}
+
+    def add(word: str, source: str, dirs: tuple[Path, ...] | None) -> None:
+        prev = found.get(word)
+        found[word] = (source, dirs) if prev is None else (prev[0], _merge_dirs(prev[1], dirs))
+
     for command in commands:
-        found.setdefault(command.split()[0], "build.commands")
+        add(command.split()[0], "build.commands", None)
     for entry in entries:
         words = entry.run.split()
         if words:
-            found.setdefault(words[0], "[[build.gate]] run")
+            dirs = None if entry.packages is None else tuple(root / pkg for pkg in entry.packages)
+            add(words[0], "[[build.gate]] run", dirs)
     if not found:
         return none
-    return [_first_word_check(word, source, path.parent, which) for word, source in found.items()]
+    return [_first_word_check(word, source, root, which, dirs) for word, (source, dirs) in found.items()]
 
 
 def _config_names(config_path: Path, repo: Path) -> list[str | None]:
