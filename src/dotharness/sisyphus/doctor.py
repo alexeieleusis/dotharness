@@ -10,15 +10,23 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from dotharness import backends
 from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
 from dotharness.sisyphus.digest import DIGEST_PATH_PLACEHOLDERS
 from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
+from dotharness.sisyphus.orchestrator import (
+    SPF_CONFIG_NAME,
+    OrchestratorError,
+    read_build_commands,
+    read_gate_entries,
+    read_spf_config,
+)
 
 if TYPE_CHECKING:
     from dotharness.sisyphus.cli import Services
@@ -409,3 +417,251 @@ def check_repo_clean(ctx: CheckContext) -> Check:
 @register("Config", _C3_NAME)
 def check_branch_free(ctx: CheckContext) -> Check:
     return asyncio.run(branch_free_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
+
+
+# --- Repo files group ----------------------------------------------------------------------------------------------
+
+_REPO_FILES = "Repo files"
+_SPF_NAME = "Spec-prism-flow config"
+_GATE_NAME = "Gate commands"
+_HYGIENE_NAME = "Config files untracked and unignored"
+_GATE_KEYS = "build.commands / [[build.gate]]"
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SHELL_BUILTINS = frozenset({"cd", "export", "source", ".", "eval", "exec", "set", "unset", "alias", "ulimit", "umask"})
+
+
+def _spf_path(repo_dir: str | None) -> Path | None:
+    return Path(repo_dir).expanduser() / SPF_CONFIG_NAME if repo_dir else None
+
+
+def spf_file_check(repo_dir: str | None) -> Check:
+    """D-3: ``<repo_dir>/.spec-prism-flow.toml`` exists (FAIL if absent, stricter than ``run``) and parses."""
+    path = _spf_path(repo_dir)
+    if path is None:
+        return Check(_REPO_FILES, _SPF_NAME, "fail", f"{_REPO_KEY} is not set", f"set {_REPO_KEY} in .sisyphus.toml")
+    try:
+        data = read_spf_config(path)
+    except OrchestratorError as exc:
+        return Check(_REPO_FILES, _SPF_NAME, "fail", str(exc), f"fix the TOML syntax of {path}")
+    if data is None:
+        return Check(
+            _REPO_FILES,
+            _SPF_NAME,
+            "fail",
+            f"{path} not found",
+            f"create {SPF_CONFIG_NAME} in the repo root with build.commands or [[build.gate]]",
+        )
+    return Check(_REPO_FILES, _SPF_NAME, "pass", f"{path} exists and parses")
+
+
+def _first_word_check(word: str, source: str, repo: Path, which: Callable[[str], str | None]) -> Check:
+    """One gate first word. Relative paths resolve against the clone root (D-A2-1); no shell is assumed otherwise."""
+    name = f"{_GATE_NAME}: {word}"
+    if _ENV_ASSIGNMENT.match(word) or word in _SHELL_BUILTINS:
+        return Check(
+            _REPO_FILES,
+            name,
+            "warn",
+            f"cannot verify '{word}' ({source}): env assignment or shell builtin; gates run without a shell",
+        )
+    if "/" in word:
+        path = Path(word).expanduser()
+        resolved = path if path.is_absolute() else repo / path
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return Check(_REPO_FILES, name, "pass", f"{word} is executable (resolved against the clone root)")
+        return Check(
+            _REPO_FILES,
+            name,
+            "fail",
+            f"{word} ({source}) is not an executable file under {repo} (gates actually run in the package directory)",
+            f"fix the command in {source} of {SPF_CONFIG_NAME} or make {word} executable",
+        )
+    if which(word):
+        return Check(_REPO_FILES, name, "pass", f"{word} found on PATH")
+    return Check(
+        _REPO_FILES,
+        name,
+        "fail",
+        f"{word} ({source}) not found on PATH",
+        f"install {word} or fix {source} in {SPF_CONFIG_NAME}",
+    )
+
+
+def gate_commands_checks(repo_dir: str | None, which: Callable[[str], str | None]) -> list[Check]:
+    """D-7: the first word of every gate command resolves. Nothing is executed; targets and scripts are not checked."""
+    path = _spf_path(repo_dir)
+    none = [Check(_REPO_FILES, _GATE_NAME, "pass", "no gate commands")]
+    if path is None:
+        return none
+    try:
+        if read_spf_config(path) is None:
+            return none
+    except OrchestratorError:
+        return [Check(_REPO_FILES, _GATE_NAME, "warn", f"skipped: see the '{_SPF_NAME}' check")]
+    try:
+        commands = read_build_commands(path) or []
+        entries = read_gate_entries(path) or []
+    except OrchestratorError as exc:
+        return [Check(_REPO_FILES, _GATE_NAME, "fail", str(exc), f"fix {_GATE_KEYS} in {path}")]
+    found: dict[str, str] = {}
+    for command in commands:
+        found.setdefault(command.split()[0], "build.commands")
+    for entry in entries:
+        words = entry.run.split()
+        if words:
+            found.setdefault(words[0], "[[build.gate]] run")
+    if not found:
+        return none
+    return [_first_word_check(word, source, path.parent, which) for word, source in found.items()]
+
+
+def _config_names(config_path: Path, repo: Path) -> list[str | None]:
+    """Names to test: ``.sisyphus.toml`` as a path relative to the clone, or ``None`` when it lies outside it."""
+    try:
+        sisyphus = str(config_path.resolve().relative_to(repo.resolve()))
+    except ValueError:
+        sisyphus = None
+    return [sisyphus, SPF_CONFIG_NAME, ".harness.toml"]
+
+
+async def config_hygiene_checks(runner: SubprocessRunner, repo_dir: str | None, config_path: Path) -> list[Check]:
+    """D-11: each config file is absent, tracked, or ignored; an untracked and unignored one would dirty the clone."""
+    if not repo_dir:
+        return [
+            Check(_REPO_FILES, _HYGIENE_NAME, "fail", f"{_REPO_KEY} is not set", f"set {_REPO_KEY} in .sisyphus.toml")
+        ]
+    repo = Path(repo_dir).expanduser()
+    out: list[Check] = []
+    for name in _config_names(config_path, repo):
+        label = f"{_HYGIENE_NAME}: {name or config_path.name}"
+        if name is None:
+            out.append(Check(_REPO_FILES, label, "pass", f"{config_path.name} is outside the clone"))
+            continue
+        if not (repo / name).exists():
+            out.append(Check(_REPO_FILES, label, "pass", f"{name} absent"))
+            continue
+        try:
+            out.append(await _hygiene_one(runner, repo, name, label))
+        except _GitFailure as exc:
+            out.append(replace(exc.check, group=_REPO_FILES, name=label))
+    return out
+
+
+async def _hygiene_one(runner: SubprocessRunner, repo: Path, name: str, label: str) -> Check:
+    tracked = await _git(runner, label, repo, ["ls-files", "--error-unmatch", "--", name], allow_nonzero=True)
+    if tracked.returncode == 0:
+        return Check(_REPO_FILES, label, "pass", f"{name} is tracked")
+    ignored = await _git(runner, label, repo, ["check-ignore", "-q", "--", name], allow_nonzero=True)
+    if ignored.returncode == 0:
+        return Check(_REPO_FILES, label, "pass", f"{name} is untracked and ignored")
+    if ignored.returncode != 1:
+        return Check(
+            _REPO_FILES,
+            label,
+            "fail",
+            f"git check-ignore failed (exit {ignored.returncode})",
+            f"check that {_REPO_KEY} is a healthy git repo",
+        )
+    return Check(
+        _REPO_FILES,
+        label,
+        "fail",
+        f"{name} is untracked and not ignored, so it would dirty the clone",
+        f"add '{name}' to .gitignore (or .git/info/exclude), or commit it",
+    )
+
+
+@register(_REPO_FILES, _SPF_NAME)
+def check_spf_file(ctx: CheckContext) -> Check:
+    return spf_file_check(ctx.config.project.repo_dir)
+
+
+@register(_REPO_FILES, _GATE_NAME)
+def check_gate_commands(ctx: CheckContext) -> list[Check]:
+    return gate_commands_checks(ctx.config.project.repo_dir, ctx.services.which)
+
+
+@register(_REPO_FILES, _HYGIENE_NAME)
+def check_config_hygiene(ctx: CheckContext) -> list[Check]:
+    return asyncio.run(
+        config_hygiene_checks(ctx.services.subprocess_runner, ctx.config.project.repo_dir, ctx.config_path)
+    )
+
+
+# --- Tools and environment group -----------------------------------------------------------------------------------
+
+_TOOLS = "Tools and environment"
+_BACKEND_NAME = "Agent backend executable"
+_LINEAR_KEY = "LINEAR_API_KEY"
+
+
+def backend_executable_check(backend: str | None, which: Callable[[str], str | None]) -> Check:
+    """D-A2-3: an unset backend checks the registry's default (its first registered backend)."""
+    unset = not backend
+    name = backend or backends.names()[0]
+    note = " (backend unset; checking the default)" if unset else ""
+    executable = backends.get(name).executable
+    if which(executable):
+        return Check(_TOOLS, _BACKEND_NAME, "pass", f"{executable} found on PATH for backend '{name}'{note}")
+    return Check(
+        _TOOLS,
+        _BACKEND_NAME,
+        "fail",
+        f"{executable} (backend '{name}'{note}) not found on PATH",
+        f"install {executable} or set [agent].backend to another backend in .sisyphus.toml",
+    )
+
+
+def git_gh_checks(no_code_host: bool, which: Callable[[str], str | None]) -> list[Check]:
+    """``git`` is always required; ``gh`` unless ``[project] code_host = false``."""
+    out = [
+        Check(_TOOLS, "git executable", "pass", "git found on PATH")
+        if which("git")
+        else Check(_TOOLS, "git executable", "fail", "git not found on PATH", "install git or add it to PATH")
+    ]
+    if no_code_host:
+        out.append(Check(_TOOLS, "gh executable", "pass", "no code host ([project] code_host = false)"))
+    elif which("gh"):
+        out.append(Check(_TOOLS, "gh executable", "pass", "gh found on PATH"))
+    else:
+        out.append(
+            Check(
+                _TOOLS,
+                "gh executable",
+                "fail",
+                "gh not found on PATH",
+                "install the GitHub CLI (gh) or set [project] code_host = false in .sisyphus.toml",
+            )
+        )
+    return out
+
+
+def linear_key_check(kind: str | None, env: Mapping[str, str]) -> Check:
+    """D-A2-4: a PASS "not used" row when the source is not Linear. Never prints a value."""
+    if kind != "linear":
+        return Check(_TOOLS, _LINEAR_KEY, "pass", "not used ([source.work_item] kind is not 'linear')")
+    if env.get(_LINEAR_KEY, "").strip():
+        return Check(_TOOLS, _LINEAR_KEY, "pass", f"{_LINEAR_KEY} is set")
+    return Check(
+        _TOOLS,
+        _LINEAR_KEY,
+        "fail",
+        f"{_LINEAR_KEY} is not set or empty",
+        f"export {_LINEAR_KEY} in the environment that runs sisyphus",
+    )
+
+
+@register(_TOOLS, _BACKEND_NAME)
+def check_backend_executable(ctx: CheckContext) -> Check:
+    return backend_executable_check(ctx.config.agent.backend, ctx.services.which)
+
+
+@register(_TOOLS, "git and gh")
+def check_git_gh(ctx: CheckContext) -> list[Check]:
+    return git_gh_checks(ctx.config.project.no_code_host, ctx.services.which)
+
+
+@register(_TOOLS, _LINEAR_KEY)
+def check_linear_key(ctx: CheckContext) -> Check:
+    work_item = ctx.config.source.work_item
+    return linear_key_check(work_item.kind if work_item else None, ctx.services.env)
