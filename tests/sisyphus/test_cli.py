@@ -1730,3 +1730,47 @@ def test_run_and_intake_never_call_doctor_runner(
     env = make_env(tmp_path)
     assert env.invoke("run", "--config", str(env.config)).exit_code == 0
     env.invoke("intake", "ENG-1", "--config", str(env.config))
+
+
+def test_doctor_default_services_build_no_host_and_use_doctor_host(
+    tmp_path: Path, doctor_registry: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an injected factory doctor must not build the host at startup: a bad token_cmd is a check result."""
+    env = make_env(tmp_path)
+    monkeypatch.setattr(cli, "create_host", lambda *_a, **_k: pytest.fail("create_host called at startup"))
+    _register(doctor_registry, "pass")
+    result = CliRunner().invoke(app, ["doctor", "--config", str(env.config)])
+    assert result.exit_code == 0
+    (ctx,) = doctor_registry
+    assert ctx.services.host_factory is cli.doctor_host
+
+
+def test_doctor_host_applies_work_items_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from dotharness.code_host import ConfigurationError
+    from dotharness.sisyphus.config import ProjectConfig, SisyphusConfig
+
+    config = SisyphusConfig(project=ProjectConfig(repo_dir=str(tmp_path)))
+    host = SimpleNamespace(declaration=SimpleNamespace(capabilities=frozenset()))
+    monkeypatch.setattr(cli, "create_host", lambda *_a: (host, None))
+    with pytest.raises(ConfigurationError, match="WorkItems"):
+        cli.doctor_host(config, tmp_path)
+    monkeypatch.setattr(cli, "_require_work_items", lambda *_a: None)
+    assert cli.doctor_host(config, tmp_path) is host
+
+
+def test_doctor_reports_bad_token_cmd_as_fail_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end: the real doctor group, a host factory that fails like create_host, one token_cmd run."""
+    monkeypatch.setattr(doctor, "_REGISTRY", [e for e in doctor._REGISTRY if e[0] == "Git and code host"])
+    env = make_env(tmp_path)
+    calls: list[int] = []
+
+    def factory(*_a: object) -> Any:
+        calls.append(1)
+        raise ConfigError("[source.host] token_cmd failed (exit 3) or printed no token")
+
+    env.services.host_factory = factory
+    result = env.invoke("doctor", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "FAIL" in result.output
+    assert "token_cmd failed (exit 3)" in result.output
+    assert calls == [1]
