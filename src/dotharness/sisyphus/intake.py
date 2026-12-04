@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dotharness.sisyphus.agent import AgentRunner
-from dotharness.sisyphus.config import SisyphusConfig, uses_host_items
+from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER, SisyphusConfig, uses_host_items
 from dotharness.sisyphus.hostticket import (
     HostTicketError,
     HostTicketFetcher,
@@ -146,16 +146,23 @@ def resolve_ticket_path(config: SisyphusConfig, item: str) -> Path | None:
     return ticket_path(source, item)
 
 
+ITEM_ID_PLACEHOLDER = "<item-id>"
+# Placeholders supported in `[project].brief_path_template`.
+BRIEF_PATH_PLACEHOLDERS = (ITEM_ID_PLACEHOLDER, WORKSPACE_DIR_PLACEHOLDER)
+
+
 def resolve_brief_path(config: SisyphusConfig, item: str) -> Path:
     """Expand ``[project].brief_path_template`` (placeholders ``<workspace_dir>`` and ``<item-id>``)."""
     template = config.project.brief_path_template
     if not template:
         raise IntakeError("[project].brief_path_template is not set")
-    path = template.replace("<item-id>", encode_item(item))
-    if "<workspace_dir>" in path:
+    path = template.replace(ITEM_ID_PLACEHOLDER, encode_item(item))
+    if WORKSPACE_DIR_PLACEHOLDER in path:
         if not config.project.workspace_dir:
-            raise IntakeError("brief_path_template uses <workspace_dir> but [project].workspace_dir is not set")
-        path = path.replace("<workspace_dir>", config.project.workspace_dir)
+            raise IntakeError(
+                f"brief_path_template uses {WORKSPACE_DIR_PLACEHOLDER} but [project].workspace_dir is not set"
+            )
+        path = path.replace(WORKSPACE_DIR_PLACEHOLDER, config.project.workspace_dir)
     return Path(path).expanduser()
 
 
