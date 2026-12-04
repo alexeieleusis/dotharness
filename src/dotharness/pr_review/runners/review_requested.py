@@ -25,6 +25,7 @@ from dotharness.pr_review.runners.common import (
     backend_env,
     build_early_comment_context,
     build_file_review_section,
+    build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
     failure_summary,
@@ -695,26 +696,6 @@ async def _run_regret_review(
     )
 
 
-def _build_summary_prompt(
-    summary_instructions: str,
-    extra_knowledge: str | None,
-    pr: ChangeRequest,
-    repo_name: str,
-    files: list[str],
-    pr_description: str | None,
-    vibe_heal_context: str | None,
-) -> str:
-    return (
-        summary_instructions
-        + (f"\n\n## Additional Review Guide\n{extra_knowledge}" if extra_knowledge else "")
-        + f"\n\nPR URL: {pr.url}\nPR number: {pr.number}\n"
-        + f"Repo: {repo_name}\nFiles reviewed:\n"
-        + "\n".join(files)
-        + (f"\n\n{pr_description}" if pr_description else "")
-        + (f"\n\n## Static Analysis\n{vibe_heal_context}" if vibe_heal_context else "")
-    )
-
-
 async def _run_summary_review(
     pr: ChangeRequest,
     config: HarnessConfig,
@@ -729,10 +710,11 @@ async def _run_summary_review(
         (knowledge_dir / "review-summary.md").read_text(encoding="utf-8"),
         await ctx["host"].discussion.prompt_variables(),
     )
-    summary_prompt = _build_summary_prompt(
+    summary_prompt = build_summary_prompt(
         summary_instructions,
         extra_knowledge,
-        pr,
+        pr.url,
+        pr_number,
         config.repo.name,
         ctx["files"],
         ctx["pr_description"],

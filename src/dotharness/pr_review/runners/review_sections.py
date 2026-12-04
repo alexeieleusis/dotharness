@@ -60,6 +60,29 @@ def _build_pr_metadata_trailer(
     )
 
 
+def build_summary_prompt(
+    summary_instructions: str,
+    extra_knowledge: str | None,
+    pr_url: str,
+    pr_number: int,
+    repo_name: str,
+    files: list[str],
+    pr_description: str | None,
+    vibe_heal_context: str | None,
+) -> str:
+    """Shared by self_review.py and review_requested.py: the summary pass's prompt (instructions, optional
+    review guide, PR URL/number/repo, reviewed files, then the optional description and static analysis)."""
+    return (
+        summary_instructions
+        + (f"\n\n## Additional Review Guide\n{extra_knowledge}" if extra_knowledge else "")
+        + f"\n\nPR URL: {pr_url}\nPR number: {pr_number}\n"
+        + f"Repo: {repo_name}\nFiles reviewed:\n"
+        + "\n".join(files)
+        + (f"\n\n{pr_description}" if pr_description else "")
+        + (f"\n\n## Static Analysis\n{vibe_heal_context}" if vibe_heal_context else "")
+    )
+
+
 def build_traceability_review_prompt(
     traceability_instructions: str,
     extra_knowledge: str | None,

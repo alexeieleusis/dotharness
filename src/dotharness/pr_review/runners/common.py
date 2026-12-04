@@ -39,6 +39,7 @@ from dotharness.pr_review.runners.review_sections import (  # noqa: F401  (re-ex
     _build_prior_findings_section,
     build_design_review_prompt,
     build_file_review_section,
+    build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
     count_diff_lines,
