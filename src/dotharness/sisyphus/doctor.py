@@ -895,7 +895,7 @@ def _call_bounded(fn: Callable[[], Any], timeout: float) -> Any:
     def target() -> None:
         try:
             box["value"] = fn()
-        except BaseException as exc:
+        except Exception as exc:
             box["error"] = exc
 
     thread = threading.Thread(target=target, daemon=True)
