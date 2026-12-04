@@ -269,6 +269,7 @@ _STATUS_PREFIX_LEN = 3
 _EXIT_TIMEOUT = 124
 _EXIT_NOT_FOUND = 127
 _GIT_NOT_FOUND = "git executable not found on PATH"
+_INSTALL_GIT_HINT = "install git or add it to PATH"
 
 
 class _GitFailure(Exception):
@@ -292,7 +293,7 @@ def _git_failure(name: str, returncode: int) -> Check | None:
     if returncode == _EXIT_TIMEOUT:
         return _timeout_check(name)
     if returncode == _EXIT_NOT_FOUND:
-        return _fail(name, _GIT_NOT_FOUND, "install git or add it to PATH")
+        return _fail(name, _GIT_NOT_FOUND, _INSTALL_GIT_HINT)
     return None
 
 
@@ -631,7 +632,7 @@ def git_gh_checks(no_code_host: bool, which: Callable[[str], str | None]) -> lis
     out = [
         Check(_TOOLS, "git executable", "pass", "git found on PATH")
         if which("git")
-        else Check(_TOOLS, "git executable", "fail", "git not found on PATH", "install git or add it to PATH")
+        else Check(_TOOLS, "git executable", "fail", "git not found on PATH", _INSTALL_GIT_HINT)
     ]
     if no_code_host:
         out.append(Check(_TOOLS, _GH_NAME, "pass", "no code host ([project] code_host = false)"))
@@ -781,7 +782,7 @@ async def remote_reachable_check(runner: SubprocessRunner, repo_dir: str | None)
     if res is None or res.returncode == _EXIT_TIMEOUT:
         return _git_host(_REMOTE_NAME, "warn", "origin did not answer within 10s (timed out)")
     if res.returncode == _EXIT_NOT_FOUND:
-        return _git_host(_REMOTE_NAME, "fail", _GIT_NOT_FOUND, "install git or add it to PATH")
+        return _git_host(_REMOTE_NAME, "fail", _GIT_NOT_FOUND, _INSTALL_GIT_HINT)
     if res.returncode in (0, _EXIT_NO_MATCH):
         return _git_host(_REMOTE_NAME, "pass", "origin answered")
     kind = _classify_remote_failure(res.stderr)
