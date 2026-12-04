@@ -7,6 +7,7 @@ output is built only from :class:`Check` fields.
 # ruff: noqa: TRY003
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from collections.abc import Callable, Sequence
@@ -22,6 +23,8 @@ from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
 if TYPE_CHECKING:
     from dotharness.sisyphus.cli import Services
     from dotharness.sisyphus.config import SisyphusConfig
+    from dotharness.sisyphus.orchestrator import SubprocessRunner
+    from dotharness.sisyphus.subproc import CommandResult
 
 Status = Literal["pass", "fail", "warn"]
 
@@ -232,3 +235,177 @@ def workspace_dir_check(workspace_dir: str | None) -> Check:
 @register("Config", "workspace_dir")
 def check_workspace_dir(ctx: CheckContext) -> Check:
     return workspace_dir_check(ctx.config.project.workspace_dir)
+
+
+# --- Config group, git-based checks --------------------------------------------------------------------------------
+
+_REPO_KEY = "[project].repo_dir"
+_GIT_TIMEOUT = 10.0
+_MAX_DIRTY_PATHS = 5  # O-1
+_C1_NAME = "repo_dir is a git repo"
+_C2_NAME = "repo_dir is clean"
+_C3_NAME = "Branch is free"
+_STATUS_PREFIX_LEN = 3
+_EXIT_TIMEOUT = 124
+_EXIT_NOT_FOUND = 127
+
+
+class _GitFailure(Exception):
+    """A git call timed out, was not found, or failed; ``check`` is the FAIL to report. Never carries argv or stderr."""
+
+    def __init__(self, check: Check) -> None:
+        super().__init__(check.detail)
+        self.check = check
+
+
+def _fail(name: str, detail: str, fix: str) -> Check:
+    return Check("Config", name, "fail", detail, fix)
+
+
+def _timeout_check(name: str) -> Check:
+    return _fail(name, "git timed out after 10s", f"check that {_REPO_KEY} is on a responsive disk, then re-run")
+
+
+def _git_failure(name: str, returncode: int) -> Check | None:
+    """Map exit 124 and 127 to a fixed-detail FAIL; other exits are the caller's concern."""
+    if returncode == _EXIT_TIMEOUT:
+        return _timeout_check(name)
+    if returncode == _EXIT_NOT_FOUND:
+        return _fail(name, "git executable not found on PATH", "install git or add it to PATH")
+    return None
+
+
+async def _git(
+    runner: SubprocessRunner, name: str, repo: Path, args: Sequence[str], *, allow_nonzero: bool = False
+) -> CommandResult:
+    """Run ``git -C <repo> <args>`` bounded to ``_GIT_TIMEOUT``; raise :class:`_GitFailure` on 124/127/other non-zero.
+
+    The injected runner has no timeout parameter, so the bound is applied here; the real runner also kills on its own.
+    """
+    try:
+        res = await asyncio.wait_for(runner(["git", "-C", str(repo), *args], None), timeout=_GIT_TIMEOUT)
+    except TimeoutError:
+        raise _GitFailure(_timeout_check(name)) from None
+    mapped = _git_failure(name, res.returncode)
+    if mapped is not None:
+        raise _GitFailure(mapped)
+    if res.returncode != 0 and not allow_nonzero:
+        raise _GitFailure(
+            _fail(
+                name, f"git {args[0]} failed (exit {res.returncode})", f"check that {_REPO_KEY} is a healthy git repo"
+            )
+        )
+    return res
+
+
+async def repo_is_git_check(runner: SubprocessRunner, repo_dir: str | None) -> Check:
+    """C1: ``repo_dir`` exists and is inside a git work tree. A missing directory never invokes git."""
+    fix = f"set {_REPO_KEY} in .sisyphus.toml to the clone's directory (a git work tree)"
+    if not repo_dir:
+        return _fail(_C1_NAME, f"{_REPO_KEY} is not set", fix)
+    path = Path(repo_dir).expanduser()
+    if not path.is_dir():
+        return _fail(_C1_NAME, f"{_REPO_KEY} {path} does not exist or is not a directory", fix)
+    try:
+        res = await _git(runner, _C1_NAME, path, ["rev-parse", "--is-inside-work-tree"], allow_nonzero=True)
+    except _GitFailure as exc:
+        return exc.check
+    if res.returncode != 0 or res.stdout.strip() != "true":
+        return _fail(_C1_NAME, f"{_REPO_KEY} {path} is not a git work tree", fix)
+    return Check("Config", _C1_NAME, "pass", f"{path} is a git work tree")
+
+
+def _skipped(name: str) -> Check:
+    """O-2 default: a FAIL that points at C1 (A1a has no skip status)."""
+    return _fail(
+        name,
+        f"skipped: see {_C1_NAME} check",
+        f"fix the {_C1_NAME} check first ({_REPO_KEY} must be a git work tree)",
+    )
+
+
+def _porcelain_paths(stdout: str) -> list[str]:
+    return [line[_STATUS_PREFIX_LEN:] for line in stdout.splitlines() if line.strip()]
+
+
+async def repo_clean_check(runner: SubprocessRunner, repo_dir: str | None) -> Check:
+    """C2: ``git status --porcelain --untracked-files=all`` (as the orchestrator) prints nothing."""
+    if (await repo_is_git_check(runner, repo_dir)).status != "pass":
+        return _skipped(_C2_NAME)
+    path = Path(str(repo_dir)).expanduser()
+    try:
+        res = await _git(runner, _C2_NAME, path, ["status", "--porcelain", "--untracked-files=all"])
+    except _GitFailure as exc:
+        return exc.check
+    if not res.stdout.strip():
+        return Check("Config", _C2_NAME, "pass", f"{path} has no uncommitted or untracked files")
+    paths = _porcelain_paths(res.stdout)
+    shown = ", ".join(paths[:_MAX_DIRTY_PATHS])
+    more = len(paths) - _MAX_DIRTY_PATHS
+    listed = f"{shown} and {more} more" if more > 0 else shown
+    return _fail(
+        _C2_NAME,
+        f"{_REPO_KEY} {path} has uncommitted or untracked files: {listed}",
+        f"commit, stash or ignore them (run `git -C {path} status`) before a run",
+    )
+
+
+def _worktree_branches(stdout: str) -> list[tuple[str, str]]:
+    """``(worktree path, branch name)`` for every ``git worktree list --porcelain`` block that has a branch."""
+    out: list[tuple[str, str]] = []
+    path = ""
+    for line in stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree ") :]
+        elif line.startswith("branch refs/heads/"):
+            out.append((path, line[len("branch refs/heads/") :]))
+    return out
+
+
+def _real(path: str | Path) -> Path:
+    return Path(path).expanduser().resolve()
+
+
+async def branch_free_check(runner: SubprocessRunner, repo_dir: str | None) -> Check:
+    """C3: the current branch is not checked out in another worktree; detached HEAD is a WARN."""
+    if (await repo_is_git_check(runner, repo_dir)).status != "pass":
+        return _skipped(_C3_NAME)
+    path = Path(str(repo_dir)).expanduser()
+    try:
+        head = await _git(runner, _C3_NAME, path, ["symbolic-ref", "--short", "HEAD"], allow_nonzero=True)
+        if head.returncode != 0:
+            return Check(
+                "Config",
+                _C3_NAME,
+                "warn",
+                "HEAD is detached",
+                f"check out a branch in {path} (git -C {path} switch <branch>) before a run",
+            )
+        branch = head.stdout.strip()
+        listing = await _git(runner, _C3_NAME, path, ["worktree", "list", "--porcelain"])
+    except _GitFailure as exc:
+        return exc.check
+    own = _real(path)
+    for other, name in _worktree_branches(listing.stdout):
+        if name == branch and _real(other) != own:
+            return _fail(
+                _C3_NAME,
+                f"branch {branch} is already checked out in worktree {other}",
+                f"run `git worktree remove {other}` or check out another branch in {path}",
+            )
+    return Check("Config", _C3_NAME, "pass", f"branch {branch} is not checked out in another worktree")
+
+
+@register("Config", _C1_NAME)
+def check_repo_is_git(ctx: CheckContext) -> Check:
+    return asyncio.run(repo_is_git_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
+
+
+@register("Config", _C2_NAME)
+def check_repo_clean(ctx: CheckContext) -> Check:
+    return asyncio.run(repo_clean_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
+
+
+@register("Config", _C3_NAME)
+def check_branch_free(ctx: CheckContext) -> Check:
+    return asyncio.run(branch_free_check(ctx.services.subprocess_runner, ctx.config.project.repo_dir))
