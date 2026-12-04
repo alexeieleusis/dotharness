@@ -769,6 +769,7 @@ def doctor_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOpti
     # Momentary non-blocking acquire and release (D-B): a free lock stays free, a held one refuses without blocking.
     try:
         with clone_lock(config.project.repo_dir, services.lock_dir):
+            # Intentionally empty: acquiring and releasing the lock is the whole check.
             pass
     except LockHeld as exc:
         fail(f"doctor: another run holds the clone lock, no checks run ({exc})")
