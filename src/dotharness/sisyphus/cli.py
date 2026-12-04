@@ -295,7 +295,7 @@ def doctor_host(config: SisyphusConfig, repo_dir: Path) -> CodeHost:
     return host
 
 
-def doctor_services(config: SisyphusConfig) -> Services:
+def doctor_services() -> Services:
     """Services for `doctor`: no host is built here, so a failing `token_cmd` is a check result, not a startup abort."""
     return Services(
         tracker=FileTracker(),  # unused by doctor; never a Linear tracker, which would demand LINEAR_API_KEY
@@ -742,7 +742,7 @@ def doctor_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOpti
         raise typer.Exit(1) from None
     _require(config, "repo_dir")
     assert config.project.repo_dir  # noqa: S101
-    services = _services(factory, config) if factory is not None else doctor_services(config)
+    services = _services(factory, config) if factory is not None else doctor_services()
     # Momentary non-blocking acquire and release (D-B): a free lock stays free, a held one refuses without blocking.
     try:
         with clone_lock(config.project.repo_dir, services.lock_dir):
