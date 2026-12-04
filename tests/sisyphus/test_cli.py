@@ -32,7 +32,7 @@ from dotharness.code_host import (
     UnsupportedCapabilityError,
 )
 from dotharness.code_host.testing import InMemoryCodeHost
-from dotharness.sisyphus import cli
+from dotharness.sisyphus import cli, doctor
 from dotharness.sisyphus.agent import AgentError, make_agent_runner
 from dotharness.sisyphus.cleanup import PrInfo
 from dotharness.sisyphus.cli import Services, app
@@ -1634,3 +1634,99 @@ def test_status_help_is_host_neutral() -> None:
     assert result.exit_code == 0, result.output
     assert "GitHub" not in result.output
     assert re.search(r"\bgh\b", result.output) is None
+
+
+# ----------------------------------------------------------------------- doctor
+
+
+@pytest.fixture
+def doctor_registry(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Empty registry; returns the list of contexts seen by the fake registered checks."""
+    monkeypatch.setattr(doctor, "_REGISTRY", [])
+    return []
+
+
+def _register(seen: list[Any], *statuses: doctor.Status) -> None:
+    for i, status in enumerate(statuses):
+
+        def fn(ctx: doctor.CheckContext, i: int = i, status: doctor.Status = status) -> doctor.Check:
+            seen.append(ctx)
+            return doctor.Check("Repo files", f"c{i}", status, "d", "do x" if status == "fail" else "")
+
+        doctor.register("Repo files", f"c{i}")(fn)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "code"),
+    [(("pass", "pass"), 0), (("pass", "warn"), 0), (("pass", "fail"), 1)],
+)
+def test_doctor_exit_codes(
+    tmp_path: Path, doctor_registry: list[Any], statuses: tuple[doctor.Status, ...], code: int
+) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, *statuses)
+    result = env.invoke("doctor", "--config", str(env.config))
+    assert result.exit_code == code, result.output
+    assert len(doctor_registry) == len(statuses)
+    assert result.output.splitlines()[-1].endswith("warnings")
+    assert "Repo files/c0" in result.output
+
+
+def test_doctor_config_error_is_single_fail_line(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    bad = tmp_path / "bad.toml"
+    bad.write_text("[project]\nrepo_dir = 5\n")
+    _register(doctor_registry, "pass")
+    result = CliRunner().invoke(app, ["doctor", "--config", str(bad)], obj=lambda _c: pytest.fail("no services"))
+    assert result.exit_code == 1
+    assert result.output.startswith("FAIL Config/Config loads: ")
+    assert "repo_dir" in result.output
+    assert "passed" not in result.output
+    assert doctor_registry == []
+
+
+def test_doctor_refuses_while_lock_held(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, "pass")
+    with clone_lock(tmp_path / "repo", tmp_path / "locks"):
+        result = env.invoke("doctor", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "holds the clone lock" in result.output
+    assert len(result.output.strip().splitlines()) == 1
+    assert doctor_registry == []
+
+
+def test_doctor_leaves_free_lock_free(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, "pass")
+    assert env.invoke("doctor", "--config", str(env.config)).exit_code == 0
+    assert len(doctor_registry) == 1
+    with clone_lock(tmp_path / "repo", tmp_path / "locks"):
+        pass
+
+
+def test_doctor_passes_base_and_services_to_checks(tmp_path: Path, doctor_registry: list[Any]) -> None:
+    env = make_env(tmp_path)
+    _register(doctor_registry, "pass")
+    assert env.invoke("doctor", "--config", str(env.config), "--base", " odd/Base ").exit_code == 0
+    (ctx,) = doctor_registry
+    assert ctx.base == " odd/Base "
+    assert ctx.services is env.services
+    assert ctx.config_path == env.config
+    assert env.invoke("doctor", "--config", str(env.config)).exit_code == 0
+    assert doctor_registry[-1].base is None
+
+
+def test_doctor_requires_config() -> None:
+    assert CliRunner().invoke(app, ["doctor"]).exit_code == 2
+
+
+def test_run_and_intake_never_call_doctor_runner(
+    tmp_path: Path, fake_run_item: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_k: object) -> list[doctor.Check]:
+        raise AssertionError("doctor runner called")
+
+    monkeypatch.setattr(doctor, "run_checks", boom)
+    env = make_env(tmp_path)
+    assert env.invoke("run", "--config", str(env.config)).exit_code == 0
+    env.invoke("intake", "ENG-1", "--config", str(env.config))
