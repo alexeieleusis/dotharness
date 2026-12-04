@@ -61,6 +61,7 @@ def _setup_knowledge(tmp_path, content="instructions"):
     (kdir / "review-traceability.md").write_text(content)
     (kdir / "review-regret.md").write_text(content)
     (kdir / "review-test-layers.md").write_text(content)
+    (kdir / "review-conventions.md").write_text(content)
 
 
 @contextlib.contextmanager
@@ -650,6 +651,179 @@ async def test_regret_review_writes_no_persisted_state(tmp_xdg, tmp_path):
             MagicMock(returncode=0),
             MagicMock(returncode=0, stdout=b"CANDIDATE 1: YES - it predicted the empty-input failure\n"),
         ]
+        await review_requested._run_locked(cfg, pr_url=None)
+    assert not (tmp_xdg / "state" / "acme-frontend" / "self_review.json").exists()
+
+
+_RR = "dotharness.pr_review.runners.review_requested"
+
+
+def _convention_docs():
+    from dotharness.pr_review.runners.common import ConventionDoc
+
+    return [ConventionDoc("AGENTS.md", "Prefer small functions.", "agents")]
+
+
+def _contexts(mocks):
+    return [c.kwargs["context"] for c in mocks.backend.return_value.run.call_args_list]
+
+
+async def test_conventions_review_runs_once_and_second_cycle_is_noop(tmp_xdg, tmp_path):
+    """Marker absent -> one conventions backend call (docs read from the base branch), marker
+    re-verified after it; the next cycle sees the marker and does nothing at all."""
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        # False at the gate, True for the post-run confirmation.
+        patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()) as mock_discover,
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    assert _contexts(mocks) == ["PR #1 conventions review"]
+    # Base branch from ctx, never the PR head.
+    assert mock_discover.call_args_list[-1].args[1] == "main"
+    prompt = mocks.backend.return_value.run.call_args.args[0]
+    assert "Prefer small functions." in prompt
+    assert "AGENTS.md" in prompt
+
+    with (
+        _full_run_mocks(skip_pr=True) as mocks2,
+        patch(f"{_RR}.has_conventions_review_comment", return_value=True),
+        patch(f"{_RR}.discover_convention_docs") as mock_discover2,
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    mocks2.backend.return_value.run.assert_not_called()
+    mocks2.fetch_checkout.assert_not_called()
+    mock_discover2.assert_not_called()
+
+
+async def test_conventions_review_marker_not_confirmed_stays_pending(tmp_xdg, tmp_path):
+    """Backend exit 0 without the marker comment is not success: the pass is retried next cycle."""
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+        await review_requested._run_locked(cfg, pr_url=None)
+    assert _contexts(mocks) == ["PR #1 conventions review"] * 2
+
+
+async def test_conventions_review_no_doc_no_call_no_marker_not_requeued(tmp_xdg, tmp_path):
+    """No convention doc: no backend call, no marker comment, and the PR counts as complete so it
+    is not checked out / reprocessed (R-2)."""
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_RR}.discover_convention_docs", return_value=[]),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    mocks.backend.return_value.run.assert_not_called()
+    mocks.fetch_checkout.assert_not_called()
+    assert mocks.host.writes == []
+
+    # Still processed for other reasons (files/summary pending): the conventions pass adds no call.
+    with (
+        _full_run_mocks() as mocks,
+        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_RR}.discover_convention_docs", return_value=[]),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    assert "PR #1 conventions review" not in _contexts(mocks)
+    assert mocks.backend.return_value.run.call_count == 2
+
+
+async def test_conventions_review_disabled_forces_done_without_marker_check(tmp_xdg, tmp_path):
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = False
+    with (
+        patch(f"{_RR}.has_conventions_review_comment") as mock_has,
+        patch(f"{_RR}.discover_convention_docs") as mock_discover,
+        patch(f"{_RR}.has_design_review_comment", return_value=True),
+        patch(f"{_RR}.has_traceability_review_comment", return_value=True),
+        patch(f"{_RR}._should_skip_pr", return_value=True),
+    ):
+        _, done = await review_requested._passes_done(_pr(1), cfg, make_host().code_host(), REPO, "bot")
+    assert done.conventions is True
+    assert done.all_done
+    mock_has.assert_not_called()
+    mock_discover.assert_not_called()
+
+    with (
+        _full_run_mocks() as mocks,
+        patch(f"{_RR}.has_conventions_review_comment") as mock_has,
+        patch(f"{_RR}.discover_convention_docs") as mock_discover,
+        patch(f"{_RR}._run_conventions_review") as mock_pass,
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    mock_has.assert_not_called()
+    mock_discover.assert_not_called()
+    mock_pass.assert_not_called()
+    assert mocks.backend.return_value.run.call_count == 2
+
+
+def test_pr_level_passes_done_all_done_includes_conventions():
+    assert review_requested.PrLevelPassesDone(True, True, True, True).all_done
+    assert not review_requested.PrLevelPassesDone(True, True, True, False).all_done
+    assert not review_requested.PrLevelPassesDone(True, True, False, True).all_done
+
+
+async def test_conventions_failure_does_not_stop_other_passes(tmp_xdg, tmp_path):
+    """A raise from the conventions pass leaves design/traceability/regret untouched (they run
+    before it and their results stand), and does not escape the pass boundary."""
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.regret_review.enabled = True
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        patch(f"{_RR}.has_design_review_comment", side_effect=[False, True]),
+        patch(f"{_RR}.has_traceability_review_comment", side_effect=[False, True]),
+        patch(f"{_RR}.has_regret_review_comment", side_effect=[False, True]),
+        patch(f"{_RR}.find_introducing_prs", return_value=[_regret_hunk()]),
+        patch(f"{_RR}.find_regret_candidates", return_value=[_regret_candidate(_regret_hunk())]),
+        patch(f"{_RR}.post_regret_comment", return_value=True),
+        patch(f"{_RR}._run_conventions_review", side_effect=RuntimeError("boom")) as mock_conv,
+        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    mock_conv.assert_called_once()
+    contexts = _contexts(mocks)
+    assert "PR #1 design review" in contexts
+    assert "PR #1 regret review" in contexts
+
+
+@pytest.mark.parametrize("failing", ["_run_design_review", "_run_traceability_review", "_run_regret_review"])
+async def test_other_pass_failure_does_not_stop_conventions(tmp_xdg, tmp_path, failing):
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.regret_review.enabled = True
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        patch(f"{_RR}.has_regret_review_comment", return_value=False),
+        patch(f"{_RR}.has_design_review_comment", return_value=False),
+        patch(f"{_RR}.{failing}", side_effect=RuntimeError("boom")),
+        patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    assert "PR #1 conventions review" in _contexts(mocks)
+
+
+async def test_conventions_review_writes_no_persisted_state(tmp_xdg, tmp_path):
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    with (
+        _full_run_mocks(skip_pr=True),
+        patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
+    ):
         await review_requested._run_locked(cfg, pr_url=None)
     assert not (tmp_xdg / "state" / "acme-frontend" / "self_review.json").exists()
 

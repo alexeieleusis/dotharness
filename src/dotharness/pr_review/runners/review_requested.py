@@ -23,14 +23,17 @@ from dotharness.pr_review.runners.common import (
     FatalGitError,
     IdentifiedGitFailure,
     backend_env,
+    build_conventions_review_prompt,
     build_early_comment_context,
     build_file_review_section,
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
+    discover_convention_docs,
     failure_summary,
     get_change_request,
     get_changed_files,
+    get_conventions_review_flagged_locations,
     get_file_diff,
     get_pr_base_branch,
     get_pr_description,
@@ -40,6 +43,7 @@ from dotharness.pr_review.runners.common import (
     git_detach_and_record,
     git_fetch_and_checkout,
     git_restore,
+    has_conventions_review_comment,
     has_design_review_comment,
     has_inline_review_comments,
     has_regret_review_comment,
@@ -50,6 +54,7 @@ from dotharness.pr_review.runners.common import (
     post_no_linked_ticket_comment,
     pr_from_url,
     preserve_reviewer_request,
+    reduce_conventions,
     repo_identity_check,
     reraise_git_failure_if_clean,
     resolve_linked_tickets,
@@ -192,10 +197,13 @@ class PrLevelPassesDone:
     design: bool
     traceability: bool
     regret: bool
+    # "Marker posted, disabled, or no convention doc to review" (see _passes_done). Defaults to
+    # True so a pass-less construction keeps meaning "nothing left for this pass".
+    conventions: bool = True
 
     @property
     def all_done(self) -> bool:
-        return self.design and self.traceability and self.regret
+        return self.design and self.traceability and self.regret and self.conventions
 
 
 async def _select_prs(
@@ -228,7 +236,35 @@ async def _passes_done(
     regret_done = (
         await has_regret_review_comment(host, repo, pr_number, current_user) if config.regret_review.enabled else True
     )
-    return files_summary_done, PrLevelPassesDone(design=design_done, traceability=traceability_done, regret=regret_done)
+    # The convention pass is config-gated like regret (on by default). Disabled: True, no marker check.
+    # Otherwise the marker comment is the only idempotency signal; when it is absent, a cheap
+    # file-only discovery on the base branch decides whether there is anything to review at all, so a
+    # PR whose repo has no convention doc counts as complete and is not requeued every cycle (R-2).
+    conventions_done = (
+        await _conventions_done(pr, config, host, repo, current_user) if config.convention_docs.enabled else True
+    )
+    return files_summary_done, PrLevelPassesDone(
+        design=design_done, traceability=traceability_done, regret=regret_done, conventions=conventions_done
+    )
+
+
+async def _conventions_done(
+    pr: ChangeRequest, config: HarnessConfig, host: CodeHost, repo: RepositoryRef, current_user: str
+) -> bool:
+    pr_number = pr.number
+    if await has_conventions_review_comment(host, repo, pr_number, current_user):
+        return True
+    try:
+        base_branch = await get_pr_base_branch(host, repo, pr_number)
+        docs = await discover_convention_docs(
+            str(config.repo.working_dir), base_branch, config.repo.extra_convention_docs
+        )
+    except FatalGitError:
+        raise
+    except Exception:
+        logger.exception("PR #%d: convention doc discovery failed; leaving the conventions pass pending", pr_number)
+        return False
+    return not docs
 
 
 async def _process_pr(
@@ -263,23 +299,7 @@ async def _process_pr(
             # pipeline and a PR-level pass in the same cycle doesn't refetch PR metadata or
             # re-diff every changed file for each pass.
             ctx = await _gather_pr_context(pr, config, host, repo, wdir, env)
-            if run_files_summary:
-                # Only post the summary when every file review succeeded: the summary comment
-                # is what _should_skip_pr treats as "done", so posting it after a partial
-                # failure would permanently suppress the retry of the failed files.
-                if await _run_file_reviews(pr, config, knowledge_dir, extra_knowledge, backend, wdir, env, ctx):
-                    await _run_summary_review(pr, config, knowledge_dir, extra_knowledge, backend, wdir, ctx)
-                else:
-                    logger.warning("PR #%d: file review(s) failed, skipping summary so the next run retries", pr_number)
-            # Independent of the correctness pipeline by design: this pass's own fate
-            # (and its own noop-if-already-posted check inside _run_design_review) is
-            # decoupled from files/summary's, so neither one's retry forces the other's.
-            # traceability and regret (when enabled) extend the same decoupling, each
-            # with its own noop-if-already-posted check.
-            await _run_design_review(
-                pr, config, knowledge_dir, extra_knowledge, backend, wdir, env, current_user, pr_level_done.design, ctx
-            )
-            await _run_traceability_review(
+            await _run_isolated_passes(
                 pr,
                 config,
                 knowledge_dir,
@@ -288,28 +308,99 @@ async def _process_pr(
                 wdir,
                 env,
                 current_user,
-                pr_level_done.traceability,
+                run_files_summary,
+                pr_level_done,
                 ctx,
             )
-            if config.regret_review.enabled:
-                await _run_regret_review(
-                    pr,
-                    config,
-                    knowledge_dir,
-                    extra_knowledge,
-                    backend,
-                    wdir,
-                    env,
-                    current_user,
-                    pr_level_done.regret,
-                    ctx,
-                )
     except FatalGitError as exc:
         await reraise_git_failure_if_clean(exc, wdir, env, original_sha)
     except Exception:
         logger.exception("PR #%d: error", pr_number)
     finally:
         await git_restore(original_sha, pr.head_reference, wdir, env)
+
+
+async def _run_isolated_passes(
+    pr: ChangeRequest,
+    config: HarnessConfig,
+    knowledge_dir: Path,
+    extra_knowledge: str | None,
+    backend: Backend,
+    wdir: str,
+    env: dict,
+    current_user: str,
+    run_files_summary: bool,
+    pr_level_done: PrLevelPassesDone,
+    ctx: dict,
+) -> None:
+    """The older passes share one try (a raise in one skips the rest of them, unchanged); the
+    conventions pass has its own boundary, so it runs even after an earlier pass raised and its own
+    failure never reaches the others. FatalGitError propagates from both."""
+    pr_number = pr.number
+    try:
+        if run_files_summary:
+            # Only post the summary when every file review succeeded: the summary comment
+            # is what _should_skip_pr treats as "done", so posting it after a partial
+            # failure would permanently suppress the retry of the failed files.
+            if await _run_file_reviews(pr, config, knowledge_dir, extra_knowledge, backend, wdir, env, ctx):
+                await _run_summary_review(pr, config, knowledge_dir, extra_knowledge, backend, wdir, ctx)
+            else:
+                logger.warning("PR #%d: file review(s) failed, skipping summary so the next run retries", pr_number)
+        # Independent of the correctness pipeline by design: this pass's own fate
+        # (and its own noop-if-already-posted check inside _run_design_review) is
+        # decoupled from files/summary's, so neither one's retry forces the other's.
+        # traceability and regret (when enabled) extend the same decoupling, each
+        # with its own noop-if-already-posted check.
+        await _run_design_review(
+            pr,
+            config,
+            knowledge_dir,
+            extra_knowledge,
+            backend,
+            wdir,
+            env,
+            current_user,
+            pr_level_done.design,
+            ctx,
+        )
+        await _run_traceability_review(
+            pr,
+            config,
+            knowledge_dir,
+            extra_knowledge,
+            backend,
+            wdir,
+            env,
+            current_user,
+            pr_level_done.traceability,
+            ctx,
+        )
+        if config.regret_review.enabled:
+            await _run_regret_review(
+                pr,
+                config,
+                knowledge_dir,
+                extra_knowledge,
+                backend,
+                wdir,
+                env,
+                current_user,
+                pr_level_done.regret,
+                ctx,
+            )
+    except FatalGitError:
+        raise
+    except Exception:
+        logger.exception("PR #%d: error", pr_number)
+    if config.convention_docs.enabled:
+        try:
+            await _run_conventions_review(
+                pr, config, knowledge_dir, backend, wdir, env, current_user, pr_level_done.conventions, ctx
+            )
+        except FatalGitError:
+            raise
+        except Exception:
+            logger.exception("PR #%d: conventions review error", pr_number)
 
 
 async def _gather_pr_context(
@@ -691,6 +782,77 @@ async def _run_regret_review(
             build_prompt=build_prompt,
             has_comment_fn=has_comment_fn,
             label="regret review",
+            short_circuit=short_circuit,
+        )
+    )
+
+
+async def _run_conventions_review(
+    pr: ChangeRequest,
+    config: HarnessConfig,
+    knowledge_dir: Path,
+    backend: Backend,
+    wdir: str,
+    env: dict,
+    current_user: str,
+    conventions_done: bool,
+    ctx: dict,
+) -> bool:
+    """Convention/reuse pass. No persisted state exists for this runner, so the marker comment
+    (checked once by the caller and passed in as conventions_done) is the only idempotency signal.
+
+    Discovery runs as run_pr_level_pass's short_circuit hook: the docs are read from the PR's
+    base branch (ctx["base_branch"], never the PR head) and fitted to [convention_docs].max_chars.
+    When none is found the pass makes no backend call, posts no marker and counts as complete
+    (returns True). Otherwise exactly one backend call runs, and success is re-verified against
+    the marker comment afterwards."""
+    pr_number = pr.number
+    convention_text = ""
+
+    async def short_circuit() -> bool | None:
+        nonlocal convention_text
+        docs = await discover_convention_docs(wdir, ctx["base_branch"], config.repo.extra_convention_docs)
+        docs = reduce_conventions(docs, config.convention_docs.max_chars, ctx["files"])
+        if not docs:
+            logger.debug("PR #%d: no convention doc found — conventions review skipped", pr_number)
+            return True
+        convention_text = "\n\n".join(f"### {doc.path}\n\n{doc.text}" for doc in docs)
+        return None
+
+    async def build_prompt() -> str:
+        variables = await ctx["host"].discussion.prompt_variables()
+        conventions_instructions = render_prompt(
+            (knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables
+        )
+        diff_sections = "".join([
+            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
+            for file in ctx["files"]
+        ])
+        prior_flagged_locations = await get_conventions_review_flagged_locations(
+            ctx["host"], ctx["repo"], pr_number, current_user
+        )
+        return build_conventions_review_prompt(
+            conventions_instructions,
+            convention_text,
+            diff_sections,
+            _change_request(ctx, pr_number),
+            pr_number,
+            config.repo.name,
+            ctx["commit_sha"],
+            ctx["pr_description"],
+            ctx["vibe_heal_context"],
+            prior_flagged_locations,
+        )
+
+    return bool(
+        await run_pr_level_pass(
+            pr_number,
+            backend,
+            wdir,
+            is_done=conventions_done,
+            build_prompt=build_prompt,
+            has_comment_fn=lambda: has_conventions_review_comment(ctx["host"], ctx["repo"], pr_number, current_user),
+            label="conventions review",
             short_circuit=short_circuit,
         )
     )
