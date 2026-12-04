@@ -132,6 +132,16 @@ def parse_findings(text: str) -> list[FindingBlock]:
     return [_parse_block(lines, s, e) for s, e in _block_ranges(lines)]
 
 
+def _id_insert_position(lines: list[str], start: int, end: int) -> int:
+    """Line index just after the last metadata line (contiguous `- key:` lines) of the block at `start`."""
+    pos = start + 1
+    while pos < end and not lines[pos].strip():  # mirror `_metadata`: skip leading blanks
+        pos += 1
+    while pos < end and _FIELD_RE.match(lines[pos]):
+        pos += 1
+    return pos
+
+
 def stamp_findings(text: str, pass_name: str) -> StampResult:
     """Add `- id: <pass>-<8 hex>` (after the last metadata line) to every valid block lacking one.
 
@@ -154,13 +164,7 @@ def stamp_findings(text: str, pass_name: str) -> StampResult:
         if blk.id:
             already += 1
             continue
-        # insertion point: just after the last metadata line (contiguous `- key:` lines)
-        pos = s + 1
-        while pos < blk.end_line and not lines[pos].strip():  # mirror `_metadata`: skip leading blanks
-            pos += 1
-        while pos < blk.end_line and _FIELD_RE.match(lines[pos]):
-            pos += 1
-        inserts.append((pos, f"- id: {finding_id(pass_name, blk.text)}"))
+        inserts.append((_id_insert_position(lines, s, blk.end_line), f"- id: {finding_id(pass_name, blk.text)}"))
         stamped += 1
     for pos, new in reversed(inserts):
         lines.insert(pos, new)

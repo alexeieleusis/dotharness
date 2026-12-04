@@ -132,3 +132,12 @@ def test_address_finding_defaults() -> None:
     (blk,) = parse_findings(NO_LINE)
     af = AddressFinding("file-00000000", "file", Path("x.md"), blk)
     assert (af.file, af.line) == ("src/b.py", 1)
+
+
+def test_id_insert_position_after_metadata():
+    from dotharness.pr_review.runners.local_review.findings import _id_insert_position
+
+    lines = ["## Finding: t", "- severity: P0", "- file: a.py", "", "body"]
+    assert _id_insert_position(lines, 0, len(lines)) == 3
+    lines = ["## Finding: t", "", "- severity: P0", "body"]
+    assert _id_insert_position(lines, 0, len(lines)) == 3

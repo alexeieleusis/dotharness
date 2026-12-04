@@ -23,6 +23,21 @@ ADDRESS_HEADING = "**Finding to address**"
 MAX_DIFF_CHARS = 40_000
 
 
+def cap_change_description(header: str, log: str, truncated: bool) -> str:
+    """Join header and commit log within MAX_DESCRIPTION_CHARS, cutting the log at a line boundary.
+
+    `truncated` says commits were already dropped; the marker is appended if that or the char cap applies.
+    """
+    suffix = f"\n{TRUNCATED_MARKER}"
+    budget = MAX_DESCRIPTION_CHARS - len(header) - len(suffix)
+    if len(log) > budget:
+        truncated = True
+        cut = log[: max(budget, 0)]
+        nl = cut.rfind("\n")
+        log = cut[:nl] if nl > 0 else cut
+    return header + log + (suffix if truncated else "")
+
+
 async def build_change_description(working_dir: Path, target: LocalReviewTarget) -> str:
     """`## Change description`: branch, base ref, merge base, then the commit log.
 
@@ -48,14 +63,7 @@ async def build_change_description(working_dir: Path, target: LocalReviewTarget)
         f"{target.base_sha}..HEAD",
     )
     log = proc.stdout.rstrip("\n") if proc.returncode == 0 else ""
-    suffix = f"\n{TRUNCATED_MARKER}"
-    budget = MAX_DESCRIPTION_CHARS - len(header) - len(suffix)
-    if len(log) > budget:
-        truncated = True
-        cut = log[: max(budget, 0)]
-        nl = cut.rfind("\n")
-        log = cut[:nl] if nl > 0 else cut
-    return header + log + (suffix if truncated else "")
+    return cap_change_description(header, log, truncated)
 
 
 def build_change_context(config_repo_name: str, working_dir: Path, target: LocalReviewTarget, description: str) -> str:

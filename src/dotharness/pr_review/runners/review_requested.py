@@ -25,6 +25,7 @@ from dotharness.pr_review.runners.common import (
     backend_env,
     build_early_comment_context,
     build_file_review_section,
+    build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
     failure_summary,
@@ -709,18 +710,15 @@ async def _run_summary_review(
         (knowledge_dir / "review-summary.md").read_text(encoding="utf-8"),
         await ctx["host"].discussion.prompt_variables(),
     )
-    files = ctx["files"]
-    pr_description = ctx["pr_description"]
-    vibe_heal_context = ctx["vibe_heal_context"]
-
-    summary_prompt = (
-        summary_instructions
-        + (f"\n\n## Additional Review Guide\n{extra_knowledge}" if extra_knowledge else "")
-        + f"\n\nPR URL: {pr.url}\nPR number: {pr.number}\n"
-        + f"Repo: {config.repo.name}\nFiles reviewed:\n"
-        + "\n".join(files)
-        + (f"\n\n{pr_description}" if pr_description else "")
-        + (f"\n\n## Static Analysis\n{vibe_heal_context}" if vibe_heal_context else "")
+    summary_prompt = build_summary_prompt(
+        summary_instructions,
+        extra_knowledge,
+        pr.url,
+        pr_number,
+        config.repo.name,
+        ctx["files"],
+        ctx["pr_description"],
+        ctx["vibe_heal_context"],
     )
     try:
         result = await backend.run(summary_prompt, cwd=wdir, context=f"PR #{pr_number} summary")

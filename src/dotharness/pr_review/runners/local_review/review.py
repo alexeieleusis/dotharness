@@ -105,6 +105,23 @@ async def _read_head_sha(working_dir: Path) -> str:
     return result.stdout.strip()
 
 
+def _tracked_changes_problem(status_returncode: int, status_stdout: str, status_stderr: str) -> str | None:
+    """Problem text for a `git status --porcelain` result, or None when the tree is clean."""
+    if status_returncode != 0:
+        return f"git status failed: {status_stderr.strip()}"
+    if status_stdout.strip():
+        changed = ", ".join(ln[3:] for ln in status_stdout.splitlines() if ln.strip())
+        return f"tracked files changed: {changed}"
+    return None
+
+
+def _head_moved_problem(now: str, expected_head: str) -> str | None:
+    """Problem text when a readable HEAD differs from the expected one, else None."""
+    if now and now != expected_head:
+        return f"HEAD moved from {expected_head} to {now}"
+    return None
+
+
 async def _guard_violation(working_dir: Path, expected_head: str) -> str | None:
     """Description of what the backend changed, or None. Untracked files are ignored (11.A-10)."""
     problems: list[str] = []
@@ -113,15 +130,10 @@ async def _guard_violation(working_dir: Path, expected_head: str) -> str | None:
     except Exception as exc:
         now = ""
         problems.append(f"HEAD unreadable ({exc})")
-    if now and now != expected_head:
-        problems.append(f"HEAD moved from {expected_head} to {now}")
+    problems.append(_head_moved_problem(now, expected_head) or "")
     status = await git(working_dir, "status", "--porcelain", _NO_UNTRACKED_FLAG)
-    if status.returncode != 0:
-        problems.append(f"git status failed: {status.stderr.strip()}")
-    elif status.stdout.strip():
-        changed = ", ".join(ln[3:] for ln in status.stdout.splitlines() if ln.strip())
-        problems.append(f"tracked files changed: {changed}")
-    return "; ".join(problems) or None
+    problems.append(_tracked_changes_problem(status.returncode, status.stdout, status.stderr) or "")
+    return "; ".join(p for p in problems if p) or None
 
 
 def _warn_discarded_statuses(review_dir: Path) -> None:
