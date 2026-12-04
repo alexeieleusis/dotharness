@@ -144,9 +144,16 @@ async def test_remote_hanging_runner_is_bounded(tmp_path: Path, monkeypatch: pyt
 
 
 async def test_remote_unclassified_warns_and_git_missing_fails(tmp_path: Path) -> None:
-    assert (await remote_reachable_check(fake_runner(CommandResult(128, "", "weird")), str(tmp_path))).status == "warn"
+    assert (await remote_reachable_check(fake_runner(CommandResult(1, "", "weird")), str(tmp_path))).status == "warn"
     missing = await remote_reachable_check(fake_runner(CommandResult(127)), str(tmp_path))
     assert (missing.status, bool(missing.fix)) == ("fail", True)
+
+
+@pytest.mark.parametrize("stderr", ["fatal: Authentifizierung fehlgeschlagen", "weird", ""])
+async def test_remote_unrecognized_exit_128_fails_not_warns(tmp_path: Path, stderr: str) -> None:
+    check = await remote_reachable_check(fake_runner(CommandResult(128, "", stderr)), str(tmp_path))
+    assert (check.status, bool(check.fix)) == ("fail", True)
+    assert stderr not in check.detail or not stderr
 
 
 async def test_remote_skips_when_repo_dir_unusable() -> None:
