@@ -126,7 +126,7 @@ from dotharness.sisyphus.stoprecord import (
     read_stop_record,
     write_stop_record,
 )
-from dotharness.sisyphus.subproc import CommandResult, run_command
+from dotharness.sisyphus.subproc import CommandFailed, CommandResult, run_command
 
 PROMPT_FILE = "sisyphus/orchestration-prompt.md"
 REFACTOR_PROMPT_FILE = "sisyphus/refactor-prompt.md"
@@ -195,6 +195,10 @@ _STOP_CHECKPOINTS = {
 
 
 _UNTRACKED_FILES_ALL = "--untracked-files=all"
+
+
+class GitCommandFailed(OrchestratorError, CommandFailed):
+    """A git call made by the orchestrator exited non-zero and the caller did not expect it."""
 
 
 async def default_subprocess_runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
@@ -294,7 +298,7 @@ class _Run:
             msg = f"git {' '.join(args)} failed (exit {res.returncode}): {_tail(res.stderr)}"
             if network:
                 raise _Stop(Checkpoint.C8, msg)
-            raise OrchestratorError(msg)
+            raise GitCommandFailed(msg)
         return res
 
     async def rev_parse_head(self) -> str:

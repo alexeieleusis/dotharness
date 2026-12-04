@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
-from dotharness.sisyphus.intake_contracts import BoundaryViolation, IntakeError
+from dotharness.sisyphus.intake_contracts import BoundaryViolation, IntakeGitFailed
 from dotharness.sisyphus.intake_rules import _describe_difference
 
 
@@ -23,9 +23,9 @@ def _git(repo_dir: Path, *args: str, ok_codes: tuple[int, ...] = (0,)) -> bytes:
             check=False,
         )
     except OSError as exc:
-        raise IntakeError(f"git {' '.join(args)} failed in {repo_dir}: {exc}") from exc
+        raise IntakeGitFailed(f"git {' '.join(args)} failed in {repo_dir}: {exc}") from exc
     if proc.returncode not in ok_codes:
-        raise IntakeError(f"git {' '.join(args)} failed in {repo_dir}: exit status {proc.returncode}")
+        raise IntakeGitFailed(f"git {' '.join(args)} failed in {repo_dir}: exit status {proc.returncode}")
     return proc.stdout
 
 

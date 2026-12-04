@@ -26,7 +26,7 @@ from dotharness.sisyphus.hostticket import (
 )
 
 # Re-exported for existing importers of this module.
-from dotharness.sisyphus.intake_contracts import BoundaryViolation, IntakeError, OpenDecision  # noqa: F401
+from dotharness.sisyphus.intake_contracts import BoundaryViolation, IntakeError, IntakeGitFailed, OpenDecision  # noqa: F401
 from dotharness.sisyphus.intake_io import (  # noqa: F401
     repo_unchanged,
     repo_unchanged_async,
