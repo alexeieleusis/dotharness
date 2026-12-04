@@ -59,6 +59,7 @@ KNOWLEDGE_SHA256 = {
 NEW_KNOWLEDGE_FILES = {
     "sisyphus/refactor-prompt.md",
     "pr-review/review-test-layers.md",
+    "pr-review/review-conventions.md",
     "pr-review/local-review-test-layers.md",
     "pr-review/ci-fix-rebase-prompt.md",
 }

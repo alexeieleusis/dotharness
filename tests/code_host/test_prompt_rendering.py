@@ -17,6 +17,7 @@ ACTION_PROMPTS = (
     "review-summary.md",
     "review-file.md",
     "review-design.md",
+    "review-conventions.md",
     "review-traceability.md",
     "focused-review.md",
     "address-comment.md",
