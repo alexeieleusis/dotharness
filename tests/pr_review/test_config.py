@@ -788,3 +788,53 @@ def test_base_branch_other_remote_like_prefix_is_treated_as_branch_name(minimal_
     # (e.g. `feature/x`), so they are accepted as short names and returned verbatim.
     cfg = load_config(_toml_with_base(minimal_toml, f'base_branch = "{value}"'))
     assert cfg.repo.base_branch == value
+
+
+def test_convention_docs_defaults(minimal_toml):
+    cfg = load_config(minimal_toml)
+    assert cfg.convention_docs.enabled is True
+    assert cfg.convention_docs.max_chars == 20000
+
+
+def test_convention_docs_parsed(tmp_path):
+    cfg = load_config(_section_toml(tmp_path, "convention_docs", "enabled = false\nmax_chars = 5000"))
+    assert cfg.convention_docs.enabled is False
+    assert cfg.convention_docs.max_chars == 5000
+
+
+@pytest.mark.parametrize("bad", ['"no"', "0"])
+def test_convention_docs_enabled_non_bool_rejected(tmp_path, bad):
+    with pytest.raises(ConfigError, match=r"convention_docs\.enabled"):
+        load_config(_section_toml(tmp_path, "convention_docs", f"enabled = {bad}"))
+
+
+@pytest.mark.parametrize("bad", ['"big"', "1.5", "true", "0", "-1"])
+def test_convention_docs_max_chars_bad_rejected(tmp_path, bad):
+    with pytest.raises(ConfigError, match=r"convention_docs\.max_chars"):
+        load_config(_section_toml(tmp_path, "convention_docs", f"max_chars = {bad}"))
+
+
+def test_convention_docs_unknown_key_rejected(tmp_path):
+    with pytest.raises(ConfigError, match=r"convention_docs\.bogus"):
+        load_config(_section_toml(tmp_path, "convention_docs", "bogus = 1"))
+
+
+def test_extra_convention_docs_parsed(minimal_toml):
+    cfg = load_config(_toml_with_base(minimal_toml, 'extra_convention_docs = ["docs/a.md", "docs/b.md"]'))
+    assert cfg.repo.extra_convention_docs == ["docs/a.md", "docs/b.md"]
+
+
+@pytest.mark.parametrize("line", ["", "extra_convention_docs = []"])
+def test_extra_convention_docs_missing_or_empty(minimal_toml, line):
+    assert load_config(_toml_with_base(minimal_toml, line)).repo.extra_convention_docs == []
+
+
+@pytest.mark.parametrize("line", ['extra_convention_docs = "a.md"', "extra_convention_docs = 3"])
+def test_extra_convention_docs_non_list_rejected(minimal_toml, line):
+    with pytest.raises(ConfigError, match=r"repo\.extra_convention_docs"):
+        load_config(_toml_with_base(minimal_toml, line))
+
+
+def test_extra_convention_docs_non_string_element_rejected(minimal_toml):
+    with pytest.raises(ConfigError, match=r"repo\.extra_convention_docs"):
+        load_config(_toml_with_base(minimal_toml, 'extra_convention_docs = ["a.md", 3]'))
