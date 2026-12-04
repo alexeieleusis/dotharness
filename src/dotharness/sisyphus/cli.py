@@ -73,7 +73,7 @@ from dotharness.sisyphus.digest import (
     write_digest,
 )
 from dotharness.sisyphus.intake import AgentRunner, run_intake
-from dotharness.sisyphus.lock import LockHeld, clone_lock
+from dotharness.sisyphus.lock import LockHeld, clone_lock, lock_is_held
 from dotharness.sisyphus.orchestrator import (
     PR_NUMBER_KEY,
     OrchestratorOptions,
@@ -743,13 +743,9 @@ def doctor_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOpti
     _require(config, "repo_dir")
     assert config.project.repo_dir  # noqa: S101
     services = _services(factory, config) if factory is not None else doctor_services()
-    # Momentary non-blocking acquire and release (D-B): a free lock stays free, a held one refuses without blocking.
-    try:
-        with clone_lock(config.project.repo_dir, services.lock_dir):
-            # Intentionally empty: acquiring and releasing the lock is the whole check.
-            pass
-    except LockHeld as exc:
-        fail(f"doctor: another run holds the clone lock, no checks run ({exc})")
+    # Inspect the lock without acquiring it: never creates the lock file, and a concurrent `run` is never refused.
+    if lock_is_held(config.project.repo_dir, services.lock_dir):
+        fail("doctor: another run holds the clone lock, no checks run")
     check_ctx = doctor.CheckContext(config=config, config_path=Path(config_path), services=services, base=base)
     checks = doctor.run_checks(doctor.bind_context(check_ctx))
     typer.echo(doctor.format_report(checks))
