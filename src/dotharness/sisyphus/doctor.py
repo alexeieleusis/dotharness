@@ -605,6 +605,7 @@ def check_config_hygiene(ctx: CheckContext) -> list[Check]:
 _TOOLS = "Tools and environment"
 _BACKEND_NAME = "Agent backend executable"
 _LINEAR_KEY = "LINEAR_API_KEY"
+_GH_NAME = "gh executable"
 
 
 def backend_executable_check(backend: str | None, which: Callable[[str], str | None]) -> Check:
@@ -632,14 +633,14 @@ def git_gh_checks(no_code_host: bool, which: Callable[[str], str | None]) -> lis
         else Check(_TOOLS, "git executable", "fail", "git not found on PATH", "install git or add it to PATH")
     ]
     if no_code_host:
-        out.append(Check(_TOOLS, "gh executable", "pass", "no code host ([project] code_host = false)"))
+        out.append(Check(_TOOLS, _GH_NAME, "pass", "no code host ([project] code_host = false)"))
     elif which("gh"):
-        out.append(Check(_TOOLS, "gh executable", "pass", "gh found on PATH"))
+        out.append(Check(_TOOLS, _GH_NAME, "pass", "gh found on PATH"))
     else:
         out.append(
             Check(
                 _TOOLS,
-                "gh executable",
+                _GH_NAME,
                 "fail",
                 "gh not found on PATH",
                 "install the GitHub CLI (gh) or set [project] code_host = false in .sisyphus.toml",
