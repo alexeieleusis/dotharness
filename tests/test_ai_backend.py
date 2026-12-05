@@ -12,7 +12,7 @@ import pytest
 
 from dotharness import ai_backend, opencode_guards, subprocess_runner
 from dotharness.ai_backend import launch, select_backend
-from dotharness.backends.claude import ClaudeOptions, build_claude_command
+from dotharness.backends.claude import ClaudeBackend, ClaudeOptions, build_claude_command
 from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
 from dotharness.code_host.reference import identity_check
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
@@ -97,6 +97,19 @@ def test_argv_vibe_heal_claude() -> None:
         "claude", "--print", "P", "--output-format", "json", "--permission-mode", "acceptEdits",
         "--allowedTools", "Edit,Read",
     ]  # fmt: skip
+
+
+def test_argv_claude_model_is_adjacent_pair_and_last() -> None:
+    cmd = build_claude_command("P", allowed_tools="Read", model="X")
+    assert cmd[cmd.index("--model") + 1] == "X"
+    assert cmd[-2:] == ["--model", "X"]
+    assert ClaudeBackend().build_command("P", ClaudeOptions(model="X")) == ["claude", "-p", "P", "--model", "X"]
+
+
+@pytest.mark.parametrize("model", [None, ""])
+def test_argv_claude_falsy_model_adds_nothing(model: str | None) -> None:
+    assert build_claude_command("P", model=model) == ["claude", "-p", "P"]
+    assert ClaudeBackend().build_command("P", ClaudeOptions(model=model)) == ["claude", "-p", "P"]
 
 
 def test_argv_claude_defaults_carry_no_flags() -> None:
