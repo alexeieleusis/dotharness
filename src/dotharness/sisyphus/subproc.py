@@ -7,7 +7,6 @@ orchestrator and the pick clients use. Neither argv nor env is logged here. The 
 
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -86,15 +85,12 @@ async def run_git(
     runner: Callable[[Sequence[str], Path | None], Awaitable[CommandResult]],
     repo: Path,
     args: Sequence[str],
-    timeout: float,
 ) -> GitRun:
-    """Run ``git -C <repo> <args>`` through ``runner`` bounded to ``timeout`` and classify the outcome.
+    """Run ``git -C <repo> <args>`` through ``runner`` and classify the outcome.
 
-    The injected runner has no timeout parameter, so the bound is applied here; the real runner also kills on its own.
-    Callers decide what a ``failed`` exit means (some git exits, such as ``ls-remote --exit-code``'s 2, are answers).
+    The caller bounds the call (``async with asyncio.timeout(...)``) and maps the resulting ``TimeoutError`` to
+    ``GitRun("timed_out")``. Callers decide what a ``failed`` exit means (some git exits, such as
+    ``ls-remote --exit-code``'s 2, are answers).
     """
-    try:
-        result = await asyncio.wait_for(runner(["git", "-C", str(repo), *args], None), timeout=timeout)
-    except TimeoutError:
-        return GitRun("timed_out")
+    result = await runner(["git", "-C", str(repo), *args], None)
     return GitRun(classify_git(result), result)
