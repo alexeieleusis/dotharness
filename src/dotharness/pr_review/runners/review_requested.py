@@ -23,6 +23,7 @@ from dotharness.pr_review.runners.common import (
     FatalGitError,
     IdentifiedGitFailure,
     backend_env,
+    base_ref_resolves,
     build_conventions_review_prompt,
     build_early_comment_context,
     build_file_review_section,
@@ -256,9 +257,15 @@ async def _conventions_done(
         return True
     try:
         base_branch = await get_pr_base_branch(host, repo, pr_number)
-        docs = await discover_convention_docs(
-            str(config.repo.working_dir), base_branch, config.repo.extra_convention_docs
-        )
+        wdir = str(config.repo.working_dir)
+        docs = await discover_convention_docs(wdir, base_branch, config.repo.extra_convention_docs)
+        # discover_convention_docs returns [] for an unresolved base ref too; that is "unknown", not "no docs".
+        # The pass itself fetches before discovering, so leave it pending. max_chars is validated >= 1 at
+        # config load, so reduce_conventions can only empty a non-empty list for oversized docs (no requeue loop
+        # from a zero cap).
+        if not docs and not await base_ref_resolves(wdir, base_branch):
+            logger.debug("PR #%d: base ref %s not resolvable locally; conventions pass pending", pr_number, base_branch)
+            return False
     except FatalGitError:
         raise
     except Exception:

@@ -320,6 +320,11 @@ async def _resolve_base_ref(base_branch: str, cwd: str, env: dict) -> str | None
     return None
 
 
+async def base_ref_resolves(cwd: str, base_branch: str) -> bool:
+    """True when ``base_branch`` (or ``origin/<base_branch>``) resolves to a commit in the local clone."""
+    return await _resolve_base_ref(base_branch, cwd, os.environ.copy()) is not None
+
+
 async def _tree_entry(ref: str, path: str, cwd: str, env: dict) -> tuple[str, str, str] | None:
     """(mode, type, sha) of ``path`` in the tree of ``ref``, or None when absent."""
     out = await _git_out(["ls-tree", "-z", ref, "--", path], cwd, env)

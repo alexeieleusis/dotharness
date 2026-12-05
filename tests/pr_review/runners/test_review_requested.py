@@ -721,11 +721,26 @@ async def test_conventions_review_no_doc_no_call_no_marker_not_requeued(tmp_xdg,
         _full_run_mocks(skip_pr=True) as mocks,
         patch(f"{_RR}.has_conventions_review_comment", return_value=False),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
+        patch(f"{_RR}.base_ref_resolves", return_value=True),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     mocks.backend.return_value.run.assert_not_called()
     mocks.fetch_checkout.assert_not_called()
     assert mocks.host.writes == []
+
+
+async def test_conventions_unresolved_base_ref_stays_pending(tmp_xdg, tmp_path):
+    """Discovery returns [] for an unresolvable base ref; that is unknown, not "no docs", so the PR is still processed."""
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_RR}.discover_convention_docs", return_value=[]),
+        patch(f"{_RR}.base_ref_resolves", return_value=False),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    mocks.fetch_checkout.assert_called()
 
     # Still processed for other reasons (files/summary pending): the conventions pass adds no call.
     with (
