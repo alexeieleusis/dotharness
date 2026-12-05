@@ -90,6 +90,20 @@ def _update_state(repo_slug: str, filename: str, read_fn, mutate) -> dict:
         return current
 
 
+def _add_pr_to(list_key: str, pr_number: int):
+    """Mutator adding `pr_number` to the sorted PR list under `list_key`; reports no change if present."""
+
+    def mutate(current: dict) -> bool:
+        reviewed = set(current.get(list_key, []))
+        if pr_number in reviewed:
+            return False
+        reviewed.add(pr_number)
+        current[list_key] = sorted(reviewed)
+        return True
+
+    return mutate
+
+
 def write_vibe_heal_state(repo_slug: str, *, last_main_sha: str) -> None:
     def mutate(current: dict) -> bool:
         current["last_main_sha"] = last_main_sha
@@ -205,15 +219,7 @@ def get_design_reviewed_prs(repo_slug: str) -> set[int]:
 
 
 def add_design_reviewed_pr(repo_slug: str, pr_number: int) -> None:
-    def mutate(current: dict) -> bool:
-        design_reviewed = set(current.get("design_reviewed_prs", []))
-        if pr_number in design_reviewed:
-            return False
-        design_reviewed.add(pr_number)
-        current["design_reviewed_prs"] = sorted(design_reviewed)
-        return True
-
-    _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
+    _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("design_reviewed_prs", pr_number))
 
 
 def get_traceability_reviewed_prs(repo_slug: str) -> set[int]:
@@ -224,15 +230,9 @@ def get_traceability_reviewed_prs(repo_slug: str) -> set[int]:
 
 
 def add_traceability_reviewed_pr(repo_slug: str, pr_number: int) -> None:
-    def mutate(current: dict) -> bool:
-        traceability_reviewed = set(current.get("traceability_reviewed_prs", []))
-        if pr_number in traceability_reviewed:
-            return False
-        traceability_reviewed.add(pr_number)
-        current["traceability_reviewed_prs"] = sorted(traceability_reviewed)
-        return True
-
-    _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
+    _update_state(
+        repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("traceability_reviewed_prs", pr_number)
+    )
 
 
 def get_regret_reviewed_prs(repo_slug: str) -> set[int]:
@@ -243,15 +243,7 @@ def get_regret_reviewed_prs(repo_slug: str) -> set[int]:
 
 
 def add_regret_reviewed_pr(repo_slug: str, pr_number: int) -> None:
-    def mutate(current: dict) -> bool:
-        regret_reviewed = set(current.get("regret_reviewed_prs", []))
-        if pr_number in regret_reviewed:
-            return False
-        regret_reviewed.add(pr_number)
-        current["regret_reviewed_prs"] = sorted(regret_reviewed)
-        return True
-
-    _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
+    _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("regret_reviewed_prs", pr_number))
 
 
 def read_address_comments_state(repo_slug: str) -> dict:
