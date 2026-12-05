@@ -1,6 +1,6 @@
 # local-review
 
-`local-review` reviews the branch you have checked out in `repo.working_dir`, before you push or open a pull request. It does not use GitHub. The configured AI backend reviews each changed file, then writes one summary and one design review. All results go to Markdown files on disk. Nothing is posted anywhere.
+`local-review` reviews the branch you have checked out in `repo.working_dir`, before you push or open a pull request. It does not use GitHub. The configured AI backend reviews each changed file, then writes one summary, one design review and, when convention docs exist, one convention review. All results go to Markdown files on disk. Nothing is posted anywhere.
 
 The command has two phases. The review phase writes findings. The optional address phase (`--address`) then asks the backend to fix each open finding and to commit the fix on your branch. See [Address phase and finding curation](#address-phase-and-finding-curation).
 
@@ -35,14 +35,15 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
     - There are no uncommitted changes to tracked files. Untracked files are ignored. Uncommitted changes are not reviewed, so commit or stash them first.
     - The base ref resolves (see [Base ref and diff](#base-ref-and-diff)).
 4. If the branch has no commits beyond the base, it prints `Nothing to review: <branch> has no commits beyond <base ref>` and exits 0.
-5. Loads the prompt templates `local-review-file.md`, `local-review-summary.md`, `local-review-design.md` and `local-review-test-layers.md` from `harness.knowledge_dir/pr-review/`. It also loads the optional `harness.review_knowledge_file`, which is added to every prompt as an "Additional Review Guide" section.
+5. Loads the prompt templates `local-review-file.md`, `local-review-summary.md`, `local-review-design.md`, `local-review-test-layers.md` and `local-review-conventions.md` from `harness.knowledge_dir/pr-review/`. It also loads the optional `harness.review_knowledge_file`, which is added to every prompt as an "Additional Review Guide" section.
 6. For each changed file that is not yet `done`, builds a prompt from the file diff. If the file is new or the diff touches 75% or more of it, uses the whole file instead. The prompt also holds a description of the change (the branch commits) and any matching vibe-heal static-analysis context. It runs the backend once. The backend writes its findings to `files/<changed file path>.md`.
 7. Runs one summary pass, then one design pass, unless each is already `done`. The design pass gets the diffs of all changed files in one prompt. Just before the design pass, a test-layer pass runs as its own backend call (see [Test Layers](#test-layers-within-the-design-review)). The summary pass runs even if some file passes failed. It is then recorded as `failed`, so it runs again next time together with the failed files.
-8. After each pass, it rewrites `manifest.json`. After the last pass, it writes `index.md`.
-9. Checks, after every backend call, that the backend did not change the repository (see [Security](#security)).
-10. With `--address`, runs the address phase after the review phase (or instead of it, with `--skip-review`). See [Address phase and finding curation](#address-phase-and-finding-curation).
+8. Runs one convention pass after the design pass (see [Convention pass](#convention-pass)).
+9. After each pass, it rewrites `manifest.json`. After the last pass, it writes `index.md`.
+10. Checks, after every backend call, that the backend did not change the repository (see [Security](#security)).
+11. With `--address`, runs the address phase after the review phase (or instead of it, with `--skip-review`). See [Address phase and finding curation](#address-phase-and-finding-curation).
 
-The command prints the base ref and merge base, the head commit, the review directory, and the status of each pass (`per-file: N/M done`, `summary`, `design`). With `--address` it also prints the review directory it addresses, how many findings are open, and a one-line summary of the outcomes.
+The command prints the base ref and merge base, the head commit, the review directory, and the status of each pass (`per-file: N/M done`, `summary`, `design`, and `conventions` once it has run). With `--address` it also prints the review directory it addresses, how many findings are open, and a one-line summary of the outcomes.
 
 With `--skip-review`, the checks on the review prompt templates and the "nothing to review" check are skipped. Only the git checks, the output directory check, and the address template check apply.
 
@@ -83,8 +84,9 @@ The review directory contains:
 | `files/<changed file path>.md` | Findings for one changed file. The file reads `No P0/P1 findings.` when there are none. |
 | `summary.md` | Overall summary of the change. |
 | `design.md` | Design and architecture review of the whole change. |
+| `conventions.md` | Findings of the convention pass. Only written when the pass runs. |
 | `test-layers.md` | Transient. Written by the test-layer pass and deleted after its findings are merged into `design.md`. |
-| `manifest.json` | Base ref, merge base, head commit, and the status of each pass (`done` or `failed`). |
+| `manifest.json` | Base ref, merge base, head commit, and the status of each pass (`done` or `failed`). The `conventions` key exists only when the pass has run. |
 | `index.md` | Human-readable overview with links to the other files. |
 
 ## Test Layers within the design review
@@ -95,13 +97,24 @@ Local review also checks whether a test at a higher layer (component or integrat
 - The pass runs only when `[test_layer_review].enabled` is true (the default) and the changed files include both a test file and a non-test file. Otherwise there is no backend call.
 - It is best effort. A failed or timed-out test-layer call is logged and the design pass runs anyway. The pass has no entry of its own in `manifest.json`, so older manifests keep working, and it runs again only when the design pass runs again.
 
+## Convention pass
+
+After the design pass, one more backend call checks the change against the repository's own convention documents and looks for existing code the change should have reused. It uses `local-review-conventions.md`.
+
+- It is its own pass. It has its own manifest key (`conventions`), its own output file (`conventions.md`) and its own `done` or `failed` status. It is never merged into `design.md`. Its findings get `conventions-` IDs.
+- The convention docs are read from the merge base commit, never from your working tree, so a change in the branch cannot edit its own rules. The docs are `AGENTS.md` and the markdown files it links to (one level), or one fallback file when there is no `AGENTS.md`, plus the paths in `[repo].extra_convention_docs`. They are cut to fit `[convention_docs].max_chars`.
+- It runs only when `[convention_docs].enabled` is true (the default) and at least one convention doc is found. Otherwise there is no backend call and nothing is recorded in the manifest, so a doc added later is picked up on the next run.
+- A reuse finding must cite an existing path. A convention finding must quote the doc path and the matched rule text. A finding without its evidence is not written.
+- It is the only pass that may report P2 findings (a smaller deviation worth fixing). The file, design and test-layer passes still allow only P0 and P1 (the test-layer pass only P1). A P2 finding is stamped and addressed in the address phase exactly like a P0 or P1 finding.
+- A failed convention pass is recorded as `failed`, makes the run exit 1 (like the design pass), and runs again on the next run.
+
 ## Finding format
 
-Each finding is a block in a `files/*.md` file or in `design.md`. A block starts with a heading at column 0 and ends at the next column-0 `##` heading or at the end of the file:
+Each finding is a block in a `files/*.md` file, in `design.md` or in `conventions.md`. A block starts with a heading at column 0 and ends at the next column-0 `##` heading or at the end of the file:
 
 ```markdown
 ## Finding: <short title>
-- severity: P0 | P1
+- severity: P0 | P1 | P2 (P2 only in conventions.md)
 - file: <path relative to the repo root>
 - line: <number; 1 if unknown>
 - status: open
@@ -115,7 +128,7 @@ After the backend finishes, the tool adds one more line to each block:
 - id: <pass>-<8 hex>
 ```
 
-`<pass>` is `file` or `design`. The eight hex characters come from a hash of the block text, so the ID stays the same on later runs. The tool never changes an existing `id`. Summary files get no IDs.
+`<pass>` is `file`, `design` or `conventions`. The eight hex characters come from a hash of the block text, so the ID stays the same on later runs. The tool never changes an existing `id`. Summary files get no IDs.
 
 Status values:
 
@@ -133,7 +146,7 @@ You curate findings by editing the `status` line or by deleting the whole block.
 A pass is `done` only when both of these are true:
 
 - The backend exited 0 without timing out.
-- For the summary and design passes, the output file exists and is not empty.
+- For the summary, design and convention passes, the output file exists and is not empty.
 
 A file pass that exits 0 without writing a file is `done`, and the tool writes `No P0/P1 findings.` for it.
 
@@ -158,7 +171,9 @@ Only these `.harness.toml` fields affect this command. See [Configuration](../co
 | `[local_review].output_dir` | Default output root |
 | `harness.backend` | Which AI backend (`opencode`, `claude` or `pi`) runs the passes |
 | `harness.backend_timeout_seconds` | Timeout for each backend invocation |
-| `harness.knowledge_dir` | Must contain `pr-review/local-review-file.md`, `pr-review/local-review-summary.md`, `pr-review/local-review-design.md` and `pr-review/local-review-test-layers.md`. With `--address` it must also contain `pr-review/local-address-finding.md`. With `--skip-review` the review templates are not needed |
+| `harness.knowledge_dir` | Must contain `pr-review/local-review-file.md`, `pr-review/local-review-summary.md`, `pr-review/local-review-design.md`, `pr-review/local-review-test-layers.md` and `pr-review/local-review-conventions.md`. With `--address` it must also contain `pr-review/local-address-finding.md`. With `--skip-review` the review templates are not needed |
+| `[convention_docs].enabled` / `max_chars` | Turns the convention pass on or off (default on) and caps the size of the convention text |
+| `[repo].extra_convention_docs` | Extra convention doc paths for the convention pass |
 | `[test_layer_review].enabled` | Turns the test-layer pass on or off (default on). Off means no extra backend call |
 | `harness.review_knowledge_file` | Optional extra guidance added to every prompt, if the path exists |
 | `harness.path_prepend` / `harness.env` | Extra `PATH` entries and env vars for git and the backend |
@@ -176,6 +191,7 @@ Backend invocations per run:
 - One for the summary, if it is not `done`.
 - One for the test-layer pass, if the design review is not `done`, `[test_layer_review].enabled` is true, and the changes include both a test file and a non-test file.
 - One for the design review, if it is not `done`.
+- One for the convention pass, if it is not `done`, `[convention_docs].enabled` is true and a convention doc is found.
 
 With `--address`, add one backend call for each `open` finding. There are no other backend calls. A re-run for the same head commit only repeats failed passes. A file that keeps failing makes every re-run send that file again, plus the summary, which always re-runs after a file failure. With an expensive backend, a large change, and a file that keeps failing, this can approach twice the normal cost. Set `harness.backend_timeout_seconds` conservatively. Check `~/.local/share/dotharness/logs/local-review/` for timeout patterns.
 
@@ -247,7 +263,7 @@ The address phase acts only on findings with `status: open`. Before you run it, 
 
 To drop a finding, set `status: wontfix` or delete the whole block. Do not change the `id` line. A block with a missing or invalid field, or with no `id`, cannot be used. The tool counts it as unparseable, ignores it, and exits non-zero at the end.
 
-Findings are addressed in this order: the per-file findings, by file path and then by line, and then the design findings in file order.
+Findings are addressed in this order: the per-file findings, by file path and then by line, then the design findings in file order, then the convention findings.
 
 ### What happens for each finding
 

@@ -37,6 +37,7 @@ from dotharness.pr_review.runners.review_sections import (  # noqa: F401  (re-ex
     LinkedTicket,
     _build_pr_metadata_trailer,
     _build_prior_findings_section,
+    build_conventions_review_prompt,
     build_design_review_prompt,
     build_file_review_section,
     build_summary_prompt,
@@ -108,6 +109,7 @@ INLINE_REVIEW_MARKER = "<!-- dotharness-review-inline -->"
 DESIGN_REVIEW_MARKER = "<!-- dotharness-review-design -->"
 TRACEABILITY_REVIEW_MARKER = "<!-- dotharness-review-traceability -->"
 REGRET_REVIEW_MARKER = "<!-- dotharness-review-regret -->"
+CONVENTIONS_REVIEW_MARKER = "<!-- dotharness-review-conventions -->"
 
 # Every PR-level pass marker shares the `dotharness-review` prefix that
 # is_review_summary_comment's substring check looks for, so a comment carrying one of
@@ -119,6 +121,7 @@ _PR_LEVEL_PASS_MARKERS = (
     DESIGN_REVIEW_MARKER,
     TRACEABILITY_REVIEW_MARKER,
     REGRET_REVIEW_MARKER,
+    CONVENTIONS_REVIEW_MARKER,
 )
 
 # requirement-traceability-requirements.md §7.2/§11.2: the early-comment window is a
@@ -959,6 +962,21 @@ async def check_regret_review_comment_status(
     return await check_pr_level_pass_comment_status(host, repo, REGRET_REVIEW_MARKER, pr_number, current_user)
 
 
+async def has_conventions_review_comment(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool:
+    """True when the current user already posted this PR's conventions-review marker comment."""
+    return await has_pr_level_pass_comment(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
+
+
+async def check_conventions_review_comment_status(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool | None:
+    """Tri-state version of has_conventions_review_comment: None means the check itself was
+    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
+    return await check_pr_level_pass_comment_status(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
+
+
 async def get_pr_level_flagged_locations(
     host: CodeHost, repo: RepositoryRef, marker: str, pr_number: int, current_user: str
 ) -> list[tuple[str, int]]:
@@ -984,6 +1002,12 @@ async def get_design_review_flagged_locations(
     host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
 ) -> list[tuple[str, int]]:
     return await get_pr_level_flagged_locations(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
+
+
+async def get_conventions_review_flagged_locations(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> list[tuple[str, int]]:
+    return await get_pr_level_flagged_locations(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
 
 
 async def get_traceability_review_flagged_locations(

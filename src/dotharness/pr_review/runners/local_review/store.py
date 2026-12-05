@@ -31,6 +31,7 @@ MANIFEST_VERSION = 1
 INDEX_NAME = "index.md"
 SUMMARY_NAME = "summary.md"
 DESIGN_NAME = "design.md"
+CONVENTIONS_NAME = "conventions.md"
 FILES_DIR = "files"
 NO_FINDINGS_TEXT = "No P0/P1 findings.\n"
 STATUS_DONE = "done"
@@ -117,17 +118,17 @@ def _write_index(review_dir: Path, manifest: dict, files: Sequence[str]) -> None
         "",
         f"- [Summary]({SUMMARY_NAME}): {status(manifest.get('summary'))}",
         f"- [Design]({DESIGN_NAME}): {status(manifest.get('design'))}",
-        "",
-        "## Files",
-        "",
     ]
+    if "conventions" in manifest:
+        lines.append(f"- [Conventions]({CONVENTIONS_NAME}): {status(manifest.get('conventions'))}")
+    lines += ["", "## Files", ""]
     lines.extend(f"- [{f}]({FILES_DIR}/{f}.md): {status(manifest['files'].get(f))}" for f in files)
     atomic_write_text(review_dir / INDEX_NAME, "\n".join(lines) + "\n")
 
 
 def _count_resolved(review_dir: Path) -> dict[str, int]:
     counts = {"fixed": 0, "declined": 0}
-    paths = [*sorted((review_dir / FILES_DIR).rglob("*.md")), review_dir / DESIGN_NAME]
+    paths = [*sorted((review_dir / FILES_DIR).rglob("*.md")), review_dir / DESIGN_NAME, review_dir / CONVENTIONS_NAME]
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
@@ -144,7 +145,7 @@ def _seed_manifest(target: LocalReviewTarget, previous: dict | None) -> dict:
     manifest = _new_manifest(target)
     if previous is not None:
         manifest["files"] = {k: v for k, v in previous["files"].items() if isinstance(v, str)}
-        for key in ("summary", "design"):
+        for key in ("summary", "design", "conventions"):
             if isinstance(previous.get(key), str):
                 manifest[key] = previous[key]
     return manifest

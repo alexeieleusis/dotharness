@@ -152,6 +152,7 @@ def read_self_review_state(repo_slug: str) -> dict:
         "design_reviewed_prs": [],
         "traceability_reviewed_prs": [],
         "regret_reviewed_prs": [],
+        "conventions_reviewed_prs": [],
     }
     return _load_json_dict(_state_path(repo_slug, SELF_REVIEW_FILE), defaults)
 
@@ -181,7 +182,7 @@ def set_partial_reviewed_files(repo_slug: str, pr_number: int, files: list[str])
 
 def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
     """Drop reviewed_prs / partial_reviews / design_reviewed_prs / traceability_reviewed_prs /
-    regret_reviewed_prs entries for PRs that are no longer open, so self_review.json doesn't
+    regret_reviewed_prs / conventions_reviewed_prs entries for PRs that are no longer open, so self_review.json doesn't
     grow unboundedly as the user's own PRs get merged/closed over time. Returns the
     resulting state dict."""
     keep = {str(n) for n in open_pr_numbers}
@@ -192,18 +193,22 @@ def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
         design_reviewed_after = [n for n in current["design_reviewed_prs"] if str(n) in keep]
         traceability_reviewed_after = [n for n in current["traceability_reviewed_prs"] if str(n) in keep]
         regret_reviewed_after = [n for n in current["regret_reviewed_prs"] if str(n) in keep]
+        conventions_before = current.get("conventions_reviewed_prs", [])
+        conventions_reviewed_after = [n for n in conventions_before if str(n) in keep]
         changed = (
             reviewed_after != current["reviewed_prs"]
             or partial_after != current["partial_reviews"]
             or design_reviewed_after != current["design_reviewed_prs"]
             or traceability_reviewed_after != current["traceability_reviewed_prs"]
             or regret_reviewed_after != current["regret_reviewed_prs"]
+            or conventions_reviewed_after != conventions_before
         )
         current["reviewed_prs"] = reviewed_after
         current["partial_reviews"] = partial_after
         current["design_reviewed_prs"] = design_reviewed_after
         current["traceability_reviewed_prs"] = traceability_reviewed_after
         current["regret_reviewed_prs"] = regret_reviewed_after
+        current["conventions_reviewed_prs"] = conventions_reviewed_after
         return changed
 
     return _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
@@ -244,6 +249,18 @@ def get_regret_reviewed_prs(repo_slug: str) -> set[int]:
 
 def add_regret_reviewed_pr(repo_slug: str, pr_number: int) -> None:
     _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("regret_reviewed_prs", pr_number))
+
+
+def get_conventions_reviewed_prs(repo_slug: str) -> set[int]:
+    """Independent of every other pass's list by design: a convention-pass retry never forces,
+    or is forced by, any other pass's retry."""
+    return set(read_self_review_state(repo_slug).get("conventions_reviewed_prs", []))
+
+
+def add_conventions_reviewed_pr(repo_slug: str, pr_number: int) -> None:
+    _update_state(
+        repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("conventions_reviewed_prs", pr_number)
+    )
 
 
 def read_address_comments_state(repo_slug: str) -> dict:

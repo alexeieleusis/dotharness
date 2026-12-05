@@ -194,6 +194,32 @@ def build_design_review_prompt(
     )
 
 
+def build_conventions_review_prompt(
+    conventions_instructions: str,
+    convention_text: str,
+    diff_sections: str,
+    pr: ChangeRequest,
+    pr_number: int,
+    repo_name: str,
+    commit_sha: str,
+    pr_description: str | None,
+    vibe_heal_context: str | None,
+    prior_flagged_locations: list[tuple[str, int]],
+) -> str:
+    """Prompt for the conventions-review pass, in the shape of build_design_review_prompt.
+    convention_text is the (already size-reduced) output of the convention discovery step,
+    injected as the only source of rules. prior_flagged_locations is required for the same
+    reason as in the design pass: it lets a retry skip re-flagging inline findings."""
+    prior_findings_section = _build_prior_findings_section(prior_flagged_locations, "convention", "conventions-review")
+    return (
+        conventions_instructions
+        + f"\n\n## Repository Conventions\n{convention_text}"
+        + diff_sections
+        + prior_findings_section
+        + _build_pr_metadata_trailer(pr.url, pr_number, repo_name, commit_sha, pr_description, vibe_heal_context)
+    )
+
+
 _TEST_FILE_SEGMENTS = frozenset({"test", "tests"})
 _TEST_FILE_SUFFIXES = ("_test.py", ".test.ts", ".test.tsx", ".test.js", ".spec.ts", ".spec.js")
 _TEST_LAYER_NONE_SENTINEL = "NONE"

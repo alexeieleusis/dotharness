@@ -63,6 +63,7 @@ The effective token command is `host_token_cmd`, else the default of the selecte
 | `working_dir` | path | **required** | Local filesystem checkout of the repo. Loading fails with `ConfigError: repo.working_dir is required` if missing or empty. `~` is expanded. |
 | `opencode_dir` | path or unset | `None` | Optional directory passed to the `opencode` backend as `--dir` instead of the repo root. If set, it **must be inside `working_dir`**. The loader calls `opencode_dir.relative_to(working_dir)` and raises `ConfigError: repo.opencode_dir '<path>' must be inside repo.working_dir '<path>'` if `opencode_dir` is not a subpath. `~` is expanded before the check. |
 | `base_branch` | string or unset | unset | A short branch name such as `base_branch = "develop"`, not `origin/develop` or `refs/heads/develop`. A value starting with `origin/` or `refs/` is a `ConfigError`. An empty value is the same as unset. When unset, the resolution chain applies. This is **the configured base branch**: the branch the harness treats as trunk for its own clone, baseline and intake work. See [Base branch resolution](commands/review-prs.md#base-branch-resolution) for the chain. Per-tool knobs are separate: this key is read by `pr_review` only (see [Per-tool knobs](#base-branch-per-tool)). |
+| `extra_convention_docs` | list of strings | `[]` | Extra convention documents for the convention-doc pass, each a path relative to `working_dir`. Stored as given: not resolved, expanded or checked for existence at load time. A missing key and an empty list are the same and change nothing. A value that is not a list (including a bare string), or a list with a non-string element, raises `ConfigError` naming `repo.extra_convention_docs`. |
 
 <a id="base-branch-per-tool"></a>
 **`base_branch` is a per-tool knob.** `[repo].base_branch` is not shared with sisyphus or vibe_heal. See the [equivalence rule](commands/review-prs.md#base-branch-per-tool-knobs) in the `review-prs` page: for a repo used by several tools, set the same short name in each.
@@ -232,6 +233,21 @@ Optional. Used only by `pr_review run local-review`. All other commands ignore i
 ```toml
 [test_layer_review]
 # enabled = true
+```
+
+### `[convention_docs]`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | boolean | `true` | Turns the convention-doc pass on or off. Defaults to `true` when the section or key is absent. A non-boolean value raises `ConfigError`. |
+| `max_chars` | integer | `20000` | Cap on the total text injected across all convention docs, in characters (about 3000 tokens). It is not measured in bytes or tokens, and it is not per document. Must be a positive integer: a boolean, non-integer or value below 1 raises `ConfigError`. |
+
+An unknown key in `[convention_docs]` raises `ConfigError`. Extra doc paths are named under `[repo]` with `extra_convention_docs`.
+
+```toml
+[convention_docs]
+# enabled = true
+# max_chars = 20000
 ```
 
 ## Unsupported-capability policy

@@ -32,6 +32,7 @@ from dotharness.pr_review.runners.local_review.git import (
 )
 from dotharness.pr_review.runners.local_review.prompts import ADDRESS_TEMPLATE, build_address_prompt
 from dotharness.pr_review.runners.local_review.store import (
+    CONVENTIONS_NAME,
     DESIGN_NAME,
     MANIFEST_NAME,
     RESOLUTIONS_DIR,
@@ -172,6 +173,8 @@ def collect_findings(review_dir: Path) -> FindingCollection:
     ]
     if manifest.get("design") == STATUS_DONE:
         sources.append((review_dir / DESIGN_NAME, "design", False))
+    if manifest.get("conventions") == STATUS_DONE:
+        sources.append((review_dir / CONVENTIONS_NAME, "conventions", False))
     open_findings: list[AddressFinding] = []
     skipped = unparseable = 0
     for path, pass_name, by_line in sources:

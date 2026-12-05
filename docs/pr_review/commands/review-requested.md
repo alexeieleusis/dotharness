@@ -9,6 +9,8 @@ requirement-traceability review. An
 optional fifth PR-level pass — the regret review — runs on top of these when
 `[regret_review].enabled` is `true` (off by default). It re-checks old, ignored
 review comments on the PRs this command covers (see [State and idempotency](#state-and-idempotency)).
+A PR-level convention/reuse pass also runs by default (see below); set
+`[convention_docs].enabled = false` to turn it off.
 Run it whenever you want the bot/user account to handle pending review
 requests instead of scanning every open PR. Scanning every open PR is what
 `review-prs` is for.
@@ -58,7 +60,9 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
    `.../review-design.md`, and `.../review-traceability.md`. The runner
    reads the `.../review-regret.md` template separately, only when
    `[regret_review].enabled` is `true` and the regret pass actually runs for a
-   PR (see below). If configured, it also loads the optional
+   PR (see below). It likewise reads `.../review-conventions.md` only when
+   `[convention_docs].enabled` is `true` and a convention doc is found for the
+   PR. If configured, it also loads the optional
    `harness.review_knowledge_file`. It constructs a `Backend` for
    `harness.backend` (`opencode`, `claude` or `pi`).
 5. The runner records the repo's current commit (`git checkout --detach HEAD`)
@@ -66,10 +70,12 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
 6. For each candidate PR, in order:
     - The runner determines whether the file+summary part still has work to do
       (the "already approved / already reviewed" check below). It separately
-      checks whether the design pass, the traceability pass, and the regret
-      pass have each already posted their own marked comment. It includes
-      the regret pass in this check only when `[regret_review].enabled` is
-      `true`. If all the outstanding parts are
+      checks whether the design pass, the traceability pass, the regret
+      pass and the convention pass have each already posted their own marked
+      comment. It includes the regret pass in this check only when
+      `[regret_review].enabled` is `true`, and the convention pass only when
+      `[convention_docs].enabled` is `true`. For the convention pass, a PR whose
+      base branch has no convention doc also counts as done (see below). If all the outstanding parts are
       already done,
       the runner skips the PR entirely, without a checkout. If only some are
       outstanding, the runner still processes the PR, but runs only the
@@ -174,9 +180,25 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       judges every candidate `NO`, the runner posts nothing. The marker
       check stays false, and the pass re-runs with a fresh candidate search
       whenever this PR is next processed.
+    - **Convention pass:** When `[convention_docs].enabled` is `true` (the
+      default), the runner runs a PR-level convention/reuse pass after the
+      others. Before invoking the backend, it checks GitHub directly for an
+      existing `<!-- dotharness-review-conventions -->`-marked comment. This marker
+      is the pass's *only* idempotency signal: nothing is persisted. If found, the
+      pass is a noop. Otherwise the runner reads the repository's convention
+      docs from the PR's **base branch** (never the PR head or the working tree),
+      fits them to `[convention_docs].max_chars`, and invokes the backend once with
+      the `review-conventions.md` prompt (every changed file's diff plus the docs).
+      Per that prompt the backend posts inline findings and one PR-level comment
+      carrying the marker, and the runner re-verifies the marker afterwards. When
+      **no convention doc is found**, the pass makes no backend call and posts no
+      marker comment, and it counts as complete, so the PR is not reprocessed every
+      cycle on its account. A failure in this pass never stops the other passes,
+      and a failure in another pass does not stop this one. `review-prs` and
+      `focused-review` do not run it.
     - The runner never removes the current user as a requested reviewer, even
-      once every pass — file+summary, design, traceability, and regret when
-      enabled — has succeeded. This runner only posts automated findings. Concluding a review is the job of
+      once every pass — file+summary, design, traceability, and regret and
+      conventions when enabled — has succeeded. This runner only posts automated findings. Concluding a review is the job of
       the separate, opt-in [`auto-approve`](auto-approve.md) command. The
       human still reviews and approves the PR themselves, which is what
       actually clears the review request on GitHub. If any pass submits a
@@ -211,10 +233,13 @@ Only these `.harness.toml` fields affect this runner (full schema in
 | `harness.backend` | Which AI backend (`opencode`/`claude`/`pi`) runs the reviews |
 | `harness.backend_timeout_seconds` | Per-invocation timeout for each backend call (per file, for the summary, and for the design/traceability passes when they have not already succeeded) |
 | `harness.host_token_cmd` | Command used to fetch the `GITHUB_TOKEN` passed to host calls and the backend. `gh_token_cmd` was removed; a config that still has it fails to load |
-| `harness.knowledge_dir` | Where `pr-review/review-file.md`, `pr-review/review-summary.md`, `pr-review/review-design.md`, `pr-review/review-traceability.md`, and — only when `[test_layer_review].enabled` is `true` — `pr-review/review-test-layers.md`, and — only when `[regret_review].enabled` is `true` — `pr-review/review-regret.md` prompt templates live |
+| `harness.knowledge_dir` | Where `pr-review/review-file.md`, `pr-review/review-summary.md`, `pr-review/review-design.md`, `pr-review/review-traceability.md`, and — only when `[test_layer_review].enabled` is `true` — `pr-review/review-test-layers.md`, and — only when `[regret_review].enabled` is `true` — `pr-review/review-regret.md`, and — only when `[convention_docs].enabled` is `true` and a convention doc is found — `pr-review/review-conventions.md` prompt templates live |
 | `harness.path_prepend` | Extra `PATH` entries for subprocesses (git/gh/backend) |
 | `harness.env` | Extra environment variables merged into the subprocess/backend env |
 | `[test_layer_review].enabled` | Turns the test-layer pass inside the design step on or off (default `true`). Off means no test-layer backend call. See [configuration](../configuration.md#test_layer_review) |
+| `[convention_docs].enabled` | Turns the convention pass on or off (default `true`). Off means no convention marker check, discovery, backend call or `review-conventions.md` read. See [configuration](../configuration.md#convention_docs) |
+| `[convention_docs].max_chars` | Size cap the convention docs are reduced to before they go into the prompt (default `20000`) |
+| `repo.extra_convention_docs` | Extra repo-relative convention doc paths read from the base branch alongside `AGENTS.md` and its links |
 | `harness.review_knowledge_file` | Optional extra instructions appended to the file, summary, design, and traceability prompts, and — only when `[regret_review].enabled` is `true` — to the regret-judgment prompt |
 | `repo.name` | GitHub repo slug used for all code-host calls |
 | `repo.working_dir` | Local git checkout where the runner detaches, fetches, and checks out branches. Its resolved path is also the basis of the lock key (see [Shared behavior](index.md#shared-behavior)) |
@@ -264,8 +289,14 @@ duplicate work using live signals read from GitHub on every run:
    judges every candidate `NO`, the runner posts nothing. The marker then stays
    absent, and the pass simply re-runs, with a fresh candidate search,
    whenever this PR is next processed.
-6. It never removes itself as a requested reviewer, even once every part
-   above (1)-(5) has succeeded. The human still reviews and approves the PR
+6. When `[convention_docs].enabled` is `true` (the default), it skips the
+   convention pass, independently of (1)-(5), if the current user already
+   posted a comment containing `<!-- dotharness-review-conventions -->`. This
+   marker is the pass's *only* idempotency signal; nothing is added to
+   `state.py` for it. When the base branch has no convention doc, the runner posts
+   no marker and treats the pass as complete, so it does not keep the PR queued.
+7. It never removes itself as a requested reviewer, even once every part
+   above (1)-(6) has succeeded. The human still reviews and approves the PR
    themselves, and that (or GitHub's own bookkeeping around a submitted
    review) is what actually clears the request. If a pass submits a formal
    review as a side effect, or races a concurrent runner that does (for
@@ -277,10 +308,10 @@ duplicate work using live signals read from GitHub on every run:
 
 Because the PR only leaves the `user-review-requested:@me` search once
 the human submits their own review, this runner keeps reprocessing a PR every
-run until (1)-(5) are all satisfied. There is no SHA comparison. Pushing new commits, or manually
+run until (1)-(6) are all satisfied. There is no SHA comparison. Pushing new commits, or manually
 re-requesting review, resets nothing extra. GitHub re-requests review
 automatically when new commits are pushed, depending on branch protection
-settings. What keeps this idempotent either way is (1)-(5) reading live
+settings. What keeps this idempotent either way is (1)-(6) reading live
 GitHub state on every run.
 
 ## Notes
@@ -321,3 +352,8 @@ GitHub state on every run.
   fetch cost is bounded by `[regret_review].max_diff_lines` before any blame
   work. The whole per-PR sequence of `git`/`gh` calls is additionally capped
   by `[regret_review].regret_review_timeout`.
+- The convention pass's cost: at most one extra backend invocation per PR, and
+  none when no convention doc exists on the base branch (the discovery is a
+  file-only read of the base branch's git tree, with no backend call and no host
+  call beyond the base-branch lookup). It persists no state. If the backend exits 0
+  without posting the marker, the pass is retried the next time the PR is processed.
