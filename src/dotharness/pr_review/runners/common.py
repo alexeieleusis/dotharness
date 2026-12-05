@@ -424,11 +424,9 @@ _MD_FENCE_RE = re.compile(r"^[ \t]{0,3}(```|~~~)")
 _CONVENTION_DROP_ORDER: tuple[ConventionCategory, ...] = ("extra", "fallback", "linked")
 
 
-def _reduce_to_touched_sections(text: str, touched: Sequence[str]) -> str:
-    """The heading lines of ``text`` plus every section (heading and body, subsections included) containing a
-    non-empty ``touched`` string. Lines inside code fences are never headings. Only removes text."""
-    lines = text.splitlines(keepends=True)
-    levels: list[int | None] = []  # heading level per line, None for body lines
+def _heading_levels(lines: Sequence[str]) -> list[int | None]:
+    """Heading level per line, None for body lines; lines inside code fences are never headings."""
+    levels: list[int | None] = []
     fence: str | None = None
     for line in lines:
         fence_match = _MD_FENCE_RE.match(line)
@@ -438,20 +436,33 @@ def _reduce_to_touched_sections(text: str, touched: Sequence[str]) -> str:
             continue
         heading = None if fence else _MD_HEADING_RE.match(line)
         levels.append(len(heading.group(1)) if heading else None)
-    needles = [t for t in touched if t]
-    keep = [level is not None for level in levels]
+    return levels
+
+
+def _section_spans(levels: Sequence[int | None]) -> list[tuple[int, int]]:
+    """Section spans as (start, end), end exclusive; the preamble is span (0, first heading)."""
+    count = len(levels)
     heading_idx = [i for i, level in enumerate(levels) if level is not None]
-    # Section spans: (start, end) with end exclusive; the preamble is span (0, first heading).
     spans: list[tuple[int, int]] = []
     if heading_idx and heading_idx[0] > 0:
         spans.append((0, heading_idx[0]))
     elif not heading_idx:
-        spans.append((0, len(lines)))
+        spans.append((0, count))
     for start in heading_idx:
         level = levels[start]
-        end = next((j for j in range(start + 1, len(lines)) if (levels[j] or 7) <= (level or 0)), len(lines))
+        end = next((j for j in range(start + 1, count) if (levels[j] or 7) <= (level or 0)), count)
         spans.append((start, end))
-    for start, end in spans:
+    return spans
+
+
+def _reduce_to_touched_sections(text: str, touched: Sequence[str]) -> str:
+    """The heading lines of ``text`` plus every section (heading and body, subsections included) containing a
+    non-empty ``touched`` string. Lines inside code fences are never headings. Only removes text."""
+    lines = text.splitlines(keepends=True)
+    levels = _heading_levels(lines)
+    needles = [t for t in touched if t]
+    keep = [level is not None for level in levels]
+    for start, end in _section_spans(levels):
         if any(n in "".join(lines[start:end]) for n in needles):
             keep[start:end] = [True] * (end - start)
     return "".join(line for line, k in zip(lines, keep, strict=True) if k)
