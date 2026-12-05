@@ -1,0 +1,90 @@
+"""Per-phase backend resolution shared by every tool that lets a phase pick its own backend and model.
+
+``resolve_phase`` is a pure function: it reads nothing but its arguments and ``backends.names()``, raises
+``ValueError`` on bad config (each tool wraps that in its own ``ConfigError``) and has no per-backend branch.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from dotharness.backends import BackendName, describe_names, names
+
+PhaseSource = Literal["phase", "tool-level", "tool default"]
+
+_ENTRY_KEYS = ("backend", "model")
+
+
+@dataclass(frozen=True)
+class PhaseResolution:
+    """The backend, model and origin chosen for one phase. Also the phase record each tool reports."""
+
+    phase: str
+    backend: BackendName
+    model: str | None
+    source: PhaseSource
+
+
+def _check_backend(value: object, where: str) -> BackendName:
+    if not isinstance(value, str) or value not in names():
+        msg = f"{where}: unknown backend {value!r}; expected {describe_names()}"
+        raise ValueError(msg)
+    return BackendName(value)
+
+
+def _check_entry(entry: object, section: str, key: str) -> None:
+    where = f"[{section}.{key}]"
+    if not isinstance(entry, Mapping):
+        msg = f"{where}: expected a table with {' and '.join(_ENTRY_KEYS)}, got {entry!r}"
+        raise ValueError(msg)  # noqa: TRY004
+    extra = sorted(k for k in entry if k not in _ENTRY_KEYS)
+    if extra:
+        msg = f"{where}: unknown setting(s) {', '.join(map(repr, extra))}; allowed: {', '.join(_ENTRY_KEYS)}"
+        raise ValueError(msg)
+    if "backend" in entry:
+        _check_backend(entry["backend"], f"{where} backend")
+    if "model" in entry:
+        model = entry["model"]
+        if not isinstance(model, str):
+            msg = f"{where}: model must be a non-empty string, got {model!r}"
+            raise ValueError(msg)
+        if model == "":
+            msg = f"{where}: model must not be empty"
+            raise ValueError(msg)
+
+
+def resolve_phase(
+    phases: Mapping[str, Mapping[str, Any]],
+    phase: str,
+    tool_backend: str | None,
+    default_backend: str,
+    valid_phases: Sequence[str],
+    section: str,
+) -> PhaseResolution:
+    """Resolve ``phase`` to a backend, model and source.
+
+    Precedence for the backend: the phase entry's ``backend``, then ``tool_backend``, then ``default_backend``. The
+    model is the phase entry's ``model`` or ``None``. ``section`` (for example ``"agent.phases"``) names the config
+    table in error messages. Raises ``ValueError`` for an unknown key anywhere in ``phases``, an unknown ``phase``,
+    an unknown backend name at any level, or an empty or non-string model.
+    """
+    valid = tuple(valid_phases)
+    for key in phases:
+        if key not in valid:
+            msg = f"[{section}]: unknown phase {key!r}; valid phases: {', '.join(valid)}"
+            raise ValueError(msg)
+    if phase not in valid:
+        msg = f"[{section}]: unknown phase {phase!r}; valid phases: {', '.join(valid)}"
+        raise ValueError(msg)
+    for key, entry in phases.items():
+        _check_entry(entry, section, key)
+    tool_level = None if tool_backend is None else _check_backend(tool_backend, f"[{section}] tool-level backend")
+    default = _check_backend(default_backend, f"[{section}] default backend")
+
+    entry = phases.get(phase, {})
+    model = entry.get("model")
+    if "backend" in entry:
+        return PhaseResolution(phase, _check_backend(entry["backend"], f"[{section}.{phase}] backend"), model, "phase")
+    if tool_level is not None:
+        return PhaseResolution(phase, tool_level, model, "tool-level")
+    return PhaseResolution(phase, default, model, "tool default")
