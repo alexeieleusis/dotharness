@@ -297,7 +297,8 @@ async def _git(
     if run.outcome == "not_found":
         raise _GitFailure(_fail(name, _GIT_NOT_FOUND, _INSTALL_GIT_HINT))
     res = run.result
-    assert res is not None  # noqa: S101 - only a timeout leaves it unset, handled above
+    # only a timeout leaves it unset, handled above
+    assert res is not None  # noqa: S101
     if run.outcome == "failed" and not allow_nonzero:
         raise _GitFailure(
             _fail(
@@ -801,7 +802,8 @@ def _unquerable(name: str, run: GitRun) -> Check:
     elif run.outcome == "not_found":
         cause = _GIT_NOT_FOUND
     else:
-        assert res is not None  # noqa: S101 - only a timeout leaves it unset
+        # only a timeout leaves it unset
+        assert res is not None  # noqa: S101
         cause = f"{_classify_remote_failure(res.stderr)} problem, exit {res.returncode}; see {_REMOTE_NAME}"
     return _git_host(name, "warn", f"could not query origin: {cause}")
 
@@ -817,7 +819,8 @@ async def remote_reachable_check(runner: SubprocessRunner, repo_dir: str | None)
     if run.outcome == "not_found":
         return _git_host(_REMOTE_NAME, "fail", _GIT_NOT_FOUND, _INSTALL_GIT_HINT)
     res = run.result
-    assert res is not None  # noqa: S101 - only a timeout leaves it unset
+    # only a timeout leaves it unset
+    assert res is not None  # noqa: S101
     if res.returncode in (0, _EXIT_NO_MATCH):
         return _git_host(_REMOTE_NAME, "pass", "origin answered")
     kind = _classify_remote_failure(res.stderr)
