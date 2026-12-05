@@ -77,6 +77,12 @@ class LayerReviewConfig:
 
 
 @dataclass
+class ConventionDocsConfig:
+    enabled: bool = True
+    max_chars: int = 20000  # cap on total injected text across all docs, in characters
+
+
+@dataclass
 class AutoApproveConfig:
     enabled: bool = False
     viewed_max_lines: int = 75
@@ -110,6 +116,7 @@ class RepoConfig:
     opencode_dir: Path | None = None
     name_provided: bool = True
     base_branch: str | None = None  # short name (`develop`, not `origin/develop`); None = auto-detect
+    extra_convention_docs: list[str] = field(default_factory=list)  # paths relative to working_dir
 
 
 @dataclass
@@ -134,6 +141,7 @@ class HarnessConfig:
     address_comments: AddressCommentsConfig = field(default_factory=AddressCommentsConfig)
     regret_review: RegretReviewConfig = field(default_factory=RegretReviewConfig)
     test_layer_review: LayerReviewConfig = field(default_factory=LayerReviewConfig)
+    convention_docs: ConventionDocsConfig = field(default_factory=ConventionDocsConfig)
     local_review: LocalReviewConfig = field(default_factory=LocalReviewConfig)
     auto_approve: AutoApproveConfig = field(default_factory=AutoApproveConfig)
     ci_fix: CiFixConfig = field(default_factory=CiFixConfig)
@@ -217,6 +225,15 @@ def _parse_base_branch(value: object) -> str | None:
     return name
 
 
+def _parse_extra_convention_docs(value: object) -> list[str]:
+    if not isinstance(value, list):
+        raise ConfigError(f"repo.extra_convention_docs must be a list of strings, got {value!r}")  # noqa: TRY003
+    for item in value:
+        if not isinstance(item, str):
+            raise ConfigError(f"repo.extra_convention_docs entries must be strings, got {item!r}")  # noqa: TRY003
+    return list(value)
+
+
 def _parse_repo(r: dict, *, require_repo_name: bool) -> RepoConfig:
     if require_repo_name and not r.get("name"):
         raise ConfigError("repo.name is required")  # noqa: TRY003
@@ -242,6 +259,7 @@ def _parse_repo(r: dict, *, require_repo_name: bool) -> RepoConfig:
         opencode_dir=opencode_dir,
         name_provided=bool(r.get("name")),
         base_branch=_parse_base_branch(r.get("base_branch")),
+        extra_convention_docs=_parse_extra_convention_docs(r.get("extra_convention_docs", [])),
     )
 
 
@@ -321,6 +339,18 @@ def _parse_test_layer_review(section: dict) -> LayerReviewConfig:
             bool_keys=("enabled",),
             int_keys=(),
             defaults=LayerReviewConfig(),
+        )
+    )
+
+
+def _parse_convention_docs(section: dict) -> ConventionDocsConfig:
+    return ConventionDocsConfig(
+        **_parse_strict_section(
+            "convention_docs",
+            section,
+            bool_keys=("enabled",),
+            int_keys=("max_chars",),
+            defaults=ConventionDocsConfig(),
         )
     )
 
@@ -428,6 +458,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
     address_comments = _parse_address_comments(data.get("address_comments", {}))
     regret_review = _parse_regret_review(data.get("regret_review", {}))
     test_layer_review = _parse_test_layer_review(data.get("test_layer_review", {}))
+    convention_docs = _parse_convention_docs(data.get("convention_docs", {}))
     auto_approve = _parse_auto_approve(data.get("auto_approve", {}))
     ci_fix = _parse_ci_fix(data.get("ci_fix", {}))
     merge = _parse_merge(data.get("merge", {}))
@@ -441,6 +472,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         address_comments=address_comments,
         regret_review=regret_review,
         test_layer_review=test_layer_review,
+        convention_docs=convention_docs,
         local_review=local_review,
         auto_approve=auto_approve,
         ci_fix=ci_fix,

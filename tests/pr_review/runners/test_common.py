@@ -1,22 +1,31 @@
 import os
 import subprocess
 import time
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from dotharness.code_host import ConfigurationError, RepositoryRef
+from dotharness.code_host import CodeHostError, ConfigurationError, RepositoryRef
 from dotharness.code_host.testing import InMemoryCodeHost
+from dotharness.pr_review.runners import common
 from dotharness.pr_review.runners.common import (
+    CONVENTIONS_REVIEW_MARKER,
     FatalGitError,
+    build_conventions_review_prompt,
+    check_conventions_review_comment_status,
+    get_conventions_review_flagged_locations,
     git_detach_and_record,
     git_fetch_and_checkout,
     git_restore,
+    has_conventions_review_comment,
+    is_review_summary_comment,
     local_identity_check,
     repo_identity_check,
     run_cmd,
 )
 from dotharness.repo_guard import RepoIdentityError
+from tests.pr_review.runners.approve_support import ME, REPO, make_host, put_comment, seed_pr
 
 
 async def _run(cmd, tmp_path, **kw):
@@ -514,3 +523,73 @@ async def test_git_clean_if_dirty_never_calls_reset(tmp_path):
     ):
         await git_fetch_and_checkout("b", str(tmp_path), {})
     assert "reset" not in seen
+
+
+# --- conventions review pass: marker, helpers, prompt builder ---
+
+
+def test_conventions_marker_is_pr_level_and_not_a_summary_comment():
+    assert CONVENTIONS_REVIEW_MARKER == "<!-- dotharness-review-conventions -->"
+    assert CONVENTIONS_REVIEW_MARKER in common._PR_LEVEL_PASS_MARKERS
+    assert not is_review_summary_comment(f"No issues.\n{CONVENTIONS_REVIEW_MARKER}")
+    assert is_review_summary_comment("dotharness-review")
+
+
+async def test_conventions_helpers_delegate_with_the_marker():
+    host, repo = MagicMock(), RepositoryRef("acme/app")
+    with patch.object(common, "has_pr_level_pass_comment", AsyncMock(return_value=True)) as has:
+        assert await has_conventions_review_comment(host, repo, 5, "bot") is True
+    has.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
+    for value in (True, False, None):
+        with patch.object(common, "check_pr_level_pass_comment_status", AsyncMock(return_value=value)) as check:
+            assert await check_conventions_review_comment_status(host, repo, 5, "bot") is value
+        check.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
+    with patch.object(common, "get_pr_level_flagged_locations", AsyncMock(return_value=[("a.py", 1)])) as flagged:
+        assert await get_conventions_review_flagged_locations(host, repo, 5, "bot") == [("a.py", 1)]
+    flagged.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
+
+
+async def test_conventions_comment_helpers_against_in_memory_host():
+    host = make_host()
+    seed_pr(host, 5)
+    cur = host.code_host()
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    assert await has_conventions_review_comment(cur, REPO, 5, ME) is False
+    assert await check_conventions_review_comment_status(cur, REPO, 5, ME) is False
+    put_comment(host, "someone", f"x {CONVENTIONS_REVIEW_MARKER}", t0, 5)
+    put_comment(host, ME, "dotharness-review plain", t0, 5)
+    assert await has_conventions_review_comment(cur, REPO, 5, ME) is False
+    put_comment(host, ME, f"No issues. {CONVENTIONS_REVIEW_MARKER}", t0, 5)
+    assert await has_conventions_review_comment(cur, REPO, 5, ME) is True
+    assert await check_conventions_review_comment_status(cur, REPO, 5, ME) is True
+    host.fail_next("Discussion.comments", CodeHostError("boom"))
+    assert await check_conventions_review_comment_status(cur, REPO, 5, ME) is None
+
+
+def _conv_prompt(prior):
+    pr = MagicMock(url="https://example/pr/7")
+    return build_conventions_review_prompt(
+        "INSTR", "RULES TEXT", "\n\n## File: a.py\ndiff", pr, 7, "acme/app", "abc", "DESC", "SONAR", prior
+    )
+
+
+def test_conventions_prompt_sections_in_order():
+    out = _conv_prompt([("a.py", 3)])
+    parts = [
+        "INSTR",
+        "## Repository Conventions\nRULES TEXT",
+        "## File: a.py",
+        "## Already-flagged convention findings",
+        "inline conventions-review comment",
+        "- a.py:3",
+        "PR URL: https://example/pr/7",
+        "Commit: abc",
+        "DESC",
+        "## Static Analysis\nSONAR",
+    ]
+    positions = [out.index(p) for p in parts]
+    assert positions == sorted(positions)
+
+
+def test_conventions_prompt_without_prior_findings_has_no_already_flagged_section():
+    assert "Already-flagged" not in _conv_prompt([])

@@ -17,6 +17,7 @@ ACTION_PROMPTS = (
     "review-summary.md",
     "review-file.md",
     "review-design.md",
+    "review-conventions.md",
     "review-traceability.md",
     "focused-review.md",
     "address-comment.md",
@@ -25,6 +26,7 @@ PROHIBITION_PROMPTS = (
     "local-review-file.md",
     "local-review-design.md",
     "local-review-summary.md",
+    "local-review-conventions.md",
     "local-address-finding.md",
     "review-regret.md",
 )

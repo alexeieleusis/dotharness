@@ -15,6 +15,7 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.conventions import load_convention_text
 from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     build_agent_base_env,
@@ -43,6 +44,7 @@ from dotharness.pr_review.runners.local_review.git import (
 )
 from dotharness.pr_review.runners.local_review.prompts import (
     ADDRESS_TEMPLATE,
+    CONVENTIONS_TEMPLATE,
     DESIGN_TEMPLATE,
     FILE_TEMPLATE,
     REVIEW_TEMPLATES,
@@ -50,12 +52,14 @@ from dotharness.pr_review.runners.local_review.prompts import (
     TEST_LAYERS_TEMPLATE,
     build_change_context,
     build_change_description,
+    build_conventions_prompt,
     build_design_prompt,
     build_file_prompt,
     build_summary_prompt,
     build_test_layers_prompt,
 )
 from dotharness.pr_review.runners.local_review.store import (
+    CONVENTIONS_NAME,
     DESIGN_NAME,
     NO_FINDINGS_TEXT,
     STATUS_DONE,
@@ -216,6 +220,13 @@ class _ReviewPasses:
             if config.test_layer_review.enabled
             else None
         )
+        self.conventions_instr = (
+            render_prompt((knowledge / CONVENTIONS_TEMPLATE).read_text(encoding="utf-8"), prompt_variables)
+            if config.convention_docs.enabled
+            else None
+        )
+        self.convention_max_chars = config.convention_docs.max_chars
+        self.extra_convention_docs = list(config.repo.extra_convention_docs)
         self.context = build_change_context(config.repo.name, self.wdir, target, description)
         self.vibe = get_vibe_heal_context(config.repo.subdirs, self.wdir_s, target.branch) or None
         self.result = ReviewResult(review_dir=review_dir, manifest=manifest)
@@ -360,6 +371,36 @@ class _ReviewPasses:
         )
         if test_layers_out:
             test_layers_out.unlink(missing_ok=True)
+        await self.run_conventions_pass(files_all_done)
+
+    async def run_conventions_pass(self, files_all_done: bool) -> None:
+        """Own manifest entry (`conventions`) and output file; never merged into the design output.
+
+        Skipped when `[convention_docs].enabled` is false. A `done` entry is skipped as usual. Otherwise
+        the convention docs are read from the merge base (never the working tree); with none found there
+        is no backend call and nothing is recorded, so a doc added later is picked up on the next run.
+        A failed pass is recorded `failed`, fails the run (like design) and re-runs next time.
+        """
+        if self.conventions_instr is None or self.guard_errors:
+            return
+        convention_text = ""
+        if self.manifest.get("conventions") != STATUS_DONE:
+            text = await load_convention_text(
+                self.wdir_s, self.target.base_sha, self.extra_convention_docs, self.convention_max_chars, self.files
+            )
+            if text is None:
+                logger.info("local-review conventions skipped: no convention doc found on the base")
+                return
+            convention_text = text
+        instructions = self.conventions_instr
+
+        async def build_conventions(out: Path) -> str:
+            sections = "".join([await self.section_for(f) for f in self.files])
+            return build_conventions_prompt(
+                instructions, out, convention_text, sections, self.context, self.extra_knowledge, self.vibe
+            )
+
+        await self.single_pass("conventions", CONVENTIONS_NAME, build_conventions, "conventions", files_all_done)
 
 
 async def run(
@@ -428,7 +469,9 @@ def _pass_lines(result: ReviewResult) -> list[str]:
     manifest = result.manifest
     statuses = list(manifest.get("files", {}).values())
     lines = [f"per-file: {sum(1 for st in statuses if st == STATUS_DONE)}/{len(statuses)} done"]
-    for name in ("summary", "design"):
+    for name in ("summary", "design", "conventions"):
+        if name == "conventions" and name not in manifest:
+            continue
         lines.append(f"{name}: {manifest.get(name, 'not run')}")
     return lines
 

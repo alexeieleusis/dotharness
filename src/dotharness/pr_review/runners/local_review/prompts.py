@@ -17,7 +17,8 @@ FILE_TEMPLATE = "local-review-file.md"
 SUMMARY_TEMPLATE = "local-review-summary.md"
 DESIGN_TEMPLATE = "local-review-design.md"
 TEST_LAYERS_TEMPLATE = "local-review-test-layers.md"
-REVIEW_TEMPLATES = (FILE_TEMPLATE, SUMMARY_TEMPLATE, DESIGN_TEMPLATE, TEST_LAYERS_TEMPLATE)
+CONVENTIONS_TEMPLATE = "local-review-conventions.md"
+REVIEW_TEMPLATES = (FILE_TEMPLATE, SUMMARY_TEMPLATE, DESIGN_TEMPLATE, TEST_LAYERS_TEMPLATE, CONVENTIONS_TEMPLATE)
 ADDRESS_TEMPLATE = "local-address-finding.md"
 ADDRESS_HEADING = "**Finding to address**"
 MAX_DIFF_CHARS = 40_000
@@ -149,6 +150,26 @@ def build_test_layers_prompt(
     """Test-layer pass (runs before the design pass); same shape as `build_design_prompt`."""
     return build_design_prompt(
         instructions, output_file, diff_sections, change_context, extra_knowledge, vibe_heal_context
+    )
+
+
+def build_conventions_prompt(
+    instructions: str,
+    output_file: Path,
+    convention_text: str,
+    diff_sections: str,
+    change_context: str,
+    extra_knowledge: str | None = None,
+    vibe_heal_context: str | None = None,
+) -> str:
+    """Convention pass: like `build_design_prompt`, plus the base-branch rules under `## Repository Conventions`."""
+    return (
+        _with_output_path(instructions, output_file)
+        + _guide(extra_knowledge)
+        + f"\n\n## Repository Conventions\n\n{convention_text}"
+        + diff_sections
+        + change_context
+        + _static(vibe_heal_context)
     )
 
 
