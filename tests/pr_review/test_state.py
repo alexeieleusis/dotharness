@@ -297,6 +297,7 @@ def _lr_config(tmp_path: Path, repo: Path, extra: str = "") -> Path:
         "local-review-summary.md",
         "local-review-design.md",
         "local-review-test-layers.md",
+        "local-review-conventions.md",
     ):
         (kd / "pr-review" / name).write_text("T {OUTPUT_FILE}", encoding="utf-8")
     cfg = tmp_path / "lr.toml"

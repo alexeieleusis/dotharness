@@ -26,6 +26,7 @@ PROHIBITION_PROMPTS = (
     "local-review-file.md",
     "local-review-design.md",
     "local-review-summary.md",
+    "local-review-conventions.md",
     "local-address-finding.md",
     "review-regret.md",
 )

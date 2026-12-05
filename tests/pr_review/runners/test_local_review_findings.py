@@ -141,3 +141,61 @@ def test_id_insert_position_after_metadata():
     assert _id_insert_position(lines, 0, len(lines)) == 3
     lines = ["## Finding: t", "", "- severity: P0", "body"]
     assert _id_insert_position(lines, 0, len(lines)) == 3
+
+
+P2_BLOCK = GOOD.replace("severity: P0", "severity: P2")
+
+
+def test_severities_include_p2_and_p2_block_is_valid_and_stamped() -> None:
+    assert findings.VALID_SEVERITIES == ("P0", "P1", "P2")
+    (blk,) = parse_findings(P2_BLOCK)
+    assert blk.valid
+    res = stamp_findings(P2_BLOCK, "conventions")
+    assert (res.stamped, res.unparseable) == (1, 0)
+    assert "- id: conventions-" in res.text
+
+
+def test_p3_block_stays_malformed_and_unstamped() -> None:
+    (blk,) = parse_findings(GOOD.replace("severity: P0", "severity: P3"))
+    assert not blk.valid
+    res = stamp_findings(GOOD.replace("severity: P0", "severity: P3"), "conventions")
+    assert (res.stamped, res.unparseable) == (0, 1)
+    assert "- id:" not in res.text
+
+
+def test_conventions_ids_are_accepted_and_path_safe_ids_still_rejected() -> None:
+    ok = P2_BLOCK.replace("- status: open", "- status: open\n- id: conventions-0123abcd")
+    assert parse_findings(ok)[0].valid
+    bad = P2_BLOCK.replace("- status: open", "- status: open\n- id: conventions-../x")
+    assert not parse_findings(bad)[0].valid
+
+
+KNOWLEDGE = Path(__file__).resolve().parents[3] / "src" / "dotharness" / "knowledge" / "pr-review"
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("local-review-file.md", "Use only P0 or P1 severities"),
+        ("local-review-design.md", "Use only P0 or P1 severities"),
+        ("local-review-test-layers.md", "There is no P0, P2 or P3 here"),
+    ],
+)
+def test_other_local_templates_still_forbid_p2(name: str, text: str) -> None:
+    body = (KNOWLEDGE / name).read_text(encoding="utf-8")
+    assert text in body
+    assert "P2 |" not in body
+
+
+def test_summary_template_writes_no_finding_blocks() -> None:
+    body = (KNOWLEDGE / "local-review-summary.md").read_text(encoding="utf-8")
+    assert "## Finding:" not in body
+    assert "P2" not in body
+
+
+def test_conventions_template_allows_p2_and_demands_evidence() -> None:
+    body = (KNOWLEDGE / "local-review-conventions.md").read_text(encoding="utf-8")
+    assert "- severity: P1 | P2\n" in body
+    assert "a reuse finding must cite an existing path" in body.lower()
+    assert "quote the doc path plus the matched rule text" in body
+    assert body.startswith("<!-- host-variables: host-cli -->\n")

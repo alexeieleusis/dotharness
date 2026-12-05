@@ -108,7 +108,7 @@ def test_missing_required_field_unstamped_counted_and_warned(missing: str, caplo
 @pytest.mark.parametrize(
     "old,new",
     [
-        ("severity: P0", "severity: P2"),
+        ("severity: P0", "severity: P3"),
         ("line: 12", "line: twelve"),
         ("status: open", "status: maybe"),
         ("file: src/a.py", "file: "),
@@ -745,3 +745,140 @@ def test_test_layers_prompt_assembles_and_template_is_p1_only(tmp_path: Path) ->
     text = (KNOWLEDGE / lr_prompts.TEST_LAYERS_TEMPLATE).read_text(encoding="utf-8")
     assert "- severity: P1\n" in text
     assert "P0" not in text.split("### Findings")[1].split("```")[1]
+
+
+# ---------------------------------------------------------------------------
+# Convention pass (own manifest entry and output file; never merged into design.md)
+# ---------------------------------------------------------------------------
+
+CONV_P2 = "## Finding: Rule broken\n- severity: P2\n- file: a.py\n- line: 1\n- status: open\n\nAGENTS.md: 'be tidy'."
+
+
+class ConventionsBackend(FakeBackend):
+    """FakeBackend whose conventions call writes `text` to conventions.md (or nothing when None)."""
+
+    def __init__(self, review_dir_fn, script=None, text: str | None = CONV_P2 + "\n\n## Summary\nx\n") -> None:
+        super().__init__(review_dir_fn, script)
+        self.text = text
+        self.prompts: list[str] = []
+
+    async def run(self, prompt, cwd, opencode_dir=None, context=None):
+        if context == "local-review conventions":
+            self.labels.append(context)
+            self.prompts.append(prompt)
+            if self.script:
+                res = self.script(context, cwd)
+                if res is not None:
+                    return res
+            if self.text is not None:
+                (self.review_dir_fn() / "conventions.md").write_text(self.text, encoding="utf-8")
+            return subprocess.CompletedProcess([], 0, "", "")
+        return await super().run(prompt, cwd, opencode_dir, context)
+
+
+async def _env_with_agents_md(env, enabled: bool = True, doc: bool = True):
+    cfg, _target, root, _rdir, repo = env
+    if doc:
+        _git(repo, "checkout", "main")
+        (repo / "AGENTS.md").write_text("# Rules\n\nbe tidy\n")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "agents")
+        _git(repo, "checkout", "feature/x")
+        _git(repo, "rebase", "main")
+    cfg.convention_docs.enabled = enabled
+    target = await lr.check_preconditions(repo, output_root=root)
+    rdir = review_dir_for(root, cfg.repo_slug, target.branch, target.head_sha)
+    return cfg, target, root, rdir, repo
+
+
+async def test_conventions_pass_is_its_own_entry_after_design_and_not_merged(env) -> None:
+    env = await _env_with_agents_md(env)
+    backend, res = await _run(env, ConventionsBackend(lambda: env[3]))
+    assert res.ok
+    assert backend.labels[-2:] == ["local-review design", "local-review conventions"]
+    assert "conventions" in res.ran
+    m = _m(env[3])
+    assert m["conventions"] == "done"
+    conv = (env[3] / "conventions.md").read_text()
+    assert "- severity: P2" in conv
+    assert "- id: conventions-" in conv
+    design = (env[3] / "design.md").read_text()
+    assert "Rule broken" not in design
+    assert "[Conventions](conventions.md): done" in (env[3] / "index.md").read_text()
+    prompt = backend.prompts[0]
+    assert "## Repository Conventions\n\n### AGENTS.md\n\n# Rules" in prompt
+    assert str((env[3] / "conventions.md").resolve()) in prompt
+    assert "## Diff" in prompt or "a.py" in prompt
+
+
+async def test_conventions_pass_skipped_when_done_and_reruns_when_failed(env) -> None:
+    env = await _env_with_agents_md(env)
+    await _run(env, ConventionsBackend(lambda: env[3]))
+    backend, res = await _run(env, ConventionsBackend(lambda: env[3]))
+    assert backend.labels == []
+    assert "conventions" in res.skipped
+
+    m = _m(env[3])
+    m["conventions"] = "failed"
+    write_manifest(env[3], m)
+    backend, res = await _run(env, ConventionsBackend(lambda: env[3]))
+    assert backend.labels == ["local-review conventions"]
+    assert res.ran == ["conventions"]
+    assert _m(env[3])["conventions"] == "done"
+
+
+@pytest.mark.parametrize("failure", ["exit", "empty"])
+async def test_conventions_failure_is_recorded_failed_and_fails_run(env, failure: str) -> None:
+    env = await _env_with_agents_md(env)
+    if failure == "exit":
+        backend = ConventionsBackend(
+            lambda: env[3],
+            lambda label, cwd: (
+                subprocess.CompletedProcess([], 1, "", "boom") if label.endswith("conventions") else None
+            ),
+        )
+    else:
+        backend = ConventionsBackend(lambda: env[3], text=None)
+    _, res = await _run(env, backend)
+    assert res.failed == ["conventions"]
+    assert not res.ok
+    m = _m(env[3])
+    assert (m["conventions"], m["design"]) == ("failed", "done")
+    backend, res = await _run(env, ConventionsBackend(lambda: env[3]))
+    assert backend.labels == ["local-review conventions"]
+    assert res.ok
+
+
+@pytest.mark.parametrize(("enabled", "doc"), [(False, True), (True, False)])
+async def test_conventions_pass_skipped_without_call_or_manifest_entry(env, enabled: bool, doc: bool) -> None:
+    env = await _env_with_agents_md(env, enabled=enabled, doc=doc)
+    backend, res = await _run(env, ConventionsBackend(lambda: env[3]))
+    assert res.ok
+    assert "local-review conventions" not in backend.labels
+    assert "conventions" not in _m(env[3])
+    assert "conventions" not in res.ran + res.skipped
+
+
+async def test_conventions_docs_come_from_the_base_not_the_working_tree(env) -> None:
+    env = await _env_with_agents_md(env)
+    _git(env[4], "checkout", "feature/x")
+    (env[4] / "AGENTS.md").write_text("# Rules\n\nEDITED ON HEAD\n")
+    _git(env[4], "add", ".")
+    _git(env[4], "commit", "-m", "edit docs")
+    env = await _env_with_agents_md(env, doc=False)
+    backend, _ = await _run(env, ConventionsBackend(lambda: env[3]))
+    rules = backend.prompts[0].split("## Repository Conventions")[1].split("\n\n@")[0]
+    assert "be tidy" in rules
+    assert "EDITED ON HEAD" not in rules
+
+
+def test_conventions_prompt_assembles(tmp_path: Path) -> None:
+    out = tmp_path / "o.md"
+    p = lr_prompts.build_conventions_prompt(
+        "C {OUTPUT_FILE}", out, "RULES", "\n\nDIFFS", "\n\nRepo: r", "GUIDE", "SONAR"
+    )
+    assert str(out.resolve()) in p
+    assert p.index("## Repository Conventions\n\nRULES") < p.index("DIFFS") < p.index("Repo: r")
+    assert "## Additional Review Guide\nGUIDE" in p
+    assert "## Static Analysis\nSONAR" in p
+    assert lr_prompts.CONVENTIONS_TEMPLATE in lr_prompts.REVIEW_TEMPLATES

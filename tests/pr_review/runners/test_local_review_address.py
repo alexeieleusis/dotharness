@@ -908,3 +908,40 @@ def test_make_backend_forwards_identity_check(env: Env) -> None:
     rdir = env.write_review(files={"a.py": stamped(block("one"))})
     ctx = lr_address._build_address_context(env.cfg, env.target, rdir, None, PROMPT_VARIABLES, identity_check=check)
     assert ctx.backend.identity_check is check
+
+
+def test_collect_includes_done_conventions_pass_last_and_accepts_p2(env: Env) -> None:
+    p2 = block("conv", 1).replace("severity: P1", "severity: P2")
+    rdir = env.write_review(files={"a.py": stamped(block("ff"))}, design=stamped(block("dd"), kind="design"))
+    (rdir / "conventions.md").write_text(stamped(p2, kind="conventions"), encoding="utf-8")
+    manifest = read_manifest(rdir)
+    assert manifest is not None
+    manifest["conventions"] = "done"
+    lr.write_manifest(rdir, manifest)
+    coll = env.collection(rdir)
+    assert [(f.pass_name, f.block.title, f.block.severity) for f in coll.open] == [
+        ("file", "ff", "P1"),
+        ("design", "dd", "P1"),
+        ("conventions", "conv", "P2"),
+    ]
+    assert coll.unparseable == 0
+    manifest["conventions"] = "failed"
+    lr.write_manifest(rdir, manifest)
+    assert [f.pass_name for f in env.collection(rdir).open] == ["file", "design"]
+
+
+async def test_p2_conventions_finding_is_addressed_like_p0_p1(env: Env) -> None:
+    p2 = block("conv", 1).replace("severity: P1", "severity: P2")
+    rdir = env.write_review()
+    (rdir / "conventions.md").write_text(stamped(p2, kind="conventions"), encoding="utf-8")
+    manifest = read_manifest(rdir)
+    assert manifest is not None
+    manifest["conventions"] = "done"
+    lr.write_manifest(rdir, manifest)
+    (fid,) = [f.id for f in env.collection(rdir).open]
+    assert fid.startswith("conventions-")
+    _, result = await addr(env, rdir, StubBackend(fix))
+    assert result.outcomes == {fid: "fixed"}
+    assert lr.read_finding_status(rdir / "conventions.md", fid) == "fixed"
+    head = git(env.repo, "rev-parse", "HEAD")
+    assert f"- status: fixed\n- commit: {head}\n" in (rdir / "conventions.md").read_text()

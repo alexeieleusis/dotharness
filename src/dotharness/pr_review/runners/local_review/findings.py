@@ -15,11 +15,11 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 FINDING_HEADING = "## Finding:"
-VALID_SEVERITIES = ("P0", "P1")
+VALID_SEVERITIES = ("P0", "P1", "P2")
 VALID_STATUSES = ("open", "wontfix", "fixed", "declined")
-VALID_PASSES = ("file", "design")
+VALID_PASSES = ("file", "design", "conventions")
 _FIELD_RE = re.compile(r"^-\s*([A-Za-z_]+)\s*:\s*(.*?)\s*$")
-_ID_RE = re.compile(r"(file|design)-[0-9a-f]{8}")
+_ID_RE = re.compile(r"(file|design|conventions)-[0-9a-f]{8}")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _H2_RE = re.compile(r"^## ")
 STATUS_FIELD_RE = re.compile(r"^-\s*status\s*:", re.IGNORECASE)
@@ -186,7 +186,7 @@ class AddressFinding:
     """A finding to address, with where it lives so statuses can be written back."""
 
     id: str
-    pass_name: str  # "file" or "design"
+    pass_name: str  # "file", "design" or "conventions"
     source_file: Path  # the review markdown file holding the block
     block: FindingBlock
 
