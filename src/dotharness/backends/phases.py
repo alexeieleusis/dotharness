@@ -46,6 +46,17 @@ def with_model(options: _O, model: str | None) -> _O:
     return replace(options, model=model)  # type: ignore[type-var]
 
 
+def format_phase(record: PhaseResolution) -> str:
+    """Render ``phase X -> backend Y [model Z]``; the source is not included.
+
+    Takes only the record, so it cannot carry argv, environment or backend output.
+    """
+    line = f"phase {record.phase} -> backend {record.backend.value}"
+    if record.model is not None:
+        line += f" [model {record.model}]"
+    return line
+
+
 def _check_backend(value: object, where: str) -> BackendName:
     if not isinstance(value, str) or value not in names():
         msg = f"{where}: unknown backend {value!r}; expected {describe_names()}"
