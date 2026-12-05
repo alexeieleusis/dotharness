@@ -1732,6 +1732,7 @@ async def test_test_layer_not_run_when_design_already_done(tmp_xdg, tmp_path):
 # --- convention pass ----------------------------------------------------------------------------------------
 
 _SR = "dotharness.pr_review.runners.self_review"
+_CM = "dotharness.pr_review.runners.common"
 
 
 async def _conventions_cycle(
@@ -1772,6 +1773,7 @@ async def _conventions_cycle(
         patch(f"{_SR}.has_conventions_review_comment", return_value=marker_before),
         patch(f"{_SR}.check_conventions_review_comment_status", return_value=marker_after),
         patch(f"{_SR}.get_conventions_review_flagged_locations", return_value=[]),
+        patch(f"{_CM}.discover_convention_docs", discover),
         patch(f"{_SR}.discover_convention_docs", discover),
         patch(f"{_SR}.git_detach_and_record", return_value="sha"),
         patch(f"{_SR}.git_fetch_and_checkout") as checkout,
@@ -1905,6 +1907,7 @@ async def test_skip_pr_check_requires_all_five_flags_false(tmp_xdg, tmp_path, wh
         patch(f"{_SR}.git_detach_and_record", return_value="sha"),
         patch(f"{_SR}.has_conventions_review_comment", return_value=False),
         patch(f"{_SR}.get_pr_base_branch", return_value="main"),
+        patch(f"{_CM}.discover_convention_docs", return_value=_doc()),
         patch(f"{_SR}.discover_convention_docs", return_value=_doc()),
         patch(f"{_SR}._process_single_pr") as mock_process,
         patch(f"{_SR}.Backend"),

@@ -536,6 +536,22 @@ def reduce_conventions(docs: Sequence[ConventionDoc], cap: int, touched: Sequenc
     return result
 
 
+def render_convention_docs(docs: Sequence[ConventionDoc]) -> str:
+    """Render docs as one ``### <path>`` section each, joined by blank lines (the shared prompt format)."""
+    return "\n\n".join(f"### {doc.path}\n\n{doc.text}" for doc in docs)
+
+
+async def load_convention_text(
+    cwd: str, base_ref: str, extra_paths: Sequence[str], cap: int, touched: Sequence[str]
+) -> str | None:
+    """Discover the base ref's convention docs, fit them to ``cap`` and render them for a prompt.
+
+    Returns ``None`` when nothing is left (no doc found, or every doc dropped), so each caller keeps its own
+    policy for that case."""
+    docs = reduce_conventions(await discover_convention_docs(cwd, base_ref, extra_paths), cap, touched)
+    return render_convention_docs(docs) if docs else None
+
+
 async def git_restore(original_sha: str, branch: str, cwd: str, env: dict, *, pr_number: int | None = None) -> None:
     """Restore the checkout; cancellation-safe: a CancelledError lets the restore finish, then re-raises.
 

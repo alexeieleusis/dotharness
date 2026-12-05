@@ -19,14 +19,13 @@ from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     build_agent_base_env,
     build_file_review_section,
-    discover_convention_docs,
     get_changed_files,
     get_file_diff,
     get_vibe_heal_context,
     has_test_and_non_test_files,
     host_prompt_variables,
+    load_convention_text,
     local_identity_check,
-    reduce_conventions,
 )
 from dotharness.pr_review.runners.local_review.address import (
     _make_backend,
@@ -386,12 +385,13 @@ class _ReviewPasses:
             return
         convention_text = ""
         if self.manifest.get("conventions") != STATUS_DONE:
-            docs = await discover_convention_docs(self.wdir_s, self.target.base_sha, self.extra_convention_docs)
-            docs = reduce_conventions(docs, self.convention_max_chars, self.files)
-            if not docs:
+            text = await load_convention_text(
+                self.wdir_s, self.target.base_sha, self.extra_convention_docs, self.convention_max_chars, self.files
+            )
+            if text is None:
                 logger.info("local-review conventions skipped: no convention doc found on the base")
                 return
-            convention_text = "\n\n".join(f"### {doc.path}\n\n{doc.text}" for doc in docs)
+            convention_text = text
         instructions = self.conventions_instr
 
         async def build_conventions(out: Path) -> str:

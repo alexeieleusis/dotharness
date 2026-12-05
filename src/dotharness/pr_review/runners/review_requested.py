@@ -51,11 +51,11 @@ from dotharness.pr_review.runners.common import (
     has_review_summary_comment,
     has_traceability_review_comment,
     host_current_user,
+    load_convention_text,
     open_host,
     post_no_linked_ticket_comment,
     pr_from_url,
     preserve_reviewer_request,
-    reduce_conventions,
     repo_identity_check,
     reraise_git_failure_if_clean,
     resolve_linked_tickets,
@@ -818,12 +818,17 @@ async def _run_conventions_review(
 
     async def short_circuit() -> bool | None:
         nonlocal convention_text
-        docs = await discover_convention_docs(wdir, ctx["base_branch"], config.repo.extra_convention_docs)
-        docs = reduce_conventions(docs, config.convention_docs.max_chars, ctx["files"])
-        if not docs:
+        text = await load_convention_text(
+            wdir,
+            ctx["base_branch"],
+            config.repo.extra_convention_docs,
+            config.convention_docs.max_chars,
+            ctx["files"],
+        )
+        if text is None:
             logger.debug("PR #%d: no convention doc found — conventions review skipped", pr_number)
             return True
-        convention_text = "\n\n".join(f"### {doc.path}\n\n{doc.text}" for doc in docs)
+        convention_text = text
         return None
 
     async def build_prompt() -> str:

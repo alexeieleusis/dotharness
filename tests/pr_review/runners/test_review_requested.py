@@ -656,6 +656,7 @@ async def test_regret_review_writes_no_persisted_state(tmp_xdg, tmp_path):
 
 
 _RR = "dotharness.pr_review.runners.review_requested"
+_CM = "dotharness.pr_review.runners.common"
 
 
 def _convention_docs():
@@ -677,7 +678,7 @@ async def test_conventions_review_runs_once_and_second_cycle_is_noop(tmp_xdg, tm
         _full_run_mocks(skip_pr=True) as mocks,
         # False at the gate, True for the post-run confirmation.
         patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
-        patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()) as mock_discover,
+        patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()) as mock_discover,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     assert _contexts(mocks) == ["PR #1 conventions review"]
@@ -690,7 +691,7 @@ async def test_conventions_review_runs_once_and_second_cycle_is_noop(tmp_xdg, tm
     with (
         _full_run_mocks(skip_pr=True) as mocks2,
         patch(f"{_RR}.has_conventions_review_comment", return_value=True),
-        patch(f"{_RR}.discover_convention_docs") as mock_discover2,
+        patch(f"{_CM}.discover_convention_docs") as mock_discover2,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     mocks2.backend.return_value.run.assert_not_called()
@@ -705,6 +706,7 @@ async def test_conventions_review_marker_not_confirmed_stays_pending(tmp_xdg, tm
     with (
         _full_run_mocks(skip_pr=True) as mocks,
         patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -720,6 +722,7 @@ async def test_conventions_review_no_doc_no_call_no_marker_not_requeued(tmp_xdg,
     with (
         _full_run_mocks(skip_pr=True) as mocks,
         patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_CM}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.base_ref_resolves", return_value=True),
     ):
@@ -736,6 +739,7 @@ async def test_conventions_unresolved_base_ref_stays_pending(tmp_xdg, tmp_path):
     with (
         _full_run_mocks(skip_pr=True) as mocks,
         patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_CM}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.base_ref_resolves", return_value=False),
     ):
@@ -746,6 +750,7 @@ async def test_conventions_unresolved_base_ref_stays_pending(tmp_xdg, tmp_path):
     with (
         _full_run_mocks() as mocks,
         patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_CM}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -759,7 +764,7 @@ async def test_conventions_review_disabled_forces_done_without_marker_check(tmp_
     cfg.convention_docs.enabled = False
     with (
         patch(f"{_RR}.has_conventions_review_comment") as mock_has,
-        patch(f"{_RR}.discover_convention_docs") as mock_discover,
+        patch(f"{_CM}.discover_convention_docs") as mock_discover,
         patch(f"{_RR}.has_design_review_comment", return_value=True),
         patch(f"{_RR}.has_traceability_review_comment", return_value=True),
         patch(f"{_RR}._should_skip_pr", return_value=True),
@@ -773,7 +778,7 @@ async def test_conventions_review_disabled_forces_done_without_marker_check(tmp_
     with (
         _full_run_mocks() as mocks,
         patch(f"{_RR}.has_conventions_review_comment") as mock_has,
-        patch(f"{_RR}.discover_convention_docs") as mock_discover,
+        patch(f"{_CM}.discover_convention_docs") as mock_discover,
         patch(f"{_RR}._run_conventions_review") as mock_pass,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -805,6 +810,7 @@ async def test_conventions_failure_does_not_stop_other_passes(tmp_xdg, tmp_path)
         patch(f"{_RR}.post_regret_comment", return_value=True),
         patch(f"{_RR}._run_conventions_review", side_effect=RuntimeError("boom")) as mock_conv,
         patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -825,6 +831,7 @@ async def test_other_pass_failure_does_not_stop_conventions(tmp_xdg, tmp_path, f
         patch(f"{_RR}.has_design_review_comment", return_value=False),
         patch(f"{_RR}.{failing}", side_effect=RuntimeError("boom")),
         patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -837,6 +844,7 @@ async def test_conventions_review_writes_no_persisted_state(tmp_xdg, tmp_path):
     with (
         _full_run_mocks(skip_pr=True),
         patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
         await review_requested._run_locked(cfg, pr_url=None)

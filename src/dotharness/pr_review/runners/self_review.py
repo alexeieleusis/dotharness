@@ -56,11 +56,11 @@ from dotharness.pr_review.runners.common import (
     has_test_and_non_test_files,
     has_traceability_review_comment,
     host_current_user,
+    load_convention_text,
     open_host,
     parse_test_layer_reply,
     post_no_linked_ticket_comment,
     preserve_reviewer_request,
-    reduce_conventions,
     repo_identity_check,
     resolve_linked_tickets,
     run_pr_level_pass,
@@ -411,7 +411,7 @@ async def _run_conventions_review(
 ) -> None:
     """Tracked independently of every other pass (state.conventions_reviewed_prs), mirroring
     _run_design_review. The convention docs are read from the PR's base branch (never the PR
-    head) by common.discover_convention_docs, then fitted to [convention_docs].max_chars.
+    head) by common.load_convention_text, then fitted to [convention_docs].max_chars.
 
     When no doc is found the pass makes no backend call, posts nothing and does not record the PR
     (the next cycle re-checks, which is file-only and cheap, so a doc added later is picked up);
@@ -423,12 +423,17 @@ async def _run_conventions_review(
 
     async def short_circuit() -> bool | None:
         nonlocal convention_text
-        docs = await discover_convention_docs(wdir, ctx["base_branch"], config.repo.extra_convention_docs)
-        docs = reduce_conventions(docs, config.convention_docs.max_chars, ctx["files"])
-        if not docs:
+        text = await load_convention_text(
+            wdir,
+            ctx["base_branch"],
+            config.repo.extra_convention_docs,
+            config.convention_docs.max_chars,
+            ctx["files"],
+        )
+        if text is None:
             logger.debug("PR #%d: no convention doc found — conventions review skipped this run", number)
             return False
-        convention_text = "\n\n".join(f"### {doc.path}\n\n{doc.text}" for doc in docs)
+        convention_text = text
         return None
 
     async def build_prompt() -> str:
