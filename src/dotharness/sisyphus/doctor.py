@@ -533,6 +533,26 @@ def _merge_dirs(old: tuple[Path, ...] | None, new: tuple[Path, ...] | None) -> t
     return tuple(dict.fromkeys((*old, *new)))
 
 
+def _collect_gate_words(
+    commands: Sequence[str], entries: Sequence[Any], root: Path
+) -> dict[str, tuple[str, tuple[Path, ...] | None]]:
+    """First word of every gate command mapped to ``(source, package dirs)``; repeats merge their directories."""
+    found: dict[str, tuple[str, tuple[Path, ...] | None]] = {}
+
+    def add(word: str, source: str, dirs: tuple[Path, ...] | None) -> None:
+        prev = found.get(word)
+        found[word] = (source, dirs) if prev is None else (prev[0], _merge_dirs(prev[1], dirs))
+
+    for command in commands:
+        add(command.split()[0], "build.commands", None)
+    for entry in entries:
+        words = entry.run.split()
+        if words:
+            dirs = None if entry.packages is None else tuple(root / pkg for pkg in entry.packages)
+            add(words[0], "[[build.gate]] run", dirs)
+    return found
+
+
 def gate_commands_checks(repo_dir: str | None, which: Callable[[str], str | None]) -> list[Check]:
     """D-7: the first word of every gate command resolves. Nothing is executed; targets and scripts are not checked."""
     path = _spf_path(repo_dir)
@@ -550,19 +570,7 @@ def gate_commands_checks(repo_dir: str | None, which: Callable[[str], str | None
     except OrchestratorError as exc:
         return [Check(_REPO_FILES, _GATE_NAME, "fail", str(exc), f"fix {_GATE_KEYS} in {path}")]
     root = path.parent
-    found: dict[str, tuple[str, tuple[Path, ...] | None]] = {}
-
-    def add(word: str, source: str, dirs: tuple[Path, ...] | None) -> None:
-        prev = found.get(word)
-        found[word] = (source, dirs) if prev is None else (prev[0], _merge_dirs(prev[1], dirs))
-
-    for command in commands:
-        add(command.split()[0], "build.commands", None)
-    for entry in entries:
-        words = entry.run.split()
-        if words:
-            dirs = None if entry.packages is None else tuple(root / pkg for pkg in entry.packages)
-            add(words[0], "[[build.gate]] run", dirs)
+    found = _collect_gate_words(commands, entries, root)
     if not found:
         return none
     return [_first_word_check(word, source, root, which, dirs) for word, (source, dirs) in found.items()]
