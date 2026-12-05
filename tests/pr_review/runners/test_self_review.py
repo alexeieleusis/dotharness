@@ -1735,6 +1735,9 @@ _SR = "dotharness.pr_review.runners.self_review"
 _CM = "dotharness.pr_review.conventions"
 
 
+_LAST_CHECKOUT: dict = {}
+
+
 async def _conventions_cycle(
     tmp_path,
     number,
@@ -1788,7 +1791,7 @@ async def _conventions_cycle(
     ):
         mock_be.return_value.run = AsyncMock(side_effect=backend_run)
         await self_review._run_locked(cfg)
-    _conventions_cycle.checkout = checkout
+    _LAST_CHECKOUT["mock"] = checkout
     return mock_be.return_value.run, discover
 
 
@@ -1827,7 +1830,7 @@ async def test_conventions_pass_no_doc_makes_no_backend_call_and_is_not_recorded
     assert 62 not in state.get_conventions_reviewed_prs("acme-frontend")
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     # The no-doc probe happens before the PR is considered outstanding: no fetch/checkout at all.
-    _conventions_cycle.checkout.assert_not_called()
+    _LAST_CHECKOUT["mock"].assert_not_called()
 
 
 async def test_conventions_pass_disabled_makes_no_run_and_reads_no_instructions(tmp_xdg, tmp_path):
