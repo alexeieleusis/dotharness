@@ -289,7 +289,7 @@ async def get_head_sha(wdir: str, env: dict) -> str:
 ConventionCategory = Literal["agents", "linked", "fallback", "extra"]
 
 _FALLBACK_CONVENTION_FILES = ("CLAUDE.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md", "docs/contributing.md")
-_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]+)[^)]*\)")
 _URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 _MAX_SYMLINK_HOPS = 20
 
