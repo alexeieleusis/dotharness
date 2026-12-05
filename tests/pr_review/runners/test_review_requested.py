@@ -656,11 +656,11 @@ async def test_regret_review_writes_no_persisted_state(tmp_xdg, tmp_path):
 
 
 _RR = "dotharness.pr_review.runners.review_requested"
-_CM = "dotharness.pr_review.runners.common"
+_CM = "dotharness.pr_review.conventions"
 
 
 def _convention_docs():
-    from dotharness.pr_review.runners.common import ConventionDoc
+    from dotharness.pr_review.conventions import ConventionDoc
 
     return [ConventionDoc("AGENTS.md", "Prefer small functions.", "agents")]
 

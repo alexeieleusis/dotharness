@@ -1732,7 +1732,7 @@ async def test_test_layer_not_run_when_design_already_done(tmp_xdg, tmp_path):
 # --- convention pass ----------------------------------------------------------------------------------------
 
 _SR = "dotharness.pr_review.runners.self_review"
-_CM = "dotharness.pr_review.runners.common"
+_CM = "dotharness.pr_review.conventions"
 
 
 async def _conventions_cycle(
@@ -1793,7 +1793,7 @@ async def _conventions_cycle(
 
 
 def _doc(text="# Rules\nUse tabs.\n"):
-    from dotharness.pr_review.runners.common import ConventionDoc
+    from dotharness.pr_review.conventions import ConventionDoc
 
     return [ConventionDoc("AGENTS.md", text, "agents")]
 

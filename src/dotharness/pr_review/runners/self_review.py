@@ -18,6 +18,7 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review import state
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.conventions import discover_convention_docs, load_convention_text
 from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     TEST_LAYER_FAILED,
@@ -35,7 +36,6 @@ from dotharness.pr_review.runners.common import (
     check_regret_review_comment_status,
     check_review_summary_comment_status,
     check_traceability_review_comment_status,
-    discover_convention_docs,
     get_change_request,
     get_changed_files,
     get_conventions_review_flagged_locations,
@@ -56,7 +56,6 @@ from dotharness.pr_review.runners.common import (
     has_test_and_non_test_files,
     has_traceability_review_comment,
     host_current_user,
-    load_convention_text,
     open_host,
     parse_test_layer_reply,
     post_no_linked_ticket_comment,

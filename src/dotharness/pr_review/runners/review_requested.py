@@ -18,19 +18,18 @@ from dotharness.code_host import (
 from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.conventions import base_ref_resolves, discover_convention_docs, load_convention_text
 from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     FatalGitError,
     IdentifiedGitFailure,
     backend_env,
-    base_ref_resolves,
     build_conventions_review_prompt,
     build_early_comment_context,
     build_file_review_section,
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
-    discover_convention_docs,
     failure_summary,
     get_change_request,
     get_changed_files,
@@ -51,7 +50,6 @@ from dotharness.pr_review.runners.common import (
     has_review_summary_comment,
     has_traceability_review_comment,
     host_current_user,
-    load_convention_text,
     open_host,
     post_no_linked_ticket_comment,
     pr_from_url,

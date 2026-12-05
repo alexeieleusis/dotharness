@@ -15,6 +15,7 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.conventions import load_convention_text
 from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     build_agent_base_env,
@@ -24,7 +25,6 @@ from dotharness.pr_review.runners.common import (
     get_vibe_heal_context,
     has_test_and_non_test_files,
     host_prompt_variables,
-    load_convention_text,
     local_identity_check,
 )
 from dotharness.pr_review.runners.local_review.address import (
