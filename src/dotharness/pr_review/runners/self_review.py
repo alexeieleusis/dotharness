@@ -115,6 +115,27 @@ async def _should_skip_pr(
     return await check_review_summary_comment_status(host, repo, number, current_user)
 
 
+async def _conventions_outstanding(
+    number: int, config: HarnessConfig, host: CodeHost, repo: RepositoryRef, current_user: str
+) -> bool:
+    """Cheap, checkout-free probe, so a repo with no convention doc does not keep every PR "outstanding"
+    for the convention pass. An existing marker stays outstanding (the pass records it without a backend
+    call); otherwise the base branch decides. A discovery failure leaves the pass pending."""
+    if await has_conventions_review_comment(host, repo, number, current_user):
+        return True
+    try:
+        base_branch = await get_pr_base_branch(host, repo, number)
+        docs = await discover_convention_docs(
+            str(config.repo.working_dir), base_branch, config.repo.extra_convention_docs
+        )
+    except FatalGitError:
+        raise
+    except Exception:
+        logger.exception("PR #%d: convention doc discovery failed; leaving the conventions pass pending", number)
+        return True
+    return bool(docs)
+
+
 async def _gather_pr_context(
     pr: ChangeRequest, number: int, config, host: CodeHost, repo: RepositoryRef, wdir: str, env: dict
 ) -> dict:
@@ -926,6 +947,8 @@ async def _run_locked(config: HarnessConfig) -> None:
         run_traceability = number not in traceability_reviewed
         run_regret = config.regret_review.enabled and number not in regret_reviewed
         run_conventions = config.convention_docs.enabled and number not in conventions_reviewed
+        if run_conventions and not await _conventions_outstanding(number, config, host, repo, current_user):
+            run_conventions = False
         skip = await _should_skip_pr(number, host, repo, current_user, reviewed)
         run_files_summary = skip is False
         if skip is None:

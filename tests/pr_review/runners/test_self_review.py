@@ -1774,7 +1774,7 @@ async def _conventions_cycle(
         patch(f"{_SR}.get_conventions_review_flagged_locations", return_value=[]),
         patch(f"{_SR}.discover_convention_docs", discover),
         patch(f"{_SR}.git_detach_and_record", return_value="sha"),
-        patch(f"{_SR}.git_fetch_and_checkout"),
+        patch(f"{_SR}.git_fetch_and_checkout") as checkout,
         patch(f"{_SR}.git_restore"),
         patch(f"{_SR}.get_vibe_heal_context", return_value=None),
         patch(f"{_SR}.get_pr_description", return_value=None),
@@ -1786,6 +1786,7 @@ async def _conventions_cycle(
     ):
         mock_be.return_value.run = AsyncMock(side_effect=backend_run)
         await self_review._run_locked(cfg)
+    _conventions_cycle.checkout = checkout
     return mock_be.return_value.run, discover
 
 
@@ -1817,12 +1818,14 @@ async def test_conventions_pass_not_rerun_once_recorded(tmp_xdg, tmp_path):
 async def test_conventions_pass_no_doc_makes_no_backend_call_and_is_not_recorded(tmp_xdg, tmp_path, caplog):
     import logging
 
+    state.add_design_reviewed_pr("acme-frontend", 62)
     with caplog.at_level(logging.DEBUG):
         run, _ = await _conventions_cycle(tmp_path, 62, docs=[])
     run.assert_not_called()
     assert 62 not in state.get_conventions_reviewed_prs("acme-frontend")
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert "no convention doc found" in caplog.text
+    # The no-doc probe happens before the PR is considered outstanding: no fetch/checkout at all.
+    _conventions_cycle.checkout.assert_not_called()
 
 
 async def test_conventions_pass_disabled_makes_no_run_and_reads_no_instructions(tmp_xdg, tmp_path):
@@ -1900,6 +1903,9 @@ async def test_skip_pr_check_requires_all_five_flags_false(tmp_xdg, tmp_path, wh
         patch(f"{_SR}._list_my_prs", return_value=[make_change_request(number, url="u", head_reference="b")]),
         patch(f"{_SR}.check_review_summary_comment_status", return_value=False),
         patch(f"{_SR}.git_detach_and_record", return_value="sha"),
+        patch(f"{_SR}.has_conventions_review_comment", return_value=False),
+        patch(f"{_SR}.get_pr_base_branch", return_value="main"),
+        patch(f"{_SR}.discover_convention_docs", return_value=_doc()),
         patch(f"{_SR}._process_single_pr") as mock_process,
         patch(f"{_SR}.Backend"),
     ):
