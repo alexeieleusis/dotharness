@@ -332,18 +332,31 @@ async def _tree_entry(ref: str, path: str, cwd: str, env: dict) -> tuple[str, st
     return parts[0], parts[1], parts[2]
 
 
+def _path_components(path: str) -> list[str]:
+    """Components of ``path`` without empty and ``.`` segments."""
+    return [comp for comp in path.split("/") if comp not in ("", ".")]
+
+
+async def _expand_symlink(sha: str, rest: list[str], hops: int, cwd: str, env: dict) -> list[str]:
+    """Pending components after replacing a symlink (blob ``sha``) with its target, ``rest`` following it.
+
+    Returns ``[]`` (nothing left to resolve) when the hop limit is exceeded or the target is empty or absolute."""
+    target = await _git_out(["cat-file", "blob", sha], cwd, env) if hops <= _MAX_SYMLINK_HOPS else None
+    if not target or target.startswith("/"):
+        return []
+    return [*_path_components(target.strip()), *rest]
+
+
 async def _resolve_blob(ref: str, path: str, cwd: str, env: dict) -> tuple[str, str] | None:
     """Resolve ``path`` inside the tree of ``ref`` (following symlinks stored in that tree).
 
     Returns ``(normalised repo-relative path, blob sha)`` of a regular file, or None when the path is missing,
     not a file, or escapes the repo root at any point."""
-    pending = path.split("/")
+    pending = _path_components(path)
     resolved: list[str] = []
     hops = 0
     while pending:
         comp = pending.pop(0)
-        if comp in ("", "."):
-            continue
         if comp == "..":
             if not resolved:
                 return None
@@ -356,17 +369,12 @@ async def _resolve_blob(ref: str, path: str, cwd: str, env: dict) -> tuple[str, 
         mode, kind, sha = entry
         if mode == "120000":
             hops += 1
-            target = await _git_out(["cat-file", "blob", sha], cwd, env) if hops <= _MAX_SYMLINK_HOPS else None
-            if not target or target.startswith("/"):
-                return None
-            pending = [*target.strip().split("/"), *pending]
+            pending = await _expand_symlink(sha, pending, hops, cwd, env)
             continue
         if kind == "tree":
             resolved.append(comp)
             continue
-        if kind == "blob" and not pending:
-            return candidate, sha
-        return None
+        return (candidate, sha) if kind == "blob" and not pending else None
     return None
 
 
