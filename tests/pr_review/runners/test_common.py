@@ -682,12 +682,18 @@ def test_reduce_conventions_step1_keeps_toc_and_matching_sections():
     for heading in ("# Top", "# Alpha", "### Deep", "# Beta", "# Gamma"):
         assert heading in kept
     assert "alpha body mentions foo.py" in kept
-    assert "deep body" in kept  # subsection of a matching section
+    assert "deep body" not in kept  # subsection is kept only if it matches itself
     assert "foo_func here" in kept
     assert "beta body unrelated" not in kept
     assert "intro text" not in kept
     assert "Top body" not in kept
     assert out[0].category == "agents"
+
+
+def test_reduce_conventions_step1_h1_wrapped_doc_keeps_only_matching_h2():
+    text = "# T\n## A\nfoo\n## B\nbar\n"
+    out = reduce_conventions([_doc("agents", text)], len(text) - 1, ["bar"])
+    assert out[0].text == "# T\n## A\n## B\nbar\n"
 
 
 def test_reduce_conventions_step1_no_match_gives_toc_and_no_headings_gives_empty():

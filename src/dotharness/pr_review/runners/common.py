@@ -456,7 +456,9 @@ def _heading_levels(lines: Sequence[str]) -> list[int | None]:
 
 
 def _section_spans(levels: Sequence[int | None]) -> list[tuple[int, int]]:
-    """Section spans as (start, end), end exclusive; the preamble is span (0, first heading)."""
+    """Section spans as (start, end), end exclusive; the preamble is span (0, first heading).
+
+    A section's span is its own body only: heading to the next heading of any level, subsections excluded."""
     count = len(levels)
     heading_idx = [i for i, level in enumerate(levels) if level is not None]
     spans: list[tuple[int, int]] = []
@@ -464,16 +466,15 @@ def _section_spans(levels: Sequence[int | None]) -> list[tuple[int, int]]:
         spans.append((0, heading_idx[0]))
     elif not heading_idx:
         spans.append((0, count))
-    for start in heading_idx:
-        level = levels[start]
-        end = next((j for j in range(start + 1, count) if (levels[j] or 7) <= (level or 0)), count)
-        spans.append((start, end))
+    ends = [*heading_idx[1:], count]
+    spans.extend(zip(heading_idx, ends, strict=False))
     return spans
 
 
 def _reduce_to_touched_sections(text: str, touched: Sequence[str]) -> str:
-    """The heading lines of ``text`` plus every section (heading and body, subsections included) containing a
-    non-empty ``touched`` string. Lines inside code fences are never headings. Only removes text."""
+    """The heading lines of ``text`` (so every matched section keeps its ancestor headings) plus the own body of
+    every section containing a non-empty ``touched`` string; subsections are kept only if they match themselves.
+    Lines inside code fences are never headings. Only removes text."""
     lines = text.splitlines(keepends=True)
     levels = _heading_levels(lines)
     needles = [t for t in touched if t]
