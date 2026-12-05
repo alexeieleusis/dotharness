@@ -1,14 +1,20 @@
 """Per-phase backend resolution shared by every tool that lets a phase pick its own backend and model.
 
-``resolve_phase`` is a pure function: it reads nothing but its arguments and ``backends.names()``, raises
-``ValueError`` on bad config (each tool wraps that in its own ``ConfigError``) and has no per-backend branch.
+``resolve_phase`` reads nothing but its arguments and the backend registry, raises ``ValueError`` on bad config
+(each tool wraps that in its own ``ConfigError``) and has no per-backend branch. Its only side effect is a warning
+when a phase sets a model for a backend that cannot take one.
 """
 
+import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, Literal
+from dataclasses import dataclass, fields, is_dataclass, replace
+from typing import Any, Literal, TypeVar
 
-from dotharness.backends import BackendName, describe_names, names
+from dotharness.backends import BackendName, describe_names, get, names
+
+logger = logging.getLogger(__name__)
+
+_O = TypeVar("_O")
 
 PhaseSource = Literal["phase", "tool-level", "tool default"]
 
@@ -23,6 +29,21 @@ class PhaseResolution:
     backend: BackendName
     model: str | None
     source: PhaseSource
+
+
+def supports_model(backend_name: str) -> bool:
+    """Whether the backend's options type has a ``model`` field."""
+    return any(f.name == "model" for f in fields(get(backend_name).options_type))
+
+
+def with_model(options: _O, model: str | None) -> _O:
+    """Return ``options`` with ``model`` applied.
+
+    ``None`` leaves the options object as is, and so do options without a ``model`` field.
+    """
+    if model is None or not is_dataclass(options) or not any(f.name == "model" for f in fields(options)):
+        return options
+    return replace(options, model=model)  # type: ignore[type-var]
 
 
 def _check_backend(value: object, where: str) -> BackendName:
@@ -84,7 +105,15 @@ def resolve_phase(
     entry = phases.get(phase, {})
     model = entry.get("model")
     if "backend" in entry:
-        return PhaseResolution(phase, _check_backend(entry["backend"], f"[{section}.{phase}] backend"), model, "phase")
-    if tool_level is not None:
-        return PhaseResolution(phase, tool_level, model, "tool-level")
-    return PhaseResolution(phase, default, model, "tool default")
+        result = PhaseResolution(
+            phase, _check_backend(entry["backend"], f"[{section}.{phase}] backend"), model, "phase"
+        )
+    elif tool_level is not None:
+        result = PhaseResolution(phase, tool_level, model, "tool-level")
+    else:
+        result = PhaseResolution(phase, default, model, "tool default")
+    if model and not supports_model(result.backend):
+        logger.warning(
+            "[%s.%s]: model %r is ignored; backend %r does not take a model", section, phase, model, result.backend
+        )
+    return result
