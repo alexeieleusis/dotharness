@@ -34,7 +34,7 @@ class _NoModelBackend:
 @pytest.fixture
 def stand_in(monkeypatch: pytest.MonkeyPatch) -> BackendName:
     registry = dict(backends._REGISTRY)
-    registry["pi"] = _NoModelBackend(registry["pi"])  # type: ignore[assignment]
+    registry["pi"] = _NoModelBackend(registry["pi"])  # ty: ignore[invalid-assignment]
     monkeypatch.setattr(backends, "_REGISTRY", registry)
     return BackendName.PI
 

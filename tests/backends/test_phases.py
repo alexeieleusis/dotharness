@@ -105,4 +105,4 @@ def test_record_equality_hash_and_frozen():
     assert a != PhaseResolution("build", BackendName.PI, None, "phase")
     assert isinstance(b.backend, BackendName) and b.backend == "pi"
     with pytest.raises(dataclasses.FrozenInstanceError):
-        a.model = "x"  # type: ignore[misc]
+        a.model = "x"  # ty: ignore[invalid-assignment]

@@ -8,7 +8,7 @@ when a phase sets a model for a backend that cannot take one.
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass, replace
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar, cast
 
 from dotharness.backends import BackendName, describe_names, get, names
 
@@ -33,7 +33,7 @@ class PhaseResolution:
 
 def supports_model(backend_name: str) -> bool:
     """Whether the backend's options type has a ``model`` field."""
-    return any(f.name == "model" for f in fields(get(backend_name).options_type))
+    return any(f.name == "model" for f in fields(cast("type[Any]", get(backend_name).options_type)))
 
 
 def with_model(options: _O, model: str | None) -> _O:
@@ -41,9 +41,9 @@ def with_model(options: _O, model: str | None) -> _O:
 
     ``None`` leaves the options object as is, and so do options without a ``model`` field.
     """
-    if model is None or not is_dataclass(options) or not any(f.name == "model" for f in fields(options)):
+    if model is None or not is_dataclass(options) or not any(f.name == "model" for f in fields(cast("Any", options))):
         return options
-    return replace(options, model=model)  # type: ignore[type-var]
+    return cast("_O", replace(cast("Any", options), model=model))
 
 
 def format_phase(record: PhaseResolution) -> str:
