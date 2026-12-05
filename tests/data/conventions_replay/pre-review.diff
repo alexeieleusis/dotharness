@@ -1,0 +1,60 @@
+diff --git a/src/features/search/useLocalDebounce.ts b/src/features/search/useLocalDebounce.ts
+new file mode 100644
+--- /dev/null
++++ b/src/features/search/useLocalDebounce.ts
+@@ -0,0 +1,9 @@
++import { useEffect, useState } from "react";
++
++// REPLAY_CASE_HOOK
++export function useLocalDebounce(value: string, delayMs: number) {
++  const [debounced, setDebounced] = useState(value);
++  useEffect(() => {
++    const id = setTimeout(() => setDebounced(value), delayMs);
++    return () => clearTimeout(id);
++  }, [value, delayMs]);
++  return debounced;
++}
+diff --git a/src/features/profile/ProfileCard.tsx b/src/features/profile/ProfileCard.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/features/profile/ProfileCard.tsx
+@@ -0,0 +1,8 @@
++export function ProfileCard({ name }: { name: string }) {
++  return (
++    // REPLAY_CASE_LAYOUT
++    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
++      <h2>{name}</h2>
++    </div>
++  );
++}
+diff --git a/src/features/settings/SaveBar.tsx b/src/features/settings/SaveBar.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/features/settings/SaveBar.tsx
+@@ -0,0 +1,7 @@
++export function SaveBar({ onSave }: { onSave: () => void }) {
++  return (
++    // REPLAY_CASE_CONTROL
++    <button className="save-bar-button" onClick={onSave}>Save</button>
++  );
++}
+diff --git a/src/features/team/TeamList.tsx b/src/features/team/TeamList.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/features/team/TeamList.tsx
+@@ -0,0 +1,6 @@
++import { Avatar } from "../../shared/ui/Avatar";
++
++export function TeamList({ url }: { url: string }) {
++  // REPLAY_CASE_DEFAULT_PROP
++  return <Avatar src={url} size="md" />;
++}
+diff --git a/src/features/billing/InvoiceRow.tsx b/src/features/billing/InvoiceRow.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/features/billing/InvoiceRow.tsx
+@@ -0,0 +1,5 @@
++export function InvoiceRow({ issuedAt }: { issuedAt: Date }) {
++  // REPLAY_CASE_DOC_RULE
++  return <td>{issuedAt.toLocaleDateString()}</td>;
++}
