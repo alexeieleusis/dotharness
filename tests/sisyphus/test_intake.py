@@ -545,3 +545,23 @@ def test_no_harness_imports() -> None:
 def test_parse_open_decisions_nested_heading_stays_in_section() -> None:
     text = "## Open decisions log\n### Open questions\n1. A?\n### Notes\n2. B?\n## Next\n"
     assert [d.number for d in parse_open_decisions(text)] == [1, 2]
+
+
+def test_brief_path_placeholder_constants() -> None:
+    from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
+    from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
+
+    assert set(BRIEF_PATH_PLACEHOLDERS) == {"<item-id>", "<workspace_dir>"}
+    assert WORKSPACE_DIR_PLACEHOLDER == "<workspace_dir>"
+    assert WORKSPACE_DIR_PLACEHOLDER in BRIEF_PATH_PLACEHOLDERS
+
+
+def test_resolve_brief_path_tokens_and_error_text_unchanged() -> None:
+    cfg = SisyphusConfig(project=ProjectConfig(brief_path_template="<workspace_dir>/<item-id>.md", workspace_dir="/ws"))
+    assert resolve_brief_path(cfg, "ENG-1") == Path("/ws/eng-1.md")
+    bad = SisyphusConfig(project=ProjectConfig(brief_path_template="<workspace_dir>/b.md"))
+    with pytest.raises(
+        intake.IntakeError,
+        match=re.escape("brief_path_template uses <workspace_dir> but [project].workspace_dir is not set"),
+    ):
+        resolve_brief_path(bad, "X")

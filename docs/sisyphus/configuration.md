@@ -61,6 +61,8 @@ is a config error, and so is a `[source.host]` table next to `code_host = false`
 never used). Pushing to `origin` still works as before: an `origin` that accepts pushes remains a precondition. See
 [No code host](usage.md#no-code-host).
 
+`sisyphus doctor` rejects an unsupported `<token>` in `brief_path_template` and checks that `workspace_dir` exists and is writable; see [`sisyphus doctor`](usage.md#sisyphus-doctor).
+
 In `brief_path_template`, `<item-id>` is the folded stem of the work-item reference: the reference is
 ASCII-lower-cased and escaped, substituted as `template.replace("<item-id>", encode_item(item))`. For example
 `#147` gives `_23147` and the mixed-case `ENG-12` gives `eng-12`, so the brief is `<workspace_dir>/eng-12.brief.md`
@@ -139,6 +141,9 @@ and for label removal. Earlier, other Sisyphus calls to the code host CLI had a 
 This is a documented deviation from the design goal G1. A read timeout raises `CodeHostTimeoutError` with
 `write=False`. A label removal timeout raises it with `write=True`.
 
+`sisyphus doctor` bounds its own network-facing calls (`git ls-remote` against `origin` and the code host reads) at
+10 seconds each, and a timeout there is a `WARN`. See [`sisyphus doctor`](usage.md#sisyphus-doctor).
+
 ### `[agent]`
 
 | Key | Type | Default |
@@ -184,6 +189,8 @@ in the file and have no effect.
 | Key | Type | Default |
 |---|---|---|
 | `path_template` | string | `"<workspace_dir>/digest-<date>.md"` |
+
+The supported placeholders are `<date>` and `<workspace_dir>`; `sisyphus doctor` fails on any other `<token>` (see [`sisyphus doctor`](usage.md#sisyphus-doctor)).
 
 ### `[knowledge]`
 
