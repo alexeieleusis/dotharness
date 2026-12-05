@@ -461,6 +461,26 @@ def _total_chars(docs: Sequence[ConventionDoc]) -> int:
     return sum(len(d.text) for d in docs)
 
 
+def _drop_convention_docs(result: list[ConventionDoc], cap: int) -> None:
+    """Drop non-``agents`` docs in place (``_CONVENTION_DROP_ORDER``, last first) until the total fits ``cap``."""
+    for category in _CONVENTION_DROP_ORDER:
+        for i in reversed(range(len(result))):
+            if cap > 0 and _total_chars(result) <= cap:  # cap 0 drops every non-agents doc, even empty ones
+                return
+            if result[i].category == category:
+                del result[i]
+
+
+def _truncate_convention_docs(result: list[ConventionDoc], cap: int) -> None:
+    """Hard-truncate docs in place, last first, until the total fits ``cap``."""
+    for i in reversed(range(len(result))):
+        excess = _total_chars(result) - cap
+        if excess <= 0:
+            break
+        doc = result[i]
+        result[i] = doc._replace(text=doc.text[: max(0, len(doc.text) - excess)])
+
+
 def reduce_conventions(docs: Sequence[ConventionDoc], cap: int, touched: Sequence[str]) -> list[ConventionDoc]:
     """Fit ``docs`` into ``cap`` total characters; pure, input order kept, inputs never mutated.
 
@@ -478,18 +498,8 @@ def reduce_conventions(docs: Sequence[ConventionDoc], cap: int, touched: Sequenc
         result = [
             d._replace(text=_reduce_to_touched_sections(d.text, touched)) if len(d.text) > cap else d for d in result
         ]
-    for category in _CONVENTION_DROP_ORDER:
-        for i in reversed(range(len(result))):
-            if cap > 0 and _total_chars(result) <= cap:  # cap 0 drops every non-agents doc, even empty ones
-                return result
-            if result[i].category == category:
-                del result[i]
-    for i in reversed(range(len(result))):
-        excess = _total_chars(result) - cap
-        if excess <= 0:
-            break
-        doc = result[i]
-        result[i] = doc._replace(text=doc.text[: max(0, len(doc.text) - excess)])
+    _drop_convention_docs(result, cap)
+    _truncate_convention_docs(result, cap)
     return result
 
 
