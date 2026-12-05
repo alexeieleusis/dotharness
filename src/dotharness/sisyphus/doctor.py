@@ -287,11 +287,20 @@ def _timeout_check(name: str) -> Check:
     return _fail(name, "git timed out after 10s", f"check that {_REPO_KEY} is on a responsive disk, then re-run")
 
 
+async def _bounded_git(runner: SubprocessRunner, repo: Path, args: Sequence[str]) -> GitRun:
+    """Run git via :func:`run_git` under a ``_GIT_TIMEOUT`` deadline; a missed deadline is ``timed_out``."""
+    try:
+        async with asyncio.timeout(_GIT_TIMEOUT):
+            return await run_git(runner, repo, args)
+    except TimeoutError:
+        return GitRun("timed_out")
+
+
 async def _git(
     runner: SubprocessRunner, name: str, repo: Path, args: Sequence[str], *, allow_nonzero: bool = False
 ) -> CommandResult:
     """Run ``git -C <repo> <args>`` bounded to ``_GIT_TIMEOUT``; raise :class:`_GitFailure` on timeout, not found or failure."""
-    run = await run_git(runner, repo, args, _GIT_TIMEOUT)
+    run = await _bounded_git(runner, repo, args)
     if run.outcome == "timed_out":
         raise _GitFailure(_timeout_check(name))
     if run.outcome == "not_found":
@@ -821,7 +830,7 @@ async def remote_reachable_check(runner: SubprocessRunner, repo_dir: str | None)
     repo = _repo_path(repo_dir)
     if repo is None:
         return _skipped_no_repo(_REMOTE_NAME)
-    run = await run_git(runner, repo, ["ls-remote", "--exit-code", "origin"], _GIT_TIMEOUT)
+    run = await _bounded_git(runner, repo, ["ls-remote", "--exit-code", "origin"])
     if run.outcome == "timed_out":
         return _git_host(_REMOTE_NAME, "warn", "origin did not answer within 10s (timed out)")
     if run.outcome == "not_found":
@@ -864,7 +873,7 @@ async def no_remote_sisyphus_check(runner: SubprocessRunner, repo_dir: str | Non
     repo = _repo_path(repo_dir)
     if repo is None:
         return _skipped_no_repo(_NO_SISYPHUS_NAME)
-    run = await run_git(runner, repo, ["ls-remote", "--heads", "origin", "sisyphus"], _GIT_TIMEOUT)
+    run = await _bounded_git(runner, repo, ["ls-remote", "--heads", "origin", "sisyphus"])
     res = run.result
     if run.outcome != "ok" or res is None:
         return _unquerable(_NO_SISYPHUS_NAME, run)
@@ -883,9 +892,7 @@ async def stale_origin_ref_check(runner: SubprocessRunner, repo_dir: str | None)
     repo = _repo_path(repo_dir)
     if repo is None:
         return _skipped_no_repo(_STALE_NAME)
-    run = await run_git(
-        runner, repo, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/sisyphus"], _GIT_TIMEOUT
-    )
+    run = await _bounded_git(runner, repo, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/sisyphus"])
     res = run.result
     if run.outcome != "ok" or res is None:
         return _unquerable(_STALE_NAME, run)
@@ -926,7 +933,7 @@ async def base_exists_check(
     repo = _repo_path(repo_dir)
     if repo is None:
         return _skipped_no_repo(_BASE_NAME)
-    run = await run_git(runner, repo, ["ls-remote", "--exit-code", "--heads", "origin", base], _GIT_TIMEOUT)
+    run = await _bounded_git(runner, repo, ["ls-remote", "--exit-code", "--heads", "origin", base])
     res = run.result
     where = f"{base} ({_source_label(source)})"
     if res is not None and res.returncode in (0, _EXIT_NO_MATCH):
