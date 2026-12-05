@@ -53,6 +53,35 @@ registered in a registry. `ai_backend.launch`, `select_backend`, the config vali
    (`dotharness.backends.testing`), which runs over every registered backend, and add argv tests
    for the new builder.
 
+A new backend needs no change to the per-phase resolver (`backends/phases.py`): the model-support
+check asks whether the backend's options type has a `model` field, so it is generic.
+
+### Per-phase backend selection
+
+A tool that lets a phase pick its own backend and model reads a table per phase:
+
+```toml
+[<tool>.phases.<phase>]
+backend = 'claude'            # optional; one of the registered backend names
+model = '<model name>'        # optional; non-empty string
+```
+
+`resolve_phase` in `src/dotharness/backends/phases.py` applies these rules, and `format_phase` renders
+the result as `phase <phase> -> backend <backend> [model <model>]` for run records and logs.
+
+1. Precedence is phase override, then tool-level backend, then tool default.
+2. A `model` without a `backend` keeps the inherited backend.
+3. An unknown phase key, an unknown backend, a non-table entry or a key other than `backend` and
+   `model` fails at config load, and the error lists the valid values; an empty `model` is an error.
+4. A non-empty `model` for a backend whose options have no `model` field logs a warning at load and
+   is ignored.
+5. There is no fallback: when a resolved backend cannot run, the error names the phase, the backend
+   and the cause.
+6. Timeouts stay tool-level; the phase table carries no timeout or permission setting.
+7. `model` must never hold a credential.
+
+Valid phase keys, backend names per tool and example config are in each tool's own docs.
+
 ## Finding and decision IDs
 
 I-6 findings are `F-<area>-<n>` and carry a verdict (`apply now`, `defer`, `no action (justified)`). Triage table, I-7

@@ -17,6 +17,7 @@ class ClaudeOptions:
     disable_slash_commands: bool = False
     output_format: str | None = None
     allowed_tools: str | None = None
+    model: str | None = None
 
 
 def build_claude_command(
@@ -29,6 +30,7 @@ def build_claude_command(
     disable_slash_commands: bool = False,
     output_format: str | None = None,
     allowed_tools: str | None = None,
+    model: str | None = None,
 ) -> list[str]:
     """Build the ``claude`` argv. Callers choose every flag; nothing is on by default."""
     cmd = ["claude"]
@@ -46,6 +48,8 @@ def build_claude_command(
         cmd += ["--permission-mode", permission_mode]
     if allowed_tools:
         cmd += ["--allowedTools", allowed_tools]
+    if model:
+        cmd += ["--model", model]
     return cmd
 
 
@@ -65,6 +69,7 @@ class ClaudeBackend(BackendBase):
             disable_slash_commands=options.disable_slash_commands,
             output_format=options.output_format,
             allowed_tools=options.allowed_tools,
+            model=options.model,
         )
 
     def prompt_reference(self, path: Path) -> str:
