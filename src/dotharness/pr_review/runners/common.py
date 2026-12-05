@@ -381,6 +381,20 @@ def _markdown_link_paths(text: str) -> list[str]:
     return paths
 
 
+async def _read_convention_doc(
+    ref: str, path: str, category: ConventionCategory, cwd: str, env: dict, seen: set[str]
+) -> ConventionDoc | None:
+    """Read one not-yet-seen regular file from the tree of ``ref``; None when skipped. Records it in ``seen``."""
+    blob = None if not path or path.startswith("/") else await _resolve_blob(ref, path, cwd, env)
+    if blob is None or blob[0] in seen:
+        return None
+    text = await _git_out(["cat-file", "blob", blob[1]], cwd, env)
+    if text is None:
+        return None
+    seen.add(blob[0])
+    return ConventionDoc(blob[0], text, category)
+
+
 async def discover_convention_docs(cwd: str, base_branch: str, extra_paths: Sequence[str] = ()) -> list[ConventionDoc]:
     """Convention docs as they exist on the base branch (never the working tree or PR head).
 
@@ -395,15 +409,9 @@ async def discover_convention_docs(cwd: str, base_branch: str, extra_paths: Sequ
     seen: set[str] = set()
 
     async def read(path: str, category: ConventionCategory) -> ConventionDoc | None:
-        blob = None if not path or path.startswith("/") else await _resolve_blob(ref, path, cwd, env)
-        if blob is None or blob[0] in seen:
-            return None
-        text = await _git_out(["cat-file", "blob", blob[1]], cwd, env)
-        if text is None:
-            return None
-        seen.add(blob[0])
-        doc = ConventionDoc(blob[0], text, category)
-        docs.append(doc)
+        doc = await _read_convention_doc(ref, path, category, cwd, env, seen)
+        if doc is not None:
+            docs.append(doc)
         return doc
 
     agents = await read("AGENTS.md", "agents")
