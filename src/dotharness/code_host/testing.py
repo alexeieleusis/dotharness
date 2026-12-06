@@ -637,7 +637,7 @@ class InMemoryCodeHost:
     ) -> Comment:
         """Append a change-request-level comment. ``updated_at`` is its edit time (None: the host reports none)."""
         self._require_change_request(repo, number)
-        comment = replace(self._new_comment(repo, number, User(author), body), updated_at=updated_at)
+        comment: Comment = replace(self._new_comment(repo, number, User(author), body), updated_at=updated_at)
         self._comments.setdefault(repo, {}).setdefault(number, []).append(comment)
         self._version += 1
         return comment
