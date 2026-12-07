@@ -24,6 +24,7 @@ from dotharness.code_host.errors import (
     TokenCommandError,
     UnsupportedCapabilityError,
 )
+from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SEPARATOR, DISCLAIMER_SUFFIX_LEN
 from dotharness.code_host.models import (
     ChangeRequestState,
     Check,
@@ -61,6 +62,12 @@ from dotharness.code_host.reference_remote import _split_host_and_path
 from dotharness.subprocess_runner import RunResult
 from dotharness.vibe_heal.review.models import FileReview, ReviewIssue, ReviewResult
 from dotharness.vibe_heal.review.render import build_fallback_body, build_review
+
+
+def _disclaimed(text: str) -> str:
+    """The text as the reference host posts it: text, separator, disclaimer."""
+    return text + DISCLAIMER_SEPARATOR + DISCLAIMER
+
 
 REPO = RepositoryRef("myorg/myrepo")
 GH_OK = RunResult(0, "gh version 2.52.0", "")
@@ -406,12 +413,14 @@ class TestPostReview:
         await _post(sample_report)
 
         comments = _posts(mock_run)[0]["comments"]
-        assert comments[0]["body"] == "**python:S1481** Remove unused variable\n\nhttps://rules.example.com/S1481"
+        assert comments[0]["body"] == _disclaimed(
+            "**python:S1481** Remove unused variable\n\nhttps://rules.example.com/S1481"
+        )
         assert comments[0]["path"] == "src/example.py"
         assert comments[0]["line"] == 10
         assert comments[0]["side"] == "RIGHT"
         assert set(comments[0]) == {"path", "line", "side", "body"}
-        assert comments[1]["body"] == "**python:S1192** Useless import"
+        assert comments[1]["body"] == _disclaimed("**python:S1192** Useless import")
 
     async def test_builds_correct_api_endpoint(self, sample_report, mocker) -> None:
         mock_run = _flow(mocker, (0, "{}", ""))
@@ -447,8 +456,8 @@ class TestPostReview:
         assert _posts(mock_run) == [
             {
                 "event": "COMMENT",
-                "body": "my body",
-                "comments": [{"path": "a.py", "line": 3, "side": "RIGHT", "body": "hello"}],
+                "body": _disclaimed("my body"),
+                "comments": [{"path": "a.py", "line": 3, "side": "RIGHT", "body": _disclaimed("hello")}],
             }
         ]
 
@@ -526,7 +535,7 @@ class TestPostReview:
     async def test_posts_given_body(self, mocker) -> None:
         mock_run = _flow(mocker, (0, "{}", ""))
         await _host().discussion.post_review(REPO, 1, body="given body", inline_comments=[])
-        assert _posts(mock_run)[0]["body"] == "given body"
+        assert _posts(mock_run)[0]["body"] == _disclaimed("given body")
         assert _posts(mock_run)[0]["comments"] == []
 
 
@@ -751,6 +760,52 @@ class TestSizeLimits:
         fallback = _posts(mock_run)[1]["body"]
         assert len(fallback) <= _MAX_REVIEW_BODY_CHARS
         assert fallback.startswith("yyy")
+        assert fallback.endswith(DISCLAIMER)
+
+    async def test_truncated_body_ends_with_disclaimer_and_fits(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        await _host().discussion.post_review(REPO, 1, body="x" * (_MAX_REVIEW_BODY_CHARS + 10), inline_comments=[])
+        body = _posts(mock_run)[0]["body"]
+        assert body.endswith(DISCLAIMER)
+        assert len(body) <= _MAX_REVIEW_BODY_CHARS
+        assert "review body truncated" in body
+
+    async def test_truncated_body_uses_full_budget(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        await _host().discussion.post_review(REPO, 1, body="x" * (_MAX_REVIEW_BODY_CHARS + 10), inline_comments=[])
+        assert len(_posts(mock_run)[0]["body"]) == _MAX_REVIEW_BODY_CHARS
+
+    @pytest.mark.parametrize("extra", [-DISCLAIMER_SUFFIX_LEN - 1, -DISCLAIMER_SUFFIX_LEN, -1, 0])
+    async def test_body_near_limit_still_fits_and_ends_with_disclaimer(self, mocker, extra) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        await _host().discussion.post_review(REPO, 1, body="x" * (_MAX_REVIEW_BODY_CHARS + extra), inline_comments=[])
+        body = _posts(mock_run)[0]["body"]
+        assert body.endswith(DISCLAIMER)
+        assert len(body) <= _MAX_REVIEW_BODY_CHARS
+
+    async def test_body_that_fits_only_gets_the_disclaimer(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        body = "x" * (_MAX_REVIEW_BODY_CHARS - DISCLAIMER_SUFFIX_LEN)
+        await _host().discussion.post_review(REPO, 1, body=body, inline_comments=[])
+        assert _posts(mock_run)[0]["body"] == _disclaimed(body)
+
+    async def test_inline_comments_are_not_truncated_and_each_carries_the_disclaimer(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        long_text = "c" * (_MAX_REVIEW_BODY_CHARS + 10)
+        comments = [InlineComment(long_text, Anchor("a.py", i + 1, "RIGHT")) for i in range(_MAX_INLINE_COMMENTS + 5)]
+        await _host().discussion.post_review(REPO, 1, body="b", inline_comments=comments)
+        payload = _posts(mock_run)[0]
+        assert all(c["body"] == _disclaimed(long_text) for c in payload["comments"])
+        assert payload["body"].count(DISCLAIMER) + sum(c["body"].count(DISCLAIMER) for c in payload["comments"]) == (
+            _MAX_INLINE_COMMENTS + 1
+        )
+
+    async def test_marker_stays_before_disclaimer(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        await _host().discussion.post_review(REPO, 1, body="text [focused-review-bot]", inline_comments=[])
+        body = _posts(mock_run)[0]["body"]
+        assert body == _disclaimed("text [focused-review-bot]")
+        assert "[focused-review-bot]" in body
 
 
 class TestPostJson:
@@ -1911,10 +1966,10 @@ class TestDiscussionOperations:
     async def test_post_comment(self, mocker) -> None:
         mock_run = _recorder(mocker, (0, "https://examplehost.test/myorg/myrepo/pull/3#issuecomment-123\n", ""))
         comment = await _host().discussion.post_comment(REPO, 3, "hello")
-        assert _argv(mock_run) == ["gh", "pr", "comment", "3", "--repo", R, "--body", "hello"]
+        assert _argv(mock_run) == ["gh", "pr", "comment", "3", "--repo", R, "--body", _disclaimed("hello")]
         assert (comment.id, comment.body, comment.url) == (
             "123",
-            "hello",
+            _disclaimed("hello"),
             "https://examplehost.test/myorg/myrepo/pull/3#issuecomment-123",
         )
 
@@ -1940,7 +1995,7 @@ class TestDiscussionOperations:
         comment = await _host().discussion.reply(REPO, 3, "T1", "hi")
         assert _argv(mock_run) == [
             *("gh", "api", "graphql", "-f", f"query={_REPLY_MUTATION}"),
-            *("-f", "threadId=T1", "-f", "body=hi"),
+            *("-f", "threadId=T1", "-f", f"body={_disclaimed('hi')}"),
         ]
         assert (comment.id, comment.body, comment.author.login) == ("55", "hi", "me")
 

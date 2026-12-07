@@ -38,7 +38,7 @@ from dotharness.code_host.errors import (
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
 from dotharness.code_host.interfaces import CodeHost
-from dotharness.code_host.limits import DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS
+from dotharness.code_host.limits import DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS, DISCLAIMER_SUFFIX_LEN, append_disclaimer
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
@@ -305,10 +305,25 @@ def identity_check(expected_repo_name: str) -> IdentityCheck:
 # --------------------------------------------------------------------------------------------------------------------
 
 
+def _decorate(body: str) -> str:
+    """Return ``body`` ending with the disclaimer. The one place in this module that appends it."""
+    return append_disclaimer(body)
+
+
+def _reserve() -> int:
+    """Code points ``_decorate`` may add to a body. The one place in this module that reads the suffix length."""
+    return DISCLAIMER_SUFFIX_LEN
+
+
 def _truncate_body(body: str) -> str:
-    if len(body) <= _MAX_REVIEW_BODY_CHARS:
-        return body
-    return body[: _MAX_REVIEW_BODY_CHARS - len(_TRUNCATION_NOTICE)] + _TRUNCATION_NOTICE
+    """Return the review body with the disclaimer, cut so the result fits ``_MAX_REVIEW_BODY_CHARS``.
+
+    A cut body ends with the truncation notice and then the disclaimer, so the disclaimer is always last.
+    """
+    decorated = _decorate(body)
+    if len(decorated) <= _MAX_REVIEW_BODY_CHARS:
+        return decorated
+    return _decorate(body[: _MAX_REVIEW_BODY_CHARS - len(_TRUNCATION_NOTICE) - _reserve()] + _TRUNCATION_NOTICE)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -903,7 +918,7 @@ class _Discussion:
             "event": "COMMENT",
             "body": _truncate_body(body),
             "comments": [
-                {"path": c.anchor.path, "line": c.anchor.line, "side": c.anchor.side, "body": c.body}
+                {"path": c.anchor.path, "line": c.anchor.line, "side": c.anchor.side, "body": _decorate(c.body)}
                 for c in inline_comments[:_MAX_INLINE_COMMENTS]
             ],
         }
@@ -961,6 +976,7 @@ class _Discussion:
 
     async def post_comment(self, repo: RepositoryRef, number: int, body: str) -> Comment:
         """Post a change-request-level comment (``gh pr comment N --repo R --body B``). The id comes from the URL."""
+        body = _decorate(body)
         outcome = await self._gh.ok(
             ("pr", "comment", str(number), "--repo", repo.value, "--body", body), "Discussion.post_comment", write=True
         )
@@ -983,7 +999,7 @@ class _Discussion:
         thread globally.
         """
         data = await self._gh.graphql(
-            _REPLY_MUTATION, "Discussion.reply", {"threadId": thread_id, "body": body}, write=True
+            _REPLY_MUTATION, "Discussion.reply", {"threadId": thread_id, "body": _decorate(body)}, write=True
         )
         reply = _path(data, "addPullRequestReviewThreadReply", "comment")
         return _graphql_comment(reply)
