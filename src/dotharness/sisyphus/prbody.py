@@ -232,6 +232,21 @@ def _handoff_deviation(stem: str, path: Path) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _stem_deviation(stem: str, files: list[Path]) -> tuple[list[str], list[str]]:
+    """``(entries, notes)`` for one leaf's handoff files."""
+    if not files:
+        return [], [f"Note: no handoff found for {stem}."]
+    entries: list[str] = []
+    notes: list[str] = []
+    for path in files:
+        entry, note = _handoff_deviation(stem, path)
+        if entry:
+            entries.append(entry)
+        if note:
+            notes.append(note)
+    return entries, notes
+
+
 def extract_deviations(handoff_dir: Path, stems: Sequence[str]) -> str:
     """Deviations from each leaf's handoff(s); notes for missing handoffs or bullets."""
     try:
@@ -240,22 +255,16 @@ def extract_deviations(handoff_dir: Path, stems: Sequence[str]) -> str:
         return f"Note: Deviations unavailable: handoffs directory {handoff_dir.name} is absent or unreadable."
     if stems and not any(by_stem[s] for s in stems):
         return f"Note: no handoffs found for any of the {len(stems)} leaves; deviations could not be checked."
-    entries: list[str] = []
-    notes: list[str] = []
+    all_entries: list[str] = []
+    all_notes: list[str] = []
     for stem in stems:
-        files = by_stem[stem]
-        if not files:
-            notes.append(f"Note: no handoff found for {stem}.")
-        for path in files:
-            entry, note = _handoff_deviation(stem, path)
-            if entry:
-                entries.append(entry)
-            if note:
-                notes.append(note)
-    if not entries and not notes:
+        entries, notes = _stem_deviation(stem, by_stem[stem])
+        all_entries.extend(entries)
+        all_notes.extend(notes)
+    if not all_entries and not all_notes:
         return "None reported."
-    parts = list(entries)
-    parts.extend(notes)
+    parts = list(all_entries)
+    parts.extend(all_notes)
     return "\n".join(parts)
 
 
