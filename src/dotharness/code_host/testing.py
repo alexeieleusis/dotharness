@@ -31,6 +31,7 @@ from dotharness.code_host.errors import (
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
 from dotharness.code_host.interfaces import CodeHost
+from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SEPARATOR
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
@@ -1285,6 +1286,12 @@ def _dummy_args(method: Callable[..., Any]) -> tuple[list[Any], dict[str, Any]]:
     return args, kwargs
 
 
+def _without_disclaimer(body: str) -> str:
+    """Return ``body`` without a trailing disclaimer; a host may or may not append one to what it posts."""
+    suffix = DISCLAIMER_SEPARATOR + DISCLAIMER
+    return body[: -len(suffix)] if body.endswith(suffix) else body
+
+
 class CodeHostConformance:
     """Behavior tests every host must pass.
 
@@ -1364,7 +1371,8 @@ class CodeHostConformance:
         result = await self._post(target, inline=2)
         assert result.fell_back is False
         assert result.reason is None
-        assert target.seeder.posts() == [PostedItem("review", "given body", 2)]
+        (post,) = target.seeder.posts()
+        assert (post.kind, _without_disclaimer(post.body), post.inline_count) == ("review", "given body", 2)
 
     async def test_post_review_with_fallback(self) -> None:
         """B-REV-2: a rejected review falls back to one top-level comment; fell_back true; reason has the cause."""
@@ -1377,7 +1385,7 @@ class CodeHostConformance:
         posts = target.seeder.posts()
         assert [p.kind for p in posts] == ["comment"]
         assert posts[0].inline_count == 0
-        assert posts[0].body == "given body"  # no fallback_body: the given body is the comment
+        assert _without_disclaimer(posts[0].body) == "given body"  # no fallback_body: the given body is the comment
 
     async def test_fallback_body_posted(self) -> None:
         """B-REV-3: with a fallback_body the fallback comment is that text."""
@@ -1386,7 +1394,7 @@ class CodeHostConformance:
         result = await self._post(target, fallback_body="fallback text")
         assert result.fell_back is True
         (post,) = target.seeder.posts()
-        assert post == PostedItem("comment", "fallback text")
+        assert (post.kind, _without_disclaimer(post.body)) == ("comment", "fallback text")
 
     async def test_reason_only_when_fell_back(self) -> None:
         """B-REV-4: reason is set if and only if fell_back is true."""
@@ -1953,8 +1961,12 @@ class CodeHostConformance:
         before = await discussion.comments(repo, cr.number)
         assert [(c.author.login if c.author else None, c.body) for c in before] == [("bob", "first"), ("cat", "second")]
         posted = await discussion.post_comment(repo, cr.number, "third")
-        assert posted.body == "third"
-        assert [c.body for c in await discussion.comments(repo, cr.number)] == ["first", "second", "third"]
+        assert _without_disclaimer(posted.body) == "third"
+        assert [_without_disclaimer(c.body) for c in await discussion.comments(repo, cr.number)] == [
+            "first",
+            "second",
+            "third",
+        ]
         assert list(await discussion.comments(repo, other.number)) == []
 
     async def test_review_threads_and_reply(self) -> None:
@@ -1978,9 +1990,9 @@ class CodeHostConformance:
         assert [(t.is_resolved, t.anchor) for t in threads] == [(False, anchor), (True, Anchor("src/b.py", 9, "RIGHT"))]
         assert [[c.body for c in t.comments] for t in threads] == [["why?"], ["ok"]]
         reply = await discussion.reply(repo, cr.number, open_thread.id, "because")
-        assert reply.body == "because"
+        assert _without_disclaimer(reply.body) == "because"
         after = await discussion.review_threads(repo, cr.number)
-        assert [c.body for c in after[0].comments] == ["why?", "because"]
+        assert [_without_disclaimer(c.body) for c in after[0].comments] == ["why?", "because"]
         assert [c.body for c in after[1].comments] == ["ok"]
         try:
             await discussion.reply(repo, cr.number, "no-such-thread", "x")
