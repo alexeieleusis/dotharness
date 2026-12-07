@@ -34,7 +34,6 @@ from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig, RepoConfig, SubDir
 from dotharness.pr_review.runners.linked_ticket_parse import (
     _ISSUE_REF_RE,
-    _LINEAR_LINKBACK_RE,
     LINEAR_LINKBACK_MARKER,
     _match_identity_and_number,
     _parse_linear_linkback_comment,
@@ -62,13 +61,9 @@ from dotharness.subprocess_runner import run
 __all__ = [
     "LINEAR_LINKBACK_MARKER",
     "TEST_LAYER_FAILED",
-    "_ISSUE_REF_RE",
-    "_LINEAR_LINKBACK_RE",
     "LinkedTicket",
     "_build_pr_metadata_trailer",
     "_build_prior_findings_section",
-    "_match_identity_and_number",
-    "_parse_linear_linkback_comment",
     "build_conventions_review_prompt",
     "build_design_review_prompt",
     "build_file_review_section",
