@@ -261,3 +261,40 @@ def test_review_prompt_without_disclaimer_never_mentions_it(name: str) -> None:
     assert "<!-- if" not in disabled
     assert "<!-- endif" not in disabled
     assert "\n\n\n" not in disabled
+
+
+SUMMARY_FOCUSED_ADDRESS = ("review-summary.md", "focused-review.md", "address-comment.md")
+FOCUSED_MARKER = "<Marker>"
+
+
+@pytest.mark.parametrize("name", SUMMARY_FOCUSED_ADDRESS)
+def test_summary_focused_and_address_prompts_ask_for_the_disclaimer_last(name: str) -> None:
+    enabled = render_prompt(_read(TEMPLATES / name), PROMPT_VARIABLES)
+    assert enabled.count(DISCLAIMER) == 1
+    assert "blank line" in enabled
+    assert "last" in enabled[enabled.index(DISCLAIMER) - 80 : enabled.index(DISCLAIMER) + 200]
+    assert "<host-disclaimer>" not in enabled
+
+
+@pytest.mark.parametrize("name", SUMMARY_FOCUSED_ADDRESS)
+def test_summary_focused_and_address_prompts_without_disclaimer_never_mention_it(name: str) -> None:
+    disabled = render_prompt(_read(TEMPLATES / name), PROMPT_VARIABLES_NO_DISCLAIMER)
+    assert DISCLAIMER not in disabled
+    assert "disclaimer" not in disabled.lower()
+    assert "automated tool" not in disabled
+    assert "<!-- if" not in disabled
+    assert "<!-- endif" not in disabled
+    assert "\n\n\n" not in disabled
+
+
+def test_focused_review_keeps_the_marker_requirement_and_orders_it_before_the_disclaimer() -> None:
+    template = _read(TEMPLATES / "focused-review.md")
+    for variables in (PROMPT_VARIABLES, PROMPT_VARIABLES_NO_DISCLAIMER):
+        rendered = render_prompt(template, variables)
+        assert "It MUST include the marker verbatim." in rendered
+        assert rendered.count(FOCUSED_MARKER) == 3
+        assert "at the end of the body" not in rendered
+        assert "line at the end" not in rendered
+    enabled = render_prompt(template, PROMPT_VARIABLES)
+    assert enabled.index("After the marker") < enabled.index(DISCLAIMER)
+    assert "part of that one" in enabled
