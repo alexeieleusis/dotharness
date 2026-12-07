@@ -503,6 +503,7 @@ def host_selection(config: HarnessConfig) -> HostSelection:
         options=config.harness.host_options,
         token_cmd=config.harness.host_token_cmd,
         working_directory=config.repo.working_dir if config.repo.working_dir.is_dir() else None,
+        disclaimer=config.harness.disclaimer,
     )
 
 

@@ -25,6 +25,7 @@ from dotharness.code_host.models import (
     User,
     WorkItemState,
 )
+from dotharness.code_host.reference import PROMPT_VARIABLES_NO_DISCLAIMER
 from dotharness.code_host.testing import (
     FAKE_REGISTRATION,
     CodeHostConformance,
@@ -147,6 +148,61 @@ class TestFakeDisclaimer:
             inline_comments=[InlineComment(huge, Anchor("a.py", 1, "RIGHT"))],
         )
         assert fake.posts()[0].inline_bodies == (_disclaimed(huge),)
+
+
+class TestFakeDisclaimerOptOut:
+    async def _post_all(self, fake: InMemoryCodeHost) -> None:
+        host = fake.code_host()
+        repo = await host.repository.current()
+        await host.discussion.post_review(
+            repo, 1, body="b", inline_comments=[InlineComment("c", Anchor("a.py", 1, "RIGHT"))]
+        )
+        await host.discussion.post_comment(repo, 1, "pc")
+
+    async def test_default_is_on(self) -> None:
+        fake = InMemoryCodeHost()
+        await self._post_all(fake)
+        assert fake.posts()[0].body == _disclaimed("b")
+        assert fake.posts()[0].inline_bodies == (_disclaimed("c"),)
+        assert "host-disclaimer" in await fake.code_host().discussion.prompt_variables()
+
+    async def test_off_appends_nothing(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False)
+        await self._post_all(fake)
+        assert fake.posts()[0] == PostedItem("review", "b", 1, ("c",))
+        host = fake.code_host()
+        comment = (await host.discussion.post_comment(await host.repository.current(), 1, "x")).body
+        assert comment == "x"
+
+    async def test_off_reserves_nothing(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False)
+        limit = fake.code_host().declaration.limits.max_review_body_chars
+        host = fake.code_host()
+        repo = await host.repository.current()
+        await host.discussion.post_review(repo, 1, body="x" * limit, inline_comments=[])
+        await host.discussion.post_review(repo, 1, body="x" * (limit + 1), inline_comments=[])
+        first, second = fake.posts()
+        assert first.body == "x" * limit
+        assert len(second.body) == limit
+        assert DISCLAIMER not in second.body
+
+    async def test_off_supplies_no_disclaimer_variable(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False)
+        assert await fake.code_host().discussion.prompt_variables() == PROMPT_VARIABLES_NO_DISCLAIMER
+
+    async def test_explicit_prompt_variables_win(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False, prompt_variables={"a": "b"})
+        assert await fake.code_host().discussion.prompt_variables() == {"a": "b"}
+
+    async def test_registration_passes_the_switch(self) -> None:
+        assert FAKE_REGISTRATION.supports_disclaimer_opt_out is True
+        selection = HostSelection(
+            setting="s", name="dotharness.code_host.testing:FAKE_REGISTRATION", options={}, token_cmd=None
+        )
+        on = create_code_host(selection)
+        off = create_code_host(replace(selection, disclaimer=False))
+        assert "host-disclaimer" in await on.discussion.prompt_variables()
+        assert "host-disclaimer" not in await off.discussion.prompt_variables()
 
 
 class TestInMemorySpecifics:

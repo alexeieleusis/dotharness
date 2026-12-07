@@ -53,7 +53,7 @@ from dotharness.code_host.models import (
     WorkItem,
     WorkItemState,
 )
-from dotharness.code_host.reference import DECLARATION, PROMPT_VARIABLES
+from dotharness.code_host.reference import DECLARATION, PROMPT_VARIABLES, PROMPT_VARIABLES_NO_DISCLAIMER
 from dotharness.code_host.testing_contracts import (
     _EPOCH,
     NO_CHANGE_REQUEST_TEXT,
@@ -166,8 +166,13 @@ class InMemoryCodeHost:
         capabilities: frozenset[Capability] | None = None,
         declaration: HostDeclaration | None = None,
         prompt_variables: Mapping[str, str] | None = None,
+        disclaimer: bool = True,
     ) -> None:
-        self._prompt_variables: Mapping[str, str] = PROMPT_VARIABLES if prompt_variables is None else prompt_variables
+        self._disclaimer = disclaimer
+        if prompt_variables is not None:
+            self._prompt_variables: Mapping[str, str] = prompt_variables
+        else:
+            self._prompt_variables = PROMPT_VARIABLES if disclaimer else PROMPT_VARIABLES_NO_DISCLAIMER
         if capabilities is not None:
             declared = frozenset(capabilities)
             if declaration is not None and declaration.capabilities != declared:
@@ -1069,15 +1074,13 @@ def _truncate(text: str, limit: int, reserve: int) -> str:
 
 
 class _FakeDiscussion(_Facet):
-    @staticmethod
-    def _decorate(body: str) -> str:
-        """The single place where the disclaimer is appended to posted text."""
-        return append_disclaimer(body)
+    def _decorate(self, body: str) -> str:
+        """The single place where the disclaimer is appended to posted text (unchanged when the switch is off)."""
+        return append_disclaimer(body) if self._host._disclaimer else body
 
-    @staticmethod
-    def _reserve() -> int:
+    def _reserve(self) -> int:
         """The single place where room for the disclaimer is reserved in a truncated body."""
-        return DISCLAIMER_SUFFIX_LEN
+        return DISCLAIMER_SUFFIX_LEN if self._host._disclaimer else 0
 
     def _fit(self, text: str, limit: int) -> str:
         """Cut ``text`` to leave room for the disclaimer, then append it: the result ends with it and fits ``limit``."""
@@ -1249,15 +1252,18 @@ class FakeOptions:
     user: str = "fake-user"
 
 
-def _create_fake(options: FakeOptions, token_cmd: TokenCmd, working_directory: Path | None = None) -> CodeHost:
+def _create_fake(
+    options: FakeOptions, token_cmd: TokenCmd, working_directory: Path | None = None, *, disclaimer: bool = True
+) -> CodeHost:
     """Factory of ``FAKE_REGISTRATION``. The fake runs no command, so the token command and directory are unused."""
-    return InMemoryCodeHost(repository=options.repository, user=options.user).code_host()
+    return InMemoryCodeHost(repository=options.repository, user=options.user, disclaimer=disclaimer).code_host()
 
 
 FAKE_REGISTRATION = HostRegistration(
     interface_version=CODE_HOST_INTERFACE_VERSION,
     options_model=FakeOptions,
     factory=_create_fake,
+    supports_disclaimer_opt_out=True,
 )
 
 

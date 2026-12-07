@@ -838,3 +838,46 @@ def test_extra_convention_docs_non_list_rejected(minimal_toml, line):
 def test_extra_convention_docs_non_string_element_rejected(minimal_toml):
     with pytest.raises(ConfigError, match=r"repo\.extra_convention_docs"):
         load_config(_toml_with_base(minimal_toml, 'extra_convention_docs = ["a.md", 3]'))
+
+
+def _toml_with_harness_line(minimal_toml, line):
+    text = minimal_toml.read_text().replace("[harness]\n", f"[harness]\n{line}\n", 1)
+    minimal_toml.write_text(text)
+    return minimal_toml
+
+
+def test_disclaimer_defaults_to_true(minimal_toml):
+    assert load_config(minimal_toml).harness.disclaimer is True
+
+
+def test_disclaimer_false(minimal_toml):
+    cfg = load_config(_toml_with_harness_line(minimal_toml, "disclaimer = false"))
+    assert cfg.harness.disclaimer is False
+
+
+def test_disclaimer_true(minimal_toml):
+    assert load_config(_toml_with_harness_line(minimal_toml, "disclaimer = true")).harness.disclaimer is True
+
+
+@pytest.mark.parametrize("raw", ['"no"', "0", "1"])
+def test_disclaimer_non_boolean_rejected(minimal_toml, raw):
+    path = _toml_with_harness_line(minimal_toml, f"disclaimer = {raw}")
+    with pytest.raises(ConfigError, match=r"harness\.disclaimer must be a boolean, got"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(("line", "expected"), [("", True), ("disclaimer = false", False)])
+def test_host_selection_carries_disclaimer(minimal_toml, line, expected):
+    from dotharness.pr_review.runners.common import host_selection
+
+    cfg = load_config(_toml_with_harness_line(minimal_toml, line))
+    assert host_selection(cfg).disclaimer is expected
+
+
+@pytest.mark.parametrize(("line", "expected"), [("", True), ("disclaimer = false", False)])
+def test_build_host_passes_disclaimer(minimal_toml, line, expected, mocker):
+    from dotharness.pr_review import cli
+
+    create = mocker.patch.object(cli, "create_code_host")
+    cli._build_host(load_config(_toml_with_harness_line(minimal_toml, line)))
+    assert create.call_args.args[0].disclaimer is expected

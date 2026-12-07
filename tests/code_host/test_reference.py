@@ -51,6 +51,8 @@ from dotharness.code_host.reference import (
     _STDERR_TAIL,
     _THREADS_QUERY,
     DECLARATION,
+    PROMPT_VARIABLES,
+    PROMPT_VARIABLES_NO_DISCLAIMER,
     REGISTRATION,
     _create,
     _Gh,
@@ -930,6 +932,79 @@ class TestRegistration:
     def test_importing_loads_no_vibe_heal(self) -> None:
         code = "import sys, dotharness.code_host.reference; sys.exit(1 if [m for m in sys.modules if 'vibe_heal' in m] else 0)"
         assert subprocess.run([sys.executable, "-I", "-c", code], check=False).returncode == 0
+
+
+def _quiet_host():
+    """The reference host built through the registered factory with the disclaimer switched off."""
+    return create_code_host(HostSelection(setting="s", name="reference", options={}, token_cmd=None, disclaimer=False))
+
+
+class TestDisclaimerOptOut:
+    def test_registration_supports_the_opt_out(self) -> None:
+        assert REGISTRATION.supports_disclaimer_opt_out is True
+
+    async def test_default_on_through_factory(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        host = create_code_host(HostSelection(setting="s", name="reference", options={}, token_cmd=None))
+        await host.discussion.post_review(REPO, 1, body="b", inline_comments=[])
+        assert _posts(mock_run)[0]["body"] == _disclaimed("b")
+        assert await host.discussion.prompt_variables() == PROMPT_VARIABLES
+
+    async def test_off_review_and_inline_bodies_are_unchanged(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        comments = [InlineComment("c", Anchor("a.py", 1, "RIGHT"))]
+        await _quiet_host().discussion.post_review(REPO, 1, body="b", inline_comments=comments)
+        (payload,) = _posts(mock_run)
+        assert payload["body"] == "b"
+        assert [c["body"] for c in payload["comments"]] == ["c"]
+
+    async def test_off_fallback_body_is_unchanged(self, mocker) -> None:
+        mock_run = _flow(mocker, (1, "", "HTTP 422 bad"), (0, "{}", ""))
+        await _quiet_host().discussion.post_review(REPO, 1, body="b", inline_comments=[], fallback_body="fb")
+        assert _posts(mock_run)[1]["body"] == "fb"
+
+    async def test_off_truncated_body_reserves_nothing(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        await _quiet_host().discussion.post_review(
+            REPO, 1, body="x" * (_MAX_REVIEW_BODY_CHARS + 10), inline_comments=[]
+        )
+        body = _posts(mock_run)[0]["body"]
+        assert len(body) == _MAX_REVIEW_BODY_CHARS
+        assert body.endswith("review body truncated]") or "review body truncated" in body[-100:]
+        assert DISCLAIMER not in body
+
+    async def test_off_body_at_the_limit_is_not_truncated(self, mocker) -> None:
+        mock_run = _flow(mocker, (0, "{}", ""))
+        body = "x" * _MAX_REVIEW_BODY_CHARS
+        await _quiet_host().discussion.post_review(REPO, 1, body=body, inline_comments=[])
+        assert _posts(mock_run)[0]["body"] == body
+
+    async def test_off_comment_and_reply_are_unchanged(self, mocker) -> None:
+        mock_run = _recorder(mocker, (0, "https://examplehost.test/myorg/myrepo/pull/3#issuecomment-123\n", ""))
+        await _quiet_host().discussion.post_comment(REPO, 3, "hello")
+        assert _argv(mock_run)[-2:] == ["--body", "hello"]
+        mock_run = _recorder(
+            mocker,
+            _ok({
+                "data": {
+                    "addPullRequestReviewThreadReply": {
+                        "comment": {
+                            "id": "c",
+                            "databaseId": 55,
+                            "body": "hi",
+                            "createdAt": "2026-01-01T00:00:00Z",
+                            "author": {"login": "me", "__typename": "User"},
+                        }
+                    }
+                }
+            }),
+        )
+        await _quiet_host().discussion.reply(REPO, 3, "T1", "hi")
+        assert _argv(mock_run)[-2:] == ["-f", "body=hi"]
+
+    async def test_off_supplies_no_disclaimer_variable(self) -> None:
+        assert await _quiet_host().discussion.prompt_variables() == PROMPT_VARIABLES_NO_DISCLAIMER
+        assert "host-disclaimer" not in await _quiet_host().discussion.prompt_variables()
 
 
 # --------------------------------------------------------------------------------------------------------------------

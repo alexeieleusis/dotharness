@@ -317,25 +317,26 @@ def identity_check(expected_repo_name: str) -> IdentityCheck:
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def _decorate(body: str) -> str:
-    """Return ``body`` ending with the disclaimer. The one place in this module that appends it."""
-    return append_disclaimer(body)
+def _decorate(body: str, *, disclaimer: bool = True) -> str:
+    """Return ``body`` ending with the disclaimer (unchanged when off). The one place in this module that appends it."""
+    return append_disclaimer(body) if disclaimer else body
 
 
-def _reserve() -> int:
+def _reserve(*, disclaimer: bool = True) -> int:
     """Code points ``_decorate`` may add to a body. The one place in this module that reads the suffix length."""
-    return DISCLAIMER_SUFFIX_LEN
+    return DISCLAIMER_SUFFIX_LEN if disclaimer else 0
 
 
-def _truncate_body(body: str) -> str:
+def _truncate_body(body: str, *, disclaimer: bool = True) -> str:
     """Return the review body with the disclaimer, cut so the result fits ``_MAX_REVIEW_BODY_CHARS``.
 
     A cut body ends with the truncation notice and then the disclaimer, so the disclaimer is always last.
     """
-    decorated = _decorate(body)
+    decorated = _decorate(body, disclaimer=disclaimer)
     if len(decorated) <= _MAX_REVIEW_BODY_CHARS:
         return decorated
-    return _decorate(body[: _MAX_REVIEW_BODY_CHARS - len(_TRUNCATION_NOTICE) - _reserve()] + _TRUNCATION_NOTICE)
+    cut = _MAX_REVIEW_BODY_CHARS - len(_TRUNCATION_NOTICE) - _reserve(disclaimer=disclaimer)
+    return _decorate(body[:cut] + _TRUNCATION_NOTICE, disclaimer=disclaimer)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -896,14 +897,15 @@ def _review_endpoint(repo: RepositoryRef, number: int) -> list[str]:
 
 
 class _Discussion:
-    def __init__(self, gh: _Gh) -> None:
+    def __init__(self, gh: _Gh, *, disclaimer: bool = True) -> None:
         self._gh = gh
+        self._disclaimer = disclaimer
 
     async def comments_script(self) -> Path:  # NOSONAR python:S7503 - implements an async protocol
         return PR_COMMENTS_SCRIPT
 
     async def prompt_variables(self) -> Mapping[str, str]:  # NOSONAR python:S7503 - implements an async protocol
-        return PROMPT_VARIABLES
+        return PROMPT_VARIABLES if self._disclaimer else PROMPT_VARIABLES_NO_DISCLAIMER
 
     async def post_review(
         self,
@@ -928,9 +930,14 @@ class _Discussion:
         cmd = _review_endpoint(repo, number)
         payload = {
             "event": "COMMENT",
-            "body": _truncate_body(body),
+            "body": _truncate_body(body, disclaimer=self._disclaimer),
             "comments": [
-                {"path": c.anchor.path, "line": c.anchor.line, "side": c.anchor.side, "body": _decorate(c.body)}
+                {
+                    "path": c.anchor.path,
+                    "line": c.anchor.line,
+                    "side": c.anchor.side,
+                    "body": _decorate(c.body, disclaimer=self._disclaimer),
+                }
                 for c in inline_comments[:_MAX_INLINE_COMMENTS]
             ],
         }
@@ -939,7 +946,7 @@ class _Discussion:
         except _RejectedError as inline_err:  # Only a rejection is safe to retry. Anything else may have posted.
             reason = str(inline_err)
             logger.warning("Inline review failed (%s) — falling back to top-level comment", reason)
-            fallback = _truncate_body(body if fallback_body is None else fallback_body)
+            fallback = _truncate_body(body if fallback_body is None else fallback_body, disclaimer=self._disclaimer)
             try:
                 await _post_json(cmd, {"event": "COMMENT", "body": fallback, "comments": []}, cwd=cwd, env=env)
             except CodeHostTimeoutError:
@@ -988,7 +995,7 @@ class _Discussion:
 
     async def post_comment(self, repo: RepositoryRef, number: int, body: str) -> Comment:
         """Post a change-request-level comment (``gh pr comment N --repo R --body B``). The id comes from the URL."""
-        body = _decorate(body)
+        body = _decorate(body, disclaimer=self._disclaimer)
         outcome = await self._gh.ok(
             ("pr", "comment", str(number), "--repo", repo.value, "--body", body), "Discussion.post_comment", write=True
         )
@@ -1011,7 +1018,10 @@ class _Discussion:
         thread globally.
         """
         data = await self._gh.graphql(
-            _REPLY_MUTATION, "Discussion.reply", {"threadId": thread_id, "body": _decorate(body)}, write=True
+            _REPLY_MUTATION,
+            "Discussion.reply",
+            {"threadId": thread_id, "body": _decorate(body, disclaimer=self._disclaimer)},
+            write=True,
         )
         reply = _path(data, "addPullRequestReviewThreadReply", "comment")
         return _graphql_comment(reply)
@@ -1345,7 +1355,11 @@ class ReferenceOptions:
 
 
 def _create(
-    token_cmd: TokenCmd, working_directory: Path | None = None, *, credential_default: TokenCmd = None
+    token_cmd: TokenCmd,
+    working_directory: Path | None = None,
+    *,
+    credential_default: TokenCmd = None,
+    disclaimer: bool = True,
 ) -> CodeHost:
     """Build the reference ``CodeHost``. Runs no command: the token command runs at ``Session.credential()``.
 
@@ -1358,7 +1372,7 @@ def _create(
         session=_Session(gh),
         repository=_Repository(gh),
         change_requests=_ChangeRequests(gh),
-        discussion=_Discussion(gh),
+        discussion=_Discussion(gh, disclaimer=disclaimer),
         checks=_Checks(gh),
         work_items=_WorkItems(gh),
         declaration=DECLARATION,
@@ -1369,15 +1383,16 @@ DEFAULT_TOKEN_CMD = "gh auth token"  # noqa: S105  # the reference host's token 
 
 
 def _create_with_default_token_cmd(
-    options: ReferenceOptions, token_cmd: TokenCmd, working_directory: Path | None = None
+    options: ReferenceOptions, token_cmd: TokenCmd, working_directory: Path | None = None, *, disclaimer: bool = True
 ) -> CodeHost:
     """The registered factory. ``DEFAULT_TOKEN_CMD`` serves ``Session.credential()`` when no token command is configured
     (``None`` or empty). Host-run ``gh`` calls then keep ``gh``'s own authentication (no ``GH_TOKEN``)."""
-    return _create(token_cmd, working_directory, credential_default=DEFAULT_TOKEN_CMD)
+    return _create(token_cmd, working_directory, credential_default=DEFAULT_TOKEN_CMD, disclaimer=disclaimer)
 
 
 REGISTRATION = HostRegistration(
     interface_version=CODE_HOST_INTERFACE_VERSION,
     options_model=ReferenceOptions,
     factory=_create_with_default_token_cmd,
+    supports_disclaimer_opt_out=True,
 )

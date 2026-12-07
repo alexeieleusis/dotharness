@@ -35,6 +35,7 @@ class HostSelection:
     """The host choice for one tool. ``token_cmd`` is passed through; the factory never runs it.
 
     ``working_directory`` is the clone the host runs its commands in. ``None`` means the process cwd.
+    ``disclaimer`` is the tool's switch for the AI disclaimer on posted text; ``False`` needs a host that supports it.
     """
 
     setting: str
@@ -42,15 +43,20 @@ class HostSelection:
     options: Mapping[str, Any]
     token_cmd: TokenCmd
     working_directory: Path | None = None
+    disclaimer: bool = True
 
 
 @dataclass(frozen=True)
 class HostRegistration:
-    """What an implementation registers: its interface version, options model and factory."""
+    """What an implementation registers: its interface version, options model and factory.
+
+    ``supports_disclaimer_opt_out`` says the factory accepts the keyword ``disclaimer``; it is passed only as ``False``.
+    """
 
     interface_version: int
     options_model: type | Callable[..., Any]
-    factory: Callable[[Any, TokenCmd, Path | None], CodeHost]
+    factory: Callable[..., CodeHost]
+    supports_disclaimer_opt_out: bool = False
 
 
 def _fail(selection: HostSelection, reason: str) -> ConfigurationError:
@@ -125,7 +131,11 @@ def create_code_host(selection: HostSelection) -> CodeHost:
         validated = registration.options_model(**selection.options)
     except Exception:
         raise _fail(selection, "options are not valid") from None
+    if not selection.disclaimer and not registration.supports_disclaimer_opt_out:
+        raise _fail(selection, "host does not support turning the disclaimer off") from None
     try:
-        return registration.factory(validated, selection.token_cmd, selection.working_directory)
+        if selection.disclaimer:
+            return registration.factory(validated, selection.token_cmd, selection.working_directory)
+        return registration.factory(validated, selection.token_cmd, selection.working_directory, disclaimer=False)
     except Exception:
         raise _fail(selection, "host cannot be created") from None
