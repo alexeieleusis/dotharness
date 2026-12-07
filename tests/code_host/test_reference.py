@@ -57,6 +57,7 @@ from dotharness.code_host.reference import (
     _parse_remote_url,
     _post_json,
 )
+from dotharness.code_host.reference_remote import _split_host_and_path
 from dotharness.subprocess_runner import RunResult
 from dotharness.vibe_heal.review.models import FileReview, ReviewIssue, ReviewResult
 from dotharness.vibe_heal.review.render import build_fallback_body, build_review
@@ -2339,3 +2340,7 @@ class TestChecks:
             assert env is not None
             assert env["GH_TOKEN"] == SECRET
             assert env.get("GITHUB_TOKEN") != SECRET
+
+
+def test_split_host_and_path_strips_trailing_slash_before_git_suffix() -> None:
+    assert _split_host_and_path("https://github.com/o/r.git/") == ("github.com", "o/r")

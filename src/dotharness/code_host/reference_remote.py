@@ -34,7 +34,7 @@ def _parse_remote_url(remote_url: str) -> str | None:
 
 
 def _split_host_and_path(url: str) -> tuple[str, str] | None:
-    normalized = url.strip().removesuffix(".git").rstrip("/")
+    normalized = url.strip().rstrip("/").removesuffix(".git")
     if normalized.startswith(("https://", "ssh://")):
         authority, sep, path = normalized.split("://", 1)[1].partition("/")
         userinfo, at, hostport = authority.rpartition("@")
