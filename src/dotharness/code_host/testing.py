@@ -31,7 +31,7 @@ from dotharness.code_host.errors import (
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
 from dotharness.code_host.interfaces import CodeHost
-from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SEPARATOR
+from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SEPARATOR, DISCLAIMER_SUFFIX_LEN, append_disclaimer
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
@@ -1061,11 +1061,28 @@ class _FakeWorkItems(_Facet):
         return self._do("WorkItems.linked_work_items", action, repo, number)
 
 
-def _truncate(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - len(_TRUNCATION_NOTICE)] + _TRUNCATION_NOTICE
+def _truncate(text: str, limit: int, reserve: int) -> str:
+    """Cut ``text`` so that ``reserve`` more characters still fit in ``limit``; the notice replaces the cut part."""
+    return (
+        text if len(text) + reserve <= limit else text[: limit - len(_TRUNCATION_NOTICE) - reserve] + _TRUNCATION_NOTICE
+    )
 
 
 class _FakeDiscussion(_Facet):
+    @staticmethod
+    def _decorate(body: str) -> str:
+        """The single place where the disclaimer is appended to posted text."""
+        return append_disclaimer(body)
+
+    @staticmethod
+    def _reserve() -> int:
+        """The single place where room for the disclaimer is reserved in a truncated body."""
+        return DISCLAIMER_SUFFIX_LEN
+
+    def _fit(self, text: str, limit: int) -> str:
+        """Cut ``text`` to leave room for the disclaimer, then append it: the result ends with it and fits ``limit``."""
+        return self._decorate(_truncate(text, limit, self._reserve()))
+
     async def comments_script(self) -> Path:  # NOSONAR python:S7503 - implements an async protocol
         """The fake host models no script of its own; it serves the reference host's file."""
         return _COMMENTS_SCRIPT
@@ -1100,14 +1117,16 @@ class _FakeDiscussion(_Facet):
         def action() -> ReviewPostResult:
             self._host.require_client()
             limits = self._host.declaration.limits
-            text = _truncate(body, limits.max_review_body_chars)
+            text = self._fit(body, limits.max_review_body_chars)
             inline = inline_comments[: limits.max_inline_comments_per_review]
             reason = self._attempt(inline=bool(inline))
             if reason is None:
-                self._host._posts.append(PostedItem("review", text, len(inline)))
+                self._host._posts.append(
+                    PostedItem("review", text, len(inline), tuple(self._decorate(c.body) for c in inline))
+                )
                 self._host._version += 1
                 return ReviewPostResult(fell_back=False, review=None, comment=None)
-            fallback = text if fallback_body is None else _truncate(fallback_body, limits.max_review_body_chars)
+            fallback = text if fallback_body is None else self._fit(fallback_body, limits.max_review_body_chars)
             fallback_reason = self._attempt(inline=False)
             if fallback_reason is not None:
                 msg = f"Review posting failed: {fallback_reason}"
@@ -1156,7 +1175,7 @@ class _FakeDiscussion(_Facet):
     ) -> Comment:
         def action() -> Comment:
             self._host.require_client()
-            comment = self._host._new_comment(repo, number, User(self._host._user), body)
+            comment = self._host._new_comment(repo, number, User(self._host._user), self._decorate(body))
             self._host._comments.setdefault(repo, {}).setdefault(number, []).append(comment)
             self._host._version += 1
             return comment
@@ -1172,7 +1191,7 @@ class _FakeDiscussion(_Facet):
             if index is None:
                 msg = f"review thread {thread_id!r} not found"
                 raise CodeHostError(msg)
-            comment = self._host._new_comment(repo, number, User(self._host._user), body)
+            comment = self._host._new_comment(repo, number, User(self._host._user), self._decorate(body))
             thread = threads[index]
             threads[index] = replace(thread, comments=(*thread.comments, comment))
             self._host._version += 1
@@ -1287,9 +1306,12 @@ def _dummy_args(method: Callable[..., Any]) -> tuple[list[Any], dict[str, Any]]:
 
 
 def _without_disclaimer(body: str) -> str:
-    """Return ``body`` without a trailing disclaimer; a host may or may not append one to what it posts."""
-    suffix = DISCLAIMER_SEPARATOR + DISCLAIMER
-    return body[: -len(suffix)] if body.endswith(suffix) else body
+    """Assert that ``body`` ends with the disclaimer (B-DIS-4) and return it without the disclaimer and separator.
+
+    Only the constants are imported, never the append function: the contract checks behavior, so a host need not
+    use the same code to satisfy it."""
+    assert body.endswith(DISCLAIMER), body[-120:]
+    return body.removesuffix(DISCLAIMER).removesuffix(DISCLAIMER_SEPARATOR)
 
 
 class CodeHostConformance:
@@ -1373,6 +1395,7 @@ class CodeHostConformance:
         assert result.reason is None
         (post,) = target.seeder.posts()
         assert (post.kind, _without_disclaimer(post.body), post.inline_count) == ("review", "given body", 2)
+        assert [_without_disclaimer(b) for b in post.inline_bodies] == ["c0", "c1"]  # B-DIS-4: inline comments too
 
     async def test_post_review_with_fallback(self) -> None:
         """B-REV-2: a rejected review falls back to one top-level comment; fell_back true; reason has the cause."""
@@ -1386,6 +1409,7 @@ class CodeHostConformance:
         assert [p.kind for p in posts] == ["comment"]
         assert posts[0].inline_count == 0
         assert _without_disclaimer(posts[0].body) == "given body"  # no fallback_body: the given body is the comment
+        assert posts[0].inline_bodies == ()
 
     async def test_fallback_body_posted(self) -> None:
         """B-REV-3: with a fallback_body the fallback comment is that text."""
@@ -1465,12 +1489,38 @@ class CodeHostConformance:
         (post,) = target.seeder.posts()
         assert len(post.body) <= limit
         assert "truncated" in post.body[-200:].lower()
+        assert post.body.endswith(DISCLAIMER)  # B-DIS-4: the disclaimer survives truncation and stays last
         target = await self.make_target()
         target.seeder.reject_inline_reviews("rejected")
         await self._post(target, fallback_body="y" * (limit + 5_000))
         (post,) = target.seeder.posts()
         assert len(post.body) <= limit
         assert "truncated" in post.body[-200:].lower()
+        assert post.body.endswith(DISCLAIMER)
+
+    async def test_review_texts_end_with_disclaimer(self) -> None:
+        """B-DIS-4: the review body, the fallback body and every inline comment end with the disclaimer."""
+        target = await self.make_target()
+        await self._post(target, inline=3)
+        (post,) = target.seeder.posts()
+        assert post.body.endswith(DISCLAIMER)
+        assert len(post.inline_bodies) == post.inline_count == 3
+        assert all(b.endswith(DISCLAIMER) for b in post.inline_bodies)
+        target = await self.make_target()
+        target.seeder.reject_inline_reviews("rejected")
+        await self._post(target, body="main", fallback_body="fallback", inline=2)
+        (post,) = target.seeder.posts()
+        assert post.kind == "comment"
+        assert post.body.endswith(DISCLAIMER)
+        assert _without_disclaimer(post.body) == "fallback"
+
+    async def test_marker_stays_before_disclaimer(self) -> None:
+        """B-DIS-4: text that ends with a marker keeps it; the disclaimer comes after the marker."""
+        target = await self.make_target()
+        await self._post(target, body="text\n<!-- marker:x -->")
+        (post,) = target.seeder.posts()
+        assert post.body.startswith("text\n<!-- marker:x -->")
+        assert post.body.endswith(DISCLAIMER)
 
     # -- helpers for the per-capability groups -------------------------------------------------------------------
 
@@ -1948,7 +1998,8 @@ class CodeHostConformance:
     # -- discussion ----------------------------------------------------------------------------------------------
 
     async def test_comments_and_post_comment(self) -> None:
-        """B-DIS-1: ``post_comment`` returns the comment and ``comments`` lists it, in posting order."""
+        """B-DIS-1, B-DIS-4: ``post_comment`` returns the comment and ``comments`` lists it, in posting order. The posted
+        text ends with the disclaimer and the returned body equals the posted text."""
         target = await self.make_target()
         if not self._declares(target, Capability.DISCUSSION):
             return
@@ -1962,15 +2013,14 @@ class CodeHostConformance:
         assert [(c.author.login if c.author else None, c.body) for c in before] == [("bob", "first"), ("cat", "second")]
         posted = await discussion.post_comment(repo, cr.number, "third")
         assert _without_disclaimer(posted.body) == "third"
-        assert [_without_disclaimer(c.body) for c in await discussion.comments(repo, cr.number)] == [
-            "first",
-            "second",
-            "third",
-        ]
+        listed = await discussion.comments(repo, cr.number)
+        assert [c.body for c in listed[:2]] == ["first", "second"]  # seeded text is not decorated
+        assert listed[2].body == posted.body
         assert list(await discussion.comments(repo, other.number)) == []
 
     async def test_review_threads_and_reply(self) -> None:
-        """B-DIS-2, B-DIS-3: threads keep ``is_resolved``, anchor and comments. A reply joins its thread."""
+        """B-DIS-2, B-DIS-3, B-DIS-4: threads keep ``is_resolved``, anchor and comments. A reply joins its thread; its
+        text ends with the disclaimer and the returned body equals the posted text."""
         target = await self.make_target()
         if not self._declares(target, Capability.DISCUSSION):
             return
@@ -1992,7 +2042,8 @@ class CodeHostConformance:
         reply = await discussion.reply(repo, cr.number, open_thread.id, "because")
         assert _without_disclaimer(reply.body) == "because"
         after = await discussion.review_threads(repo, cr.number)
-        assert [_without_disclaimer(c.body) for c in after[0].comments] == ["why?", "because"]
+        assert after[0].comments[0].body == "why?"
+        assert after[0].comments[1].body == reply.body
         assert [c.body for c in after[1].comments] == ["ok"]
         try:
             await discussion.reply(repo, cr.number, "no-such-thread", "x")

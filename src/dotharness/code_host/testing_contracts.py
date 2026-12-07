@@ -46,6 +46,7 @@ class PostedItem:
     kind: str
     body: str
     inline_count: int = 0
+    inline_bodies: tuple[str, ...] = ()  # the posted text of each inline comment, in order (``len == inline_count``)
 
 
 class HostSeeder(Protocol):
