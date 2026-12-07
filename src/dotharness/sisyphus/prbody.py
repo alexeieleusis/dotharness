@@ -15,7 +15,11 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from dotharness.code_host.limits import DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS
+from dotharness.code_host.limits import (
+    DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS,
+    DISCLAIMER_SUFFIX_LEN,
+    append_disclaimer,
+)
 from dotharness.sisyphus.intake import parse_resolved_decisions, split_resolved_decision
 from dotharness.sisyphus.modified import format_percent, parse_modified
 from dotharness.sisyphus.plan import leaf_stems as _plan_leaf_stems
@@ -445,9 +449,19 @@ _TRUNCATED_TAIL = "\n\n" + TRUNCATED_NOTE
 _HEADER_SEP = "\n\n"
 
 
-def min_viable_chars(item: str) -> int:
-    """Smallest ``max_chars`` that fits the header plus the truncation note without clipping either."""
-    return len(work_item_header(item)) + len(_HEADER_SEP) + len(_TRUNCATED_TAIL)
+def _reserve(disclaimer: bool) -> int:
+    """Code points the disclaimer adds to a body: ``DISCLAIMER_SUFFIX_LEN`` when enabled, else 0."""
+    return DISCLAIMER_SUFFIX_LEN if disclaimer else 0
+
+
+def _finish(body: str, disclaimer: bool) -> str:
+    """The very last step of composition: the disclaimer (idempotent) when enabled, else the body as is."""
+    return append_disclaimer(body) if disclaimer else body
+
+
+def min_viable_chars(item: str, disclaimer: bool = True) -> int:
+    """Smallest ``max_chars`` that fits the header, the truncation note and the disclaimer without clipping any."""
+    return len(work_item_header(item)) + len(_HEADER_SEP) + len(_TRUNCATED_TAIL) + _reserve(disclaimer)
 
 
 def compose_body(
@@ -464,6 +478,7 @@ def compose_body(
     plan_dir: Path | None = None,
     home: Path | None = None,
     max_chars: int = MAX_BODY_CHARS,
+    disclaimer: bool = True,
 ) -> str:
     """Assemble the pull-request body from already-extracted section strings (FR-1, G2, FR-9, FR-12).
 
@@ -473,8 +488,12 @@ def compose_body(
     Never raises for missing content: empty sections are omitted, ``requirements=None`` becomes a one-line note.
     ``len(result) <= max_chars`` holds whenever ``len(header) <= max_chars``; the header is never truncated,
     so a smaller ``max_chars`` yields the header alone.
+
+    With ``disclaimer`` the disclaimer is the very end of the body and its length is reserved from ``max_chars``.
     """
     header = work_item_header(item)
+    reserve = _reserve(disclaimer)
+    limit = max_chars - reserve
 
     def emb(text: str) -> str:
         return embed(text, workspace, plan_dir, home).strip()
@@ -500,16 +519,16 @@ def compose_body(
         return "\n\n".join([header, *parts, *extra])
 
     body = assemble([details] if details else [])
-    if len(body) <= max_chars:
-        return body
+    if len(body) <= limit:
+        return _finish(body, disclaimer)
     if details:
         body = assemble([FULL_FILE_NOTE])
-        if len(body) <= max_chars:
-            return body
+        if len(body) <= limit:
+            return _finish(body, disclaimer)
     rest = "\n\n".join(parts)
-    budget = max_chars - min_viable_chars(item)
+    budget = max_chars - min_viable_chars(item, disclaimer)
     body = f"{header}{_HEADER_SEP}{_truncate(rest, budget)}{_TRUNCATED_TAIL}"
-    return body[: max(max_chars, len(header))]
+    return _finish(body[: max(limit, len(header))], disclaimer)
 
 
 # ------------------------------------------------------------------ assembly
@@ -569,6 +588,7 @@ async def build_body(
     refactor_handoff_dir: Path | None = None,
     prework_link: str = "",
     max_chars: int = MAX_BODY_CHARS,
+    disclaimer: bool = True,
 ) -> str:
     """Locate the artifacts, check plan ownership, degrade per section and compose the body (FR-12, D-6).
 
@@ -608,6 +628,7 @@ async def build_body(
         workspace=workspace,
         plan_dir=plan_dir,
         max_chars=max_chars,
+        disclaimer=disclaimer,
     )
 
 
@@ -675,12 +696,15 @@ def compose_prework_body(
     plan_dir: Path | None = None,
     home: Path | None = None,
     max_chars: int = MAX_BODY_CHARS,
+    disclaimer: bool = True,
 ) -> str:
     """Pre-work PR body: the statement first, then files processed, commits per tool and the pattern groups.
 
     Embedded text gets the same redaction and sanitising as the feature PR body, and ``len(result) <= max_chars``
     holds whenever the statement fits (the statement is never truncated). Never raises for missing content.
+    With ``disclaimer`` the disclaimer is the very end of the body and its length is reserved from ``max_chars``.
     """
+    reserve = _reserve(disclaimer)
 
     def emb(text: str) -> str:
         return embed(text, workspace, plan_dir, home).strip()
@@ -699,12 +723,12 @@ def compose_prework_body(
     if groups:
         parts.append("## Pattern groups\n\n" + emb(groups))
     body = "\n\n".join([statement, *parts])
-    if len(body) <= max_chars:
-        return body
+    if len(body) <= max_chars - reserve:
+        return _finish(body, disclaimer)
     rest = "\n\n".join(parts)
-    budget = max_chars - len(statement) - len(_HEADER_SEP) - len(_PREWORK_TAIL)
+    budget = max_chars - len(statement) - len(_HEADER_SEP) - len(_PREWORK_TAIL) - reserve
     body = f"{statement}{_HEADER_SEP}{_truncate(rest, budget)}{_PREWORK_TAIL}"
-    return body[: max(max_chars, len(statement))]
+    return _finish(body[: max(max_chars - reserve, len(statement))], disclaimer)
 
 
 # ---------------------------------------------------------------- pull-request title

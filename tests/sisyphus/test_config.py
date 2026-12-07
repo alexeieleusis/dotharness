@@ -663,3 +663,25 @@ def test_source_host_name_none_is_an_ordinary_name(tmp_path: Path) -> None:
     assert cfg.source.host is not None
     assert cfg.source.host.name == "none"
     assert cfg.project.no_code_host is False
+
+
+def test_project_disclaimer_defaults_on(tmp_path: Path) -> None:
+    assert ProjectConfig().disclaimer is True
+    assert load_config(write(tmp_path, MIN)).project.disclaimer is True
+    assert load_config(write(tmp_path, "[project]\nbase_branch = 'main'\n")).project.disclaimer is True
+
+
+def test_project_disclaimer_true_and_false(tmp_path: Path) -> None:
+    assert load_config(write(tmp_path, "[project]\ndisclaimer = true\n")).project.disclaimer is True
+    assert load_config(write(tmp_path, "[project]\ndisclaimer = false\n")).project.disclaimer is False
+
+
+@pytest.mark.parametrize("value", ['"false"', "0", "1", "[]"])
+def test_project_disclaimer_must_be_a_boolean(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match=r"\[project\] disclaimer must be a boolean"):
+        load_config(write(tmp_path, f"[project]\ndisclaimer = {value}\n"))
+
+
+def test_project_still_rejects_unknown_keys_and_lists_disclaimer(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"unknown key 'bogus' in \[project\].*disclaimer"):
+        load_config(write(tmp_path, "[project]\nbogus = 1\n"))

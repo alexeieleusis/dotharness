@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from dotharness.code_host.errors import CodeHostError
+from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SUFFIX_LEN, append_disclaimer
 from dotharness.paths import data_dir
 from dotharness.sisyphus import orchestrator, pick
 from dotharness.sisyphus.cleanup import PrInfo
@@ -83,6 +84,7 @@ class World:
 
     def __init__(self, tmp_path: Path) -> None:
         self.tmp = tmp_path
+        self.disclaimer = True
         self.repo = tmp_path / "repo"
         self.repo.mkdir()
         _git(self.repo, "init", "-q")
@@ -166,6 +168,7 @@ class World:
                 repo_dir=str(self.repo),
                 workspace_dir=str(self.tmp / "ws"),
                 brief_path_template="<workspace_dir>/<item-id>/brief.md",
+                disclaimer=self.disclaimer,
             ),
             source=SourceConfig(work_item=self.source),
             limits=self.limits,
@@ -2222,7 +2225,7 @@ async def test_open_pr_body_non_positive_limit_warns_and_never_raises(
         result = await world.run()
     assert result.completed
     assert len([r for r in caplog.records if r.name == orchestrator.logger.name]) == 1
-    assert world.opened[0][3] == _header()
+    assert world.opened[0][3] == append_disclaimer(_header())
 
 
 async def test_assembly_failure_does_not_stop_the_run(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2232,7 +2235,61 @@ async def test_assembly_failure_does_not_stop_the_run(world: World, monkeypatch:
     monkeypatch.setattr(orchestrator.prbody, "compose_body", boom)
     result = await world.run()
     assert result.completed
+    assert world.opened[0][3] == append_disclaimer(_header())
+
+
+async def test_assembly_failure_fallback_has_no_disclaimer_when_switched_off(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*_a: object, **_k: object) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(orchestrator.prbody, "compose_body", boom)
+    world.disclaimer = False
+    await world.run()
     assert world.opened[0][3] == _header()
+
+
+async def test_open_pr_body_ends_with_disclaimer_by_default(world: World) -> None:
+    await world.run()
+    assert world.opened[0][3].endswith(DISCLAIMER)
+    assert world.opened[0][3].count(DISCLAIMER) == 1
+
+
+async def test_open_pr_body_without_disclaimer_when_switched_off(world: World) -> None:
+    world.disclaimer = False
+    await world.run()
+    assert DISCLAIMER not in world.opened[0][3]
+
+
+async def test_open_pr_body_at_declared_limit_with_disclaimer_fits(world: World) -> None:
+    limit = len(_header()) + 2 + len(orchestrator.prbody.TRUNCATED_NOTE) + 2 + DISCLAIMER_SUFFIX_LEN + 300
+    world.max_body_chars = limit  # ty: ignore[missing-attribute]
+    world.requirements = REQUIREMENTS.replace("{ws}", str(world.tmp / "ws"))
+    world.handoff_text = "### Handoff\n- Deviations from the plan: " + "word " * 5000 + "\n"
+    await world.run()
+    body = world.opened[0][3]
+    assert len(body) <= limit
+    assert body.endswith(DISCLAIMER)
+    assert orchestrator.prbody.TRUNCATED_NOTE in body
+
+
+async def test_open_pr_body_guard_counts_the_disclaimer_reserve(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    base = len(_header()) + 2 + 2 + len(orchestrator.prbody.TRUNCATED_NOTE)
+    world.max_body_chars = base  # ty: ignore[missing-attribute]
+    with caplog.at_level("WARNING", logger=orchestrator.logger.name):
+        await world.run()
+    assert len([r for r in caplog.records if r.name == orchestrator.logger.name]) == 1
+
+
+async def test_open_pr_body_guard_ignores_the_reserve_when_switched_off(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.disclaimer = False
+    world.max_body_chars = len(_header()) + 2 + 2 + len(orchestrator.prbody.TRUNCATED_NOTE)  # ty: ignore[missing-attribute]
+    with caplog.at_level("WARNING", logger=orchestrator.logger.name):
+        await world.run()
+    assert [r for r in caplog.records if r.name == orchestrator.logger.name] == []
 
 
 async def test_existing_pr_does_not_assemble_a_body(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
