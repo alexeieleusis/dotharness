@@ -44,6 +44,17 @@ _VARIABLE_RE = re.compile(r"<(host-[a-z-]+)>")
 _BLOCK_MARKER_RE = re.compile(r"<!-- (if|endif) (host-[a-z-]+) -->\n?")
 
 
+def _next_open_block(kind: str, name: str, open_name: str | None, declared: set[str], used: set[str]) -> str | None:
+    """Return the block open after the ``kind`` marker for ``name``, raising when the marker is misplaced."""
+    if kind == "if":
+        if open_name is not None or name not in OPTIONAL_HOST_VARIABLES:
+            raise PromptVariableError(declared, used, {name})
+        return name
+    if open_name != name:
+        raise PromptVariableError(declared, used, {name})
+    return None
+
+
 def _resolve_blocks(body: str, variables: Mapping[str, str], declared: set[str], used: set[str]) -> str:
     """Drop the marker lines of each ``if`` block, and the whole block when its variable is not supplied."""
     kept: list[str] = []
@@ -55,14 +66,7 @@ def _resolve_blocks(body: str, variables: Mapping[str, str], declared: set[str],
                 kept.append(line)
             continue
         kind, name = marker.groups()
-        if kind == "if":
-            if open_name is not None or name not in OPTIONAL_HOST_VARIABLES:
-                raise PromptVariableError(declared, used, {name})
-            open_name = name
-        else:
-            if open_name != name:
-                raise PromptVariableError(declared, used, {name})
-            open_name = None
+        open_name = _next_open_block(kind, name, open_name, declared, used)
     if open_name is not None:
         raise PromptVariableError(declared, used, {open_name})
     return "".join(kept)
