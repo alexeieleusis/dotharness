@@ -1379,6 +1379,25 @@ class _Run:
         block = render_leaf_scope_block(allowed)
         return PREWORK_SCOPE_INTRO + block if block else ""
 
+    def _missing_handoff_clause(self, missing: list[str], found: dict[str, list[Path]]) -> str:
+        """Build the clause explaining why leaves are missing handoffs.
+
+        When the handoff directory exists, list the ``.md`` files that were not claimed by any leaf.
+        """
+        clause = f"no handoff for leaves: {', '.join(missing)}"
+        if not self.handoff_dir.is_dir():
+            return clause
+        claimed = {path for paths in found.values() for path in paths}
+        unclaimed = sorted(p.name for p in self.handoff_dir.glob("*.md") if p.is_file() and p not in claimed)
+        if unclaimed:
+            shown = ", ".join(unclaimed[:_MAX_UNMATCHED_HANDOFFS])
+            extra = len(unclaimed) - _MAX_UNMATCHED_HANDOFFS
+            more = f" and {extra} more" if extra > 0 else ""
+            clause += f"; handoff files not matched to any leaf: {shown}{more}"
+        else:
+            clause += "; handoff directory has no unmatched .md files"
+        return clause
+
     async def check_build_complete(self) -> None:
         """Stop at C5 unless every leaf has a handoff and the clone is clean.
 
@@ -1391,18 +1410,7 @@ class _Run:
         found = prbody.select_handoffs(self.handoff_dir, stems) if self.handoff_dir.is_dir() else {}
         missing = [stem for stem in stems if not found.get(stem)]
         if missing:
-            clause = f"no handoff for leaves: {', '.join(missing)}"
-            if self.handoff_dir.is_dir():
-                claimed = {path for paths in found.values() for path in paths}
-                unclaimed = sorted(p.name for p in self.handoff_dir.glob("*.md") if p.is_file() and p not in claimed)
-                if unclaimed:
-                    shown = ", ".join(unclaimed[:_MAX_UNMATCHED_HANDOFFS])
-                    extra = len(unclaimed) - _MAX_UNMATCHED_HANDOFFS
-                    more = f" and {extra} more" if extra > 0 else ""
-                    clause += f"; handoff files not matched to any leaf: {shown}{more}"
-                else:
-                    clause += "; handoff directory has no unmatched .md files"
-            problems.append(clause)
+            problems.append(self._missing_handoff_clause(missing, found))
         dirty = (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip()
         if dirty:
             problems.append(f"uncommitted changes: {_tail(dirty, 200)}")
