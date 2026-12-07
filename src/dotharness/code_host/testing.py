@@ -2297,11 +2297,7 @@ class CodeHostConformance:
                         result = await call()
                     except CodeHostError as exc:  # any other exception type propagates and fails the test
                         for item in _chain(exc):
-                            seen.extend([  # NOSONAR python:S112 - item is a caught exception being inspected, never raised
-                                str(item),
-                                repr(item),
-                                repr(item.args),
-                            ])
+                            seen.extend([str(item), repr(item), repr(item.args)])  # NOSONAR python:S112
                     else:
                         seen.append(repr(result))
                     seen.extend([repr(target.host), repr(target.host.declaration)])
@@ -2385,11 +2381,7 @@ class CodeHostConformance:
                         result = await call
                     except Exception as exc:
                         for item in _chain(exc):
-                            seen.extend([  # NOSONAR python:S112 - item is a caught exception being inspected, never raised
-                                str(item),
-                                repr(item),
-                                repr(item.args),
-                            ])
+                            seen.extend([str(item), repr(item), repr(item.args)])  # NOSONAR python:S112
                     else:
                         seen.append(repr(result))
         finally:
