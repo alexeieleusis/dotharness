@@ -1178,6 +1178,31 @@ def _refs_budget_spent(attempted: set, max_refs: int | None) -> bool:
     return max_refs is not None and len(attempted) >= max_refs
 
 
+async def _resolve_comment_ref_repo(
+    host: CodeHost,
+    repo: RepositoryRef,
+    identity: str | None,
+    resolved: dict,
+    *,
+    same_repo_only: bool,
+    own_name: str | None,
+) -> tuple[RepositoryRef | None, str | None]:
+    """The ticket repository a single issue reference names, or None when the reference must be
+    dropped: a foreign identity under ``same_repo_only`` (dropped by text before any host call,
+    so the body can't drive unbounded resolves), a repository that can't be resolved, or — under
+    ``same_repo_only`` — one that resolved somewhere other than ``repo``. ``own_name`` is the
+    lazily-computed, lowercased ``Repository.display_name(repo)``; it is returned so the caller
+    can cache it across the references in one body."""
+    if same_repo_only and identity is not None:
+        own_name = own_name or (await host.repository.display_name(repo)).lower()
+        if identity.lower() != own_name:
+            return None, own_name
+    ticket_repo = await _resolve_ref_repo(host, repo, identity, resolved)
+    if ticket_repo is None or (same_repo_only and ticket_repo != repo):
+        return None, own_name
+    return ticket_repo, own_name
+
+
 async def _resolve_comment_issue_refs(
     host: CodeHost,
     repo: RepositoryRef,
@@ -1212,15 +1237,10 @@ async def _resolve_comment_issue_refs(
         identity, number = _match_identity_and_number(match)
         if number is None:
             continue
-        if same_repo_only and identity is not None:
-            # Drop foreign identities by text before any host call, so the body can't drive unbounded resolves.
-            own_name = own_name or (await host.repository.display_name(repo)).lower()
-            if identity.lower() != own_name:
-                continue
-        ticket_repo = await _resolve_ref_repo(host, repo, identity, resolved)
+        ticket_repo, own_name = await _resolve_comment_ref_repo(
+            host, repo, identity, resolved, same_repo_only=same_repo_only, own_name=own_name
+        )
         if ticket_repo is None:
-            continue
-        if same_repo_only and ticket_repo != repo:
             continue
         key = (ticket_repo, number)
         if key in seen or key in attempted:
