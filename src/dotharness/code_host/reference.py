@@ -38,7 +38,12 @@ from dotharness.code_host.errors import (
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
 from dotharness.code_host.interfaces import CodeHost
-from dotharness.code_host.limits import DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS, DISCLAIMER_SUFFIX_LEN, append_disclaimer
+from dotharness.code_host.limits import (
+    DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS,
+    DISCLAIMER,
+    DISCLAIMER_SUFFIX_LEN,
+    append_disclaimer,
+)
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
@@ -60,6 +65,7 @@ from dotharness.code_host.models import (
 from dotharness.code_host.prompts import (
     HOST_CLI,
     HOST_DIRECT_REPLY_CMDS,
+    HOST_DISCLAIMER,
     HOST_ISSUE_COMMENT_CMD,
     HOST_MINIMIZE_COMMENT_CMD,
     HOST_POST_COMMENT_CMD,
@@ -106,6 +112,7 @@ logger = logging.getLogger(__name__)
 PROMPT_VARIABLES: Mapping[str, str] = {
     HOST_CLI: "gh",
     HOST_DIRECT_REPLY_CMDS: "gh api` / `gh pr comment",
+    HOST_DISCLAIMER: DISCLAIMER,
     HOST_ISSUE_COMMENT_CMD: 'gh api "repos/<REPO>/issues/<NUMBER>/comments"',
     HOST_MINIMIZE_COMMENT_CMD: (
         "gh api graphql -f query='mutation($subjectId:ID!){ minimizeComment(input:{subjectId:$subjectId, "
@@ -121,6 +128,11 @@ PROMPT_VARIABLES: Mapping[str, str] = {
         "gh api graphql -f query='mutation($threadId:ID!){ resolveReviewThread(input:{threadId:$threadId}){ "
         "thread{ id isResolved } } }' -f threadId=<THREAD_ID>"
     ),
+}
+
+# The map a host returns when the disclaimer is disabled: ``render_prompt`` then omits the disclaimer instruction.
+PROMPT_VARIABLES_NO_DISCLAIMER: Mapping[str, str] = {
+    name: value for name, value in PROMPT_VARIABLES.items() if name != HOST_DISCLAIMER
 }
 
 

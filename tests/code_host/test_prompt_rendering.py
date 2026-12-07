@@ -5,8 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from dotharness.code_host.prompts import HOST_CLI, HOST_VARIABLES, PromptVariableError, render_prompt
-from dotharness.code_host.reference import PROMPT_VARIABLES
+from dotharness.code_host.limits import DISCLAIMER
+from dotharness.code_host.prompts import (
+    HOST_CLI,
+    HOST_DISCLAIMER,
+    HOST_VARIABLES,
+    OPTIONAL_HOST_VARIABLES,
+    PromptVariableError,
+    render_prompt,
+)
+from dotharness.code_host.reference import PROMPT_VARIABLES, PROMPT_VARIABLES_NO_DISCLAIMER
 from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.pr_review.runners.local_review.prompts import build_file_prompt
 
@@ -123,8 +131,85 @@ async def test_prompt_variables_come_from_the_active_host() -> None:
 
 def test_reference_host_supplies_exactly_the_valid_variables() -> None:
     assert PROMPT_VARIABLES.keys() == HOST_VARIABLES
+    assert PROMPT_VARIABLES_NO_DISCLAIMER.keys() | OPTIONAL_HOST_VARIABLES == HOST_VARIABLES
 
 
 def test_render_rejects_a_declared_name_outside_the_valid_set() -> None:
     with pytest.raises(PromptVariableError):
         render_prompt("<!-- host-variables: host-bogus -->\n\n<host-bogus>", {"host-bogus": "x"})
+
+
+_PREAMBLE = "<!-- host-variables: host-disclaimer -->\n\n"
+_BLOCK = "Before.\n\n<!-- if host-disclaimer -->\nEnd with: <host-disclaimer>\n<!-- endif host-disclaimer -->\nAfter.\n"
+
+
+def test_disclaimer_variable_is_declared_and_valued() -> None:
+    assert HOST_DISCLAIMER in HOST_VARIABLES
+    assert PROMPT_VARIABLES[HOST_DISCLAIMER] == DISCLAIMER
+    assert {HOST_DISCLAIMER} == OPTIONAL_HOST_VARIABLES
+
+
+async def test_the_fake_supplies_the_disclaimer() -> None:
+    variables = await InMemoryCodeHost().code_host().discussion.prompt_variables()
+    assert variables[HOST_DISCLAIMER] == DISCLAIMER
+
+
+def test_no_disclaimer_map_is_the_reference_map_minus_the_disclaimer() -> None:
+    assert {k: v for k, v in PROMPT_VARIABLES.items() if k != HOST_DISCLAIMER} == PROMPT_VARIABLES_NO_DISCLAIMER
+    assert set(PROMPT_VARIABLES_NO_DISCLAIMER) | OPTIONAL_HOST_VARIABLES == HOST_VARIABLES
+
+
+def test_render_substitutes_the_disclaimer() -> None:
+    out = render_prompt(_PREAMBLE + "Say <host-disclaimer>", {HOST_DISCLAIMER: DISCLAIMER})
+    assert out == f"Say {DISCLAIMER}"
+
+
+def test_block_is_kept_without_its_markers_when_supplied() -> None:
+    out = render_prompt(_PREAMBLE + _BLOCK, {HOST_DISCLAIMER: DISCLAIMER})
+    assert out == f"Before.\n\nEnd with: {DISCLAIMER}\nAfter.\n"
+
+
+def test_block_is_dropped_whole_when_not_supplied() -> None:
+    out = render_prompt(_PREAMBLE + _BLOCK, {})
+    assert out == "Before.\n\nAfter.\n"
+    assert "host-disclaimer" not in out
+    assert "if" not in out.replace("After", "").replace("Before", "")
+    assert "\n\n\n" not in out
+    assert render_prompt(_PREAMBLE + _BLOCK, PROMPT_VARIABLES_NO_DISCLAIMER) == out
+
+
+def test_block_at_end_of_file_without_trailing_newline() -> None:
+    text = _PREAMBLE + "A\n<!-- if host-disclaimer -->\n<host-disclaimer>\n<!-- endif host-disclaimer -->"
+    assert render_prompt(text, {}) == "A\n"
+    assert render_prompt(text, {HOST_DISCLAIMER: "D"}) == "A\nD\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<!-- host-variables: host-cli -->\n\n<!-- if host-cli -->\n<host-cli>\n<!-- endif host-cli -->\n",
+        _PREAMBLE + "<!-- if host-disclaimer -->\n<host-disclaimer>\n",
+        _PREAMBLE + "<host-disclaimer>\n<!-- endif host-disclaimer -->\n",
+        _PREAMBLE
+        + "<!-- if host-disclaimer -->\n<!-- if host-disclaimer -->\n<host-disclaimer>\n<!-- endif host-disclaimer -->\n",
+        _PREAMBLE + "no use here\n",
+    ],
+)
+def test_malformed_blocks_and_unused_disclaimer_raise(text: str) -> None:
+    with pytest.raises(PromptVariableError):
+        render_prompt(text, {HOST_DISCLAIMER: DISCLAIMER, HOST_CLI: "x"})
+    with pytest.raises(PromptVariableError):
+        render_prompt(text, {HOST_CLI: "x"})
+
+
+def test_optional_variable_used_outside_a_block_raises_when_unsupplied() -> None:
+    with pytest.raises(PromptVariableError):
+        render_prompt(_PREAMBLE + "Say <host-disclaimer>", {})
+
+
+def test_non_optional_declared_name_missing_still_raises() -> None:
+    with pytest.raises(PromptVariableError):
+        render_prompt("<!-- host-variables: host-cli -->\n\n<host-cli>", PROMPT_VARIABLES_NO_DISCLAIMER_WITHOUT_CLI)
+
+
+PROMPT_VARIABLES_NO_DISCLAIMER_WITHOUT_CLI = {k: v for k, v in PROMPT_VARIABLES.items() if k != HOST_CLI}
