@@ -172,6 +172,8 @@ _STOP_CHECKPOINTS = {
 }
 
 
+_UNTRACKED_FILES_ALL = "--untracked-files=all"
+
 _MAX_UNMATCHED_HANDOFFS = 20  # names listed in the C5 "not matched to any leaf" clause
 
 
@@ -753,7 +755,7 @@ class _Run:
 
     async def ensure_clean(self) -> None:
         """Refuse (C8-style stop) when the clone has uncommitted changes. Never stashes or resets."""
-        dirty = (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip()
+        dirty = (await self.git("status", "--porcelain", _UNTRACKED_FILES_ALL)).stdout.strip()
         if dirty:
             raise _Stop(
                 Checkpoint.C8,
@@ -1063,7 +1065,7 @@ class _Run:
             resume_skip = (
                 entry is not None
                 and self.prework_handoff_path(group.set).exists()
-                and not (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip()
+                and not (await self.git("status", "--porcelain", _UNTRACKED_FILES_ALL)).stdout.strip()
             )
             if not resume_skip:
                 self.handoff_dir.mkdir(parents=True, exist_ok=True)
@@ -1204,7 +1206,7 @@ class _Run:
                 resume_skip = (
                     entry is not None
                     and self.refactor_handoff_path(group.set).exists()
-                    and not (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip()
+                    and not (await self.git("status", "--porcelain", _UNTRACKED_FILES_ALL)).stdout.strip()
                 )
                 if not resume_skip:
                     self.handoff_dir.mkdir(parents=True, exist_ok=True)
@@ -1295,7 +1297,7 @@ class _Run:
         on_branch = current == expected
         if not on_branch:
             problems.append(f"checkout is on {current!r}, expected {expected!r}")
-        dirty = (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip()
+        dirty = (await self.git("status", "--porcelain", _UNTRACKED_FILES_ALL)).stdout.strip()
         if dirty:
             problems.append(f"uncommitted changes: {_tail(dirty, 200)}")
         handoff = self.handoff_dir / f"{spec.handoff_prefix}-{group.set}.md"
@@ -1411,7 +1413,7 @@ class _Run:
         missing = [stem for stem in stems if not found.get(stem)]
         if missing:
             problems.append(self._missing_handoff_clause(missing, found))
-        dirty = (await self.git("status", "--porcelain", "--untracked-files=all")).stdout.strip()
+        dirty = (await self.git("status", "--porcelain", _UNTRACKED_FILES_ALL)).stdout.strip()
         if dirty:
             problems.append(f"uncommitted changes: {_tail(dirty, 200)}")
         if problems:
