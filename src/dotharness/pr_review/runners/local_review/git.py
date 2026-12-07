@@ -9,6 +9,7 @@ the message and exits 0), so the two cannot be confused.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 from collections.abc import Sequence
@@ -33,14 +34,14 @@ async def git(working_dir: Path, *args: str, env: dict[str, str] | None = None) 
     """
     cmd = ["git", *args]
     try:
-        proc = await run_cmd(
-            cmd,
-            cwd=str(working_dir),
-            env=dict(os.environ) if env is None else env,
-            timeout=_GIT_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
+        async with asyncio.timeout(_GIT_TIMEOUT_SECONDS):
+            proc = await run_cmd(
+                cmd,
+                cwd=str(working_dir),
+                env=dict(os.environ) if env is None else env,
+                check=False,
+            )
+    except (subprocess.TimeoutExpired, TimeoutError):
         # Surface a timeout as a failed command so callers' returncode handling covers it.
         return subprocess.CompletedProcess(
             cmd, _GIT_TIMEOUT_RETURNCODE, "", f"git {' '.join(args)} timed out after {_GIT_TIMEOUT_SECONDS}s"

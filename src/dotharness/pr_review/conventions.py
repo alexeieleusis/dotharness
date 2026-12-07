@@ -3,6 +3,7 @@
 Reads the convention docs as they exist on the base branch (git tree walking, symlink resolution, markdown link
 parsing), fits them to a character cap and renders them for a prompt."""
 
+import asyncio
 import os
 import re
 import subprocess
@@ -31,8 +32,9 @@ class ConventionDoc(NamedTuple):
 async def _git_out(args: list[str], cwd: str, env: dict) -> str | None:
     """Stdout of a git call, or None on any failure (never raises)."""
     try:
-        result = await run_cmd(["git", *args], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
-    except (subprocess.TimeoutExpired, OSError):
+        async with asyncio.timeout(TIMEOUT_GIT):
+            result = await run_cmd(["git", *args], cwd=cwd, env=env, check=False)
+    except (subprocess.TimeoutExpired, OSError, TimeoutError):
         return None
     if result.returncode != 0:
         return None

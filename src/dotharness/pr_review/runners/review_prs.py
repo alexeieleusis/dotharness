@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import shlex
 import subprocess
@@ -264,8 +265,9 @@ async def _run_pre_commands(subdir, config: HarnessConfig, env: dict) -> bool:
         try:
             has_shell_ops = any(op in cmd_str for op in (">", "|", "&&", ";", "<", "`", "$("))
             cmd = cmd_str if has_shell_ops else shlex.split(cmd_str)
-            await run_cmd(cmd, cwd=str(config.repo.working_dir), env=env, timeout=subdir.timeout, shell=has_shell_ops)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+            async with asyncio.timeout(subdir.timeout):
+                await run_cmd(cmd, cwd=str(config.repo.working_dir), env=env, shell=has_shell_ops)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, TimeoutError) as e:
             logger.warning("Pre-command failed '%s': %s", cmd_str, e)
             if isinstance(e, subprocess.CalledProcessError):
                 log_called_process_output(e, logger.warning, "Pre-command")
@@ -276,8 +278,9 @@ async def _run_pre_commands(subdir, config: HarnessConfig, env: dict) -> bool:
 
 async def _run_vh_command(cmd: list, label: str, cwd: str, timeout: int, env: dict) -> bool:
     try:
-        await run_cmd(cmd, cwd=cwd, env=env, timeout=timeout)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        async with asyncio.timeout(timeout):
+            await run_cmd(cmd, cwd=cwd, env=env)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, TimeoutError) as e:
         logger.exception("%s failed", label)
         if isinstance(e, subprocess.CalledProcessError):
             log_called_process_output(e, logger.exception, label)
@@ -338,8 +341,9 @@ async def _run_base_git(
 ) -> subprocess.CompletedProcess:
     """Run one base-analysis git step; timeout or non-zero exit raises BaseAnalysisError naming ref and source."""
     try:
-        result = await run_cmd(cmd, cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
-    except subprocess.TimeoutExpired as exc:
+        async with asyncio.timeout(TIMEOUT_GIT):
+            result = await run_cmd(cmd, cwd=wdir, env=env, check=False)
+    except (subprocess.TimeoutExpired, TimeoutError) as exc:
         logger.warning("Base analysis: git %s timed out after %ds", cmd_name, TIMEOUT_GIT)
         raise BaseAnalysisError(cmd_name, f"timed out after {TIMEOUT_GIT}s", ref, source) from exc
     if result.returncode != 0:
