@@ -359,12 +359,20 @@ class TestParseRemoteUrl:
         [
             ("https://github.com/owner/repo.git", "owner/repo"),
             ("https://github.com/owner/repo", "owner/repo"),
-            ("https://github.example.com/owner/repo.git", "owner/repo"),
+            ("https://gist.github.com/owner/repo.git", "owner/repo"),
+            ("ssh://git@github.com/owner/repo.git", "owner/repo"),
             ("git@github.com:owner/repo.git", "owner/repo"),
             ("git@github.com:owner/repo", "owner/repo"),
             ("git@github.com:owner/my.repo.git", "owner/my.repo"),
             ("git@gitlab.com:owner/repo.git", "owner/repo"),  # SSH is accepted for any host
             ("https://gitlab.com/owner/repo.git", None),  # HTTPS only when the host contains 'github'
+            ("https://github.com@evil.example/owner/repo", None),  # userinfo is not the host
+            ("https://github.evil.example/owner/repo", None),
+            ("https://github.example.com/owner/repo.git", None),
+            ("https://notgithub.org/owner/repo", None),
+            ("http://github.com/owner/repo", None),
+            ("file://github/owner/repo", None),
+            ("git@gitlab.com:group/sub/repo.git", None),  # SSH and HTTPS agree on exactly two segments
             ("https://github.com/owner", None),
             ("https://github.com/a/b/c", None),
             ("git@github.com:onlyone", None),
