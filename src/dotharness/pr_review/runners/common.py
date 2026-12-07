@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, TypeVar
+from typing import Literal, TypeVar, cast
 
 from dotharness.code_host import (
     ChangeRequest,
@@ -32,14 +32,14 @@ from dotharness.code_host import (
 from dotharness.code_host.reference import PR_COMMENTS_SCRIPT
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig, RepoConfig, SubDir
-from dotharness.pr_review.runners.linked_ticket_parse import (  # noqa: F401  (re-exported: public names of this module)
+from dotharness.pr_review.runners.linked_ticket_parse import (
     _ISSUE_REF_RE,
     _LINEAR_LINKBACK_RE,
     LINEAR_LINKBACK_MARKER,
     _match_identity_and_number,
     _parse_linear_linkback_comment,
 )
-from dotharness.pr_review.runners.review_sections import (  # noqa: F401  (re-exported: public names of this module)
+from dotharness.pr_review.runners.review_sections import (
     TEST_LAYER_FAILED,
     LinkedTicket,
     _build_pr_metadata_trailer,
@@ -57,6 +57,29 @@ from dotharness.pr_review.runners.review_sections import (  # noqa: F401  (re-ex
 )
 from dotharness.repo_guard import IdentityCheck, assert_repo_identity
 from dotharness.subprocess_runner import run
+
+# Names re-exported from the modules this one was split into; callers and tests still import them from here.
+__all__ = [
+    "LINEAR_LINKBACK_MARKER",
+    "TEST_LAYER_FAILED",
+    "_ISSUE_REF_RE",
+    "_LINEAR_LINKBACK_RE",
+    "LinkedTicket",
+    "_build_pr_metadata_trailer",
+    "_build_prior_findings_section",
+    "_match_identity_and_number",
+    "_parse_linear_linkback_comment",
+    "build_conventions_review_prompt",
+    "build_design_review_prompt",
+    "build_file_review_section",
+    "build_summary_prompt",
+    "build_test_layer_section",
+    "build_traceability_review_prompt",
+    "count_diff_lines",
+    "has_test_and_non_test_files",
+    "is_test_file_path",
+    "parse_test_layer_reply",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -647,7 +670,8 @@ _T = TypeVar("_T")
 
 def unsupported_policy(site: Site | str, operation: str) -> UnsupportedPolicy:
     """The policy for ``operation`` (``Interface.method``) at ``site``: exact row, then ``Interface.*``, else stop."""
-    table = UNSUPPORTED_CAPABILITY_POLICY
+    # A StrEnum member hashes and compares equal to its str value, so a plain-str site finds the same row.
+    table = cast("Mapping[tuple[Site | str, str], UnsupportedPolicy]", UNSUPPORTED_CAPABILITY_POLICY)
     exact = table.get((site, operation))
     if exact is not None:
         return exact
