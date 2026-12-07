@@ -364,8 +364,7 @@ async def _save_recovery_ref(branch: str, sha: str | None, wdir: str, env: dict)
         return None
     ref = f"refs/harness-recovery/{branch}-{sha[:12]}"
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "update-ref", ref, sha], cwd=wdir, env=env, check=False)
+        result = await run_cmd(["git", "update-ref", ref, sha], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
     except Exception:
         logger.exception("could not write recovery ref %s", ref)
         return None
@@ -808,19 +807,15 @@ async def _push_branch(number: int, branch: str, wdir: str, env: dict, comment_c
     shows nothing ahead; if that `git log` fails the push is still attempted. Returns True
     for skip and success, False for a failed push (one attempt, no retry). `comment_count`
     is only used for the "pushed" log line."""
-    log_result = None
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            log_result = await run_cmd(
-                ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
-                cwd=wdir,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        pass  # timeout on git log: fall through to push attempt
+    log_result = await run_cmd(
+        ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     commit_count = 0
-    if log_result is not None and log_result.returncode == 0:
+    if log_result.returncode == 0:
         commits = log_result.stdout.decode("utf-8", errors="replace").strip()
         if not commits:
             return True
@@ -831,22 +826,13 @@ async def _push_branch(number: int, branch: str, wdir: str, env: dict, comment_c
             branch,
             commits,
         )
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            push_result = await run_cmd(
-                ["git", "push", "origin", branch],
-                cwd=wdir,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        logger.warning(
-            "PR #%d: git push of branch %s timed out after %ds",
-            number,
-            branch,
-            TIMEOUT_GIT,
-        )
-        return False
+    push_result = await run_cmd(
+        ["git", "push", "origin", branch],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     if push_result.returncode == 0:
         logger.info("PR #%d: pushed %d commit(s) for %d comment(s)", number, commit_count, comment_count)
         return True

@@ -34,7 +34,6 @@ safety checks. Moving size to GraphQL (dropping the checkout, the lock dependenc
 colour workaround) is a possible follow-up if the binary and head-binding cases are handled.
 """
 
-import asyncio
 import logging
 import subprocess
 
@@ -193,16 +192,15 @@ async def _checkout_pr_head(pr_number: int, wdir: str, env: dict) -> str:
     size measured here is the size of the commit that gets approved.
     """
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            await run_cmd(["git", "fetch", "origin", f"refs/pull/{pr_number}/head"], cwd=wdir, env=env)
+        await run_cmd(["git", "fetch", "origin", f"refs/pull/{pr_number}/head"], cwd=wdir, env=env, timeout=TIMEOUT_GIT)
         await git_clean_if_dirty(wdir, env)
-        async with asyncio.timeout(TIMEOUT_GIT):
-            await run_cmd(
-                ["git", "checkout", "--recurse-submodules", "--detach", "FETCH_HEAD"],
-                cwd=wdir,
-                env=env,
-            )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, TimeoutError) as e:
+        await run_cmd(
+            ["git", "checkout", "--recurse-submodules", "--detach", "FETCH_HEAD"],
+            cwd=wdir,
+            env=env,
+            timeout=TIMEOUT_GIT,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise FatalGitError(f"git checkout of PR #{pr_number} head failed: {e}") from e  # noqa: TRY003
     return await get_head_sha(wdir, env)
 

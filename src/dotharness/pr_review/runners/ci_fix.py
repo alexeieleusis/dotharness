@@ -32,7 +32,6 @@ Public entry point (takes the shared working-directory lock itself, like the sib
 * Raises :class:`CiFixError` after the loop if any PR failed, so the CLI exits non-zero.
 """
 
-import asyncio
 import json
 import logging
 import re
@@ -504,8 +503,7 @@ def _step_in_job(job: list[str], step_name: str, file_wd: str) -> _Step | None:
 
 async def _run_step(step: _Step, wdir: str, env: dict) -> subprocess.CompletedProcess:
     cwd = str(Path(wdir) / step.working_dir) if step.working_dir else wdir
-    async with asyncio.timeout(TIMEOUT_REPRO):
-        return await run_cmd(step.command, cwd=cwd, env=env, check=False, shell=True)  # noqa: S604 - runs the repo's own CI step command
+    return await run_cmd(step.command, cwd=cwd, env=env, timeout=TIMEOUT_REPRO, check=False, shell=True)  # noqa: S604 - runs the repo's own CI step command
 
 
 def _output_tail(result: subprocess.CompletedProcess) -> str:
@@ -626,18 +624,14 @@ async def _rebase_and_vet(
     base_ref = f"origin/{pr.base_reference}"
     # A plain rebase drops merge commits and their hand-resolved content, and --rebase-merges does not keep manual
     # amendments either, so a branch with merge commits is not rebased.
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            merges = await run_cmd(["git", "rev-list", "--merges", f"{base_ref}..HEAD"], cwd=wdir, env=env, check=False)
-    except TimeoutError:
-        _digest(OUTCOME_REBASE_HAS_MERGES, number, NO_CHECK, f"{base_ref}..HEAD merge check timed out")
-        return None
+    merges = await run_cmd(
+        ["git", "rev-list", "--merges", f"{base_ref}..HEAD"], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False
+    )
     if merges.returncode != 0 or _text(merges.stdout).strip():
         _digest(OUTCOME_REBASE_HAS_MERGES, number, NO_CHECK, f"{base_ref}..HEAD contains merge commits")
         return None
     # A clean rebase is not an attempt; a stopped one is exactly one, however many commits stop.
-    async with asyncio.timeout(TIMEOUT_GIT):
-        result = await run_cmd(["git", "rebase", base_ref], cwd=wdir, env=env, check=False)
+    result = await run_cmd(["git", "rebase", base_ref], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
     stopped = 0
     if result.returncode != 0:
         stopped_sha = await _rebase_head(wdir, env)
@@ -669,13 +663,9 @@ async def _rebase_and_vet(
 
 async def _rebase_head(wdir: str, env: dict) -> str | None:
     """SHA of the commit a stopped rebase is applying (``REBASE_HEAD``), or None when no rebase is stopped."""
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(
-                ["git", "rev-parse", "--verify", "--quiet", "REBASE_HEAD"], cwd=wdir, env=env, check=False
-            )
-    except TimeoutError:
-        return None
+    result = await run_cmd(
+        ["git", "rev-parse", "--verify", "--quiet", "REBASE_HEAD"], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False
+    )
     return (_text(result.stdout).strip() or None) if result.returncode == 0 else None
 
 
@@ -759,8 +749,9 @@ async def _resolve_stopped_rebase(
                 f"conflict markers left in: {', '.join(leftover[:10])}",
             )
             return None
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "rebase", "--continue"], cwd=wdir, env=continue_env, check=False)
+        result = await run_cmd(
+            ["git", "rebase", "--continue"], cwd=wdir, env=continue_env, timeout=TIMEOUT_GIT, check=False
+        )
         if result.returncode == 0:
             return stopped
         next_sha = await _rebase_head(wdir, env)
@@ -790,27 +781,13 @@ async def _leftover_conflict_markers(wdir: str, env: dict) -> list[str]:
     changed = await _git_paths(wdir, env, ["diff", "-z", "--name-only", "--diff-filter=ACMRTU", "HEAD"])
     if not changed:
         return []
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(
-                [
-                    "git",
-                    "grep",
-                    "-l",
-                    "-z",
-                    "-I",
-                    "-E",
-                    "-e",
-                    _CONFLICT_MARKER_RE,
-                    "--",
-                    *(f":(literal){f}" for f in changed),
-                ],
-                cwd=wdir,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        return changed  # fails safe: treat timeout as "everything is a leftover"
+    result = await run_cmd(
+        ["git", "grep", "-l", "-z", "-I", "-E", "-e", _CONFLICT_MARKER_RE, "--", *(f":(literal){f}" for f in changed)],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     if result.returncode == 1:
         return []
     if result.returncode == 0:
@@ -1025,30 +1002,18 @@ async def _agent_fix_and_push(
 
 
 async def _head(wdir: str, env: dict) -> str:
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "rev-parse", "HEAD"], cwd=wdir, env=env, check=False)
-    except TimeoutError:
-        return ""
+    result = await run_cmd(["git", "rev-parse", "HEAD"], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
     return _text(result.stdout).strip()
 
 
 async def _status(wdir: str, env: dict) -> str:
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "status", "--porcelain"], cwd=wdir, env=env)
-    except TimeoutError:
-        return ""
+    result = await run_cmd(["git", "status", "--porcelain"], cwd=wdir, env=env, timeout=TIMEOUT_GIT)
     return _text(result.stdout)
 
 
 async def _git_paths(wdir: str, env: dict, args: list[str]) -> list[str]:
     """Paths printed by a git command run with ``-z`` (NUL-separated, never quoted)."""
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", *args], cwd=wdir, env=env)
-    except TimeoutError:
-        return []
+    result = await run_cmd(["git", *args], cwd=wdir, env=env, timeout=TIMEOUT_GIT)
     return [p for p in _text(result.stdout).split("\0") if p]
 
 
@@ -1077,11 +1042,9 @@ async def _commit_if_dirty(check: Check | None, wdir: str, env: dict, message: s
     """
     if not (await _status(wdir, env)).strip():
         return
-    async with asyncio.timeout(TIMEOUT_GIT):
-        await run_cmd(["git", "add", "-u"], cwd=wdir, env=env)
+    await run_cmd(["git", "add", "-u"], cwd=wdir, env=env, timeout=TIMEOUT_GIT)
     subject = message or f"ci-fix: {check.name if check else NO_CHECK}"
-    async with asyncio.timeout(TIMEOUT_GIT):
-        await run_cmd(["git", "commit", "-m", subject], cwd=wdir, env=env)
+    await run_cmd(["git", "commit", "-m", subject], cwd=wdir, env=env, timeout=TIMEOUT_GIT)
 
 
 async def _publish_rebase(number: int, branch: str, pre_rebase_sha: str, stopped: int, wdir: str, env: dict) -> bool:
@@ -1092,13 +1055,9 @@ async def _publish_rebase(number: int, branch: str, pre_rebase_sha: str, stopped
     pushed; a clean rebase is not an attempt, and the PR is done for this run either way.
     """
     ref = f"refs/harness-recovery/{branch}-{pre_rebase_sha[:12]}"
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "update-ref", ref, pre_rebase_sha], cwd=wdir, env=env, check=False)
-    except TimeoutError:
-        logger.warning("PR #%d: git update-ref %s timed out", number, ref)
-        _digest(OUTCOME_PARSE_FAILURE, number, NO_CHECK, "could not write the recovery ref")
-        return False
+    result = await run_cmd(
+        ["git", "update-ref", ref, pre_rebase_sha], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False
+    )
     if result.returncode != 0:
         logger.warning("PR #%d: git update-ref %s failed: %s", number, ref, _text(result.stderr).strip())
         _digest(OUTCOME_PARSE_FAILURE, number, NO_CHECK, "could not write the recovery ref")
@@ -1118,8 +1077,7 @@ async def _push(number: int, check_name: str, branch: str, wdir: str, env: dict,
     cmd = ["git", "push", "origin", branch]
     if lease_sha is not None:
         cmd = ["git", "push", f"--force-with-lease={branch}:{lease_sha}", "origin", branch]
-    async with asyncio.timeout(TIMEOUT_GIT):
-        result = await run_cmd(cmd, cwd=wdir, env=env, check=False)
+    result = await run_cmd(cmd, cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
     if result.returncode != 0:
         stderr = _text(result.stderr)
         if _PUSH_REJECTED_RE.search(stderr):

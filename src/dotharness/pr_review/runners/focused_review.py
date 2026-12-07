@@ -208,16 +208,12 @@ async def _resolve_knowledge_file(vibe_types_repo: Path, commit: str, rel_path: 
         attempts = [(None, commit), (commit, commit), ("main", "origin/main")]
         for fetch_ref, show_ref in attempts:
             if fetch_ref:
-                try:
-                    async with asyncio.timeout(TIMEOUT_GIT):
-                        await run_cmd(["git", "fetch", "origin", fetch_ref], cwd=repo, env=env, check=False)
-                except TimeoutError:
-                    pass
-            try:
-                async with asyncio.timeout(_TIMEOUT_GIT_SHOW):
-                    result = await run_cmd(["git", "show", f"{show_ref}:{rel_path}"], cwd=repo, env=env, check=False)
-            except TimeoutError:
-                continue
+                await run_cmd(
+                    ["git", "fetch", "origin", fetch_ref], cwd=repo, env=env, timeout=TIMEOUT_GIT, check=False
+                )
+            result = await run_cmd(
+                ["git", "show", f"{show_ref}:{rel_path}"], cwd=repo, env=env, timeout=_TIMEOUT_GIT_SHOW, check=False
+            )
             if result.returncode == 0:
                 return result.stdout.decode("utf-8", errors="replace")
     finally:

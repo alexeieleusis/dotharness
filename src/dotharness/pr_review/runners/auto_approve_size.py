@@ -5,7 +5,6 @@ are small enough to mark viewed and whether the whole PR is small enough to appr
 Read-only: no network and no AI/backend call.
 """
 
-import asyncio
 from dataclasses import dataclass, field
 
 from dotharness.pr_review.config import AutoApproveConfig
@@ -28,15 +27,12 @@ class SizeEvaluation:
 
 
 async def _git_diff_z(args: list[str], base_branch: str, wdir: str, env: dict) -> list[str]:
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(
-                ["git", "diff", *args, "-z", f"origin/{base_branch}...HEAD"],
-                cwd=wdir,
-                env=env,
-            )
-    except TimeoutError:
-        return []
+    result = await run_cmd(
+        ["git", "diff", *args, "-z", f"origin/{base_branch}...HEAD"],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+    )
     return [t for t in result.stdout.decode("utf-8", errors="replace").split("\0") if t]
 
 

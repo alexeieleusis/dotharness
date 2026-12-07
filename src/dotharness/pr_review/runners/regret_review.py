@@ -198,9 +198,8 @@ async def _run_within_budget(
         )
         return None
     try:
-        async with asyncio.timeout(remaining):
-            return await run_cmd(cmd, cwd=wdir, env=env, check=False)
-    except (subprocess.TimeoutExpired, TimeoutError):
+        return await run_cmd(cmd, cwd=wdir, env=env, timeout=remaining, check=False)
+    except subprocess.TimeoutExpired:
         logger.debug(
             "PR #%d: regret-review budget (%ds) exhausted during %s — stopping the sequence",
             pr_number,

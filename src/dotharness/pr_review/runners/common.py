@@ -209,26 +209,24 @@ async def run_cmd(
     cmd: list[str] | str,
     cwd: str,
     env: dict,
+    timeout: int,  # NOSONAR python:S7483 - the shared runner must kill the process group on timeout
     check: bool = True,
     shell: bool = False,
 ) -> subprocess.CompletedProcess:
     """Run ``cmd`` through ``dotharness.subprocess_runner.run`` with the old ``subprocess`` contract.
 
     Process-group kill and the SIGTERM-then-SIGKILL policy live in the shared runner. This wrapper only maps
-    its ``RunResult`` back: bytes stdout/stderr, ``CalledProcessError`` when ``check`` and the exit code is
-    non-zero, ``FileNotFoundError`` when the program cannot be started. Nothing is logged, so no argv or env
-    leaks.
-
-    Callers use ``asyncio.timeout(seconds)`` as a context manager around ``await run_cmd(...)`` to enforce
-    timeouts; ``TimeoutExpired`` is raised by that context manager, not by this function.
+    its ``RunResult`` back: bytes stdout/stderr, ``TimeoutExpired`` on timeout, ``CalledProcessError`` when
+    ``check`` and the exit code is non-zero, ``FileNotFoundError`` when the program cannot be started.
+    Nothing is logged, so no argv or env leaks.
     """
-    result = await run(_argv(cmd, shell), cwd=cwd, env=env, timeout=float("inf"))
+    result = await run(_argv(cmd, shell), cwd=cwd, env=env, timeout=timeout)
     if result.not_found:
         raise FileNotFoundError(result.stderr)
     stdout = result.stdout.encode()
     stderr = result.stderr.encode()
     if result.timed_out:
-        raise subprocess.TimeoutExpired(cmd, float("inf"), output=stdout or None, stderr=stderr or None)
+        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout or None, stderr=stderr or None)
     if check and result.returncode != 0:
         raise subprocess.CalledProcessError(result.returncode, cmd, stdout, stderr)
     return subprocess.CompletedProcess(cmd, result.returncode, stdout, stderr)
@@ -236,26 +234,26 @@ async def run_cmd(
 
 async def git_detach_and_record(cwd: str, env: dict) -> str:
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            await run_cmd(["git", "checkout", "--recurse-submodules", "--detach", "HEAD"], cwd=cwd, env=env)
-            result = await run_cmd(["git", "rev-parse", "HEAD"], cwd=cwd, env=env)
+        await run_cmd(
+            ["git", "checkout", "--recurse-submodules", "--detach", "HEAD"], cwd=cwd, env=env, timeout=TIMEOUT_GIT
+        )
+        result = await run_cmd(["git", "rev-parse", "HEAD"], cwd=cwd, env=env, timeout=TIMEOUT_GIT)
         return result.stdout.decode("utf-8").strip()
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, TimeoutError) as e:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise FatalGitError(f"git detach failed: {e}") from e  # noqa: TRY003
 
 
 async def git_fetch_and_checkout(branch: str, cwd: str, env: dict) -> None:
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            await run_cmd(["git", "fetch", "origin"], cwd=cwd, env=env)
+        await run_cmd(["git", "fetch", "origin"], cwd=cwd, env=env, timeout=TIMEOUT_GIT)
         await git_clean_if_dirty(cwd, env)
-        async with asyncio.timeout(TIMEOUT_GIT):
-            await run_cmd(
-                ["git", "checkout", "--recurse-submodules", "-B", branch, f"origin/{branch}"],
-                cwd=cwd,
-                env=env,
-            )
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, TimeoutError) as e:
+        await run_cmd(
+            ["git", "checkout", "--recurse-submodules", "-B", branch, f"origin/{branch}"],
+            cwd=cwd,
+            env=env,
+            timeout=TIMEOUT_GIT,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         if e.stdout:
             logger.exception("git checkout stdout: %s", e.stdout.decode("utf-8", errors="replace"))
         if e.stderr:
@@ -264,11 +262,7 @@ async def git_fetch_and_checkout(branch: str, cwd: str, env: dict) -> None:
 
 
 async def get_head_sha(wdir: str, env: dict) -> str:
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "rev-parse", "HEAD"], cwd=wdir, env=env, check=False)
-    except TimeoutError:
-        return ""
+    result = await run_cmd(["git", "rev-parse", "HEAD"], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
     if result.returncode != 0:
         return ""
     return result.stdout.decode("utf-8").strip()
@@ -289,11 +283,9 @@ async def git_restore(original_sha: str, branch: str, cwd: str, env: dict, *, pr
 async def _rebase_in_progress(cwd: str, env: dict) -> bool:
     """True when ``rebase-merge`` or ``rebase-apply`` exists in the git dir (worktree-aware via ``--git-path``)."""
     for name in ("rebase-merge", "rebase-apply"):
-        try:
-            async with asyncio.timeout(TIMEOUT_GIT):
-                result = await run_cmd(["git", "rev-parse", "--git-path", name], cwd=cwd, env=env, check=False)
-        except TimeoutError:
-            continue
+        result = await run_cmd(
+            ["git", "rev-parse", "--git-path", name], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False
+        )
         if result.returncode != 0:
             continue
         path = result.stdout.decode("utf-8").strip()
@@ -312,8 +304,7 @@ async def git_abort_rebase(cwd: str, env: dict, *, only_if_in_progress: bool = F
             if not await _rebase_in_progress(cwd, env):
                 return
             logger.warning("a rebase is in progress in %s; aborting it", cwd)
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "rebase", "--abort"], cwd=cwd, env=env, check=False)
+        result = await run_cmd(["git", "rebase", "--abort"], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
         if result.returncode != 0:
             logger.warning(
                 "git rebase --abort failed (exit %s): %s",
@@ -336,16 +327,15 @@ async def _git_restore_impl(original_sha: str, branch: str, cwd: str, env: dict,
             preserved = False
             logger.exception("git_restore: could not preserve unpushed commits on %s; keeping the local branch", branch)
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            await run_cmd(
-                ["git", "checkout", "--recurse-submodules", "-f", original_sha],
-                cwd=cwd,
-                env=env,
-                check=False,
-            )
+        await run_cmd(
+            ["git", "checkout", "--recurse-submodules", "-f", original_sha],
+            cwd=cwd,
+            env=env,
+            timeout=TIMEOUT_GIT,
+            check=False,
+        )
         if branch and preserved:
-            async with asyncio.timeout(TIMEOUT_GIT):
-                await run_cmd(["git", "branch", "-D", branch], cwd=cwd, env=env, check=False)
+            await run_cmd(["git", "branch", "-D", branch], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
     except Exception:
         logger.exception("git restore failed")
 
@@ -374,13 +364,13 @@ async def _git_clean_working_dir_impl(cwd: str, env: dict, sha: str | None) -> b
     checkout_ok = True
     if sha:
         try:
-            async with asyncio.timeout(TIMEOUT_GIT):
-                result = await run_cmd(
-                    ["git", "checkout", "--recurse-submodules", "-f", sha],
-                    cwd=cwd,
-                    env=env,
-                    check=False,
-                )
+            result = await run_cmd(
+                ["git", "checkout", "--recurse-submodules", "-f", sha],
+                cwd=cwd,
+                env=env,
+                timeout=TIMEOUT_GIT,
+                check=False,
+            )
             if result.returncode != 0:
                 checkout_ok = False
                 logger.warning("git_clean: checkout -f %s failed: %s", sha, _first_line(result.stderr))
@@ -388,8 +378,7 @@ async def _git_clean_working_dir_impl(cwd: str, env: dict, sha: str | None) -> b
             checkout_ok = False
             logger.exception("git_clean: checkout -f %s failed", sha)
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            dry = await run_cmd(["git", "clean", "-fdn"], cwd=cwd, env=env, check=False)
+        dry = await run_cmd(["git", "clean", "-fdn"], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
         if dry.returncode != 0:
             logger.warning("git_clean: dry run failed: %s", _first_line(dry.stderr))
         else:
@@ -399,8 +388,7 @@ async def _git_clean_working_dir_impl(cwd: str, env: dict, sha: str | None) -> b
     except Exception:
         logger.exception("git_clean: dry run failed")
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "clean", "-fd"], cwd=cwd, env=env, check=False)
+        result = await run_cmd(["git", "clean", "-fd"], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
     except Exception:
         logger.exception("git_clean: git clean -fd failed")
         return False
@@ -413,8 +401,7 @@ async def _git_clean_working_dir_impl(cwd: str, env: dict, sha: str | None) -> b
 async def git_is_dirty(cwd: str, env: dict) -> bool | None:
     """True when ``git status --porcelain`` lists anything, False when empty, None when the probe failed."""
     try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(["git", "status", "--porcelain"], cwd=cwd, env=env, check=False)
+        result = await run_cmd(["git", "status", "--porcelain"], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
     except Exception:
         logger.exception("git_is_dirty: git status failed")
         return None
@@ -444,32 +431,23 @@ async def _preserve_unpushed_commits(branch: str, cwd: str, env: dict, pr_number
     But a backend run can rewrite history mid-run (see address_comments's fast-forward
     check) or a push can simply fail, leaving local-only commits. Deleting the branch in
     that state would silently destroy that work with no trace it ever existed."""
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            head_result = await run_cmd(["git", "rev-parse", branch], cwd=cwd, env=env, check=False)
-    except TimeoutError:
-        return
+    head_result = await run_cmd(["git", "rev-parse", branch], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False)
     if head_result.returncode != 0:
         return
     branch_sha = head_result.stdout.decode("utf-8", errors="replace").strip()
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            is_pushed = await run_cmd(
-                ["git", "merge-base", "--is-ancestor", branch_sha, f"origin/{branch}"],
-                cwd=cwd,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        return
+    is_pushed = await run_cmd(
+        ["git", "merge-base", "--is-ancestor", branch_sha, f"origin/{branch}"],
+        cwd=cwd,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     if is_pushed.returncode == 0:
         return
     recovery_ref = f"refs/harness-recovery/{branch}-{branch_sha[:12]}"
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            save_result = await run_cmd(["git", "update-ref", recovery_ref, branch_sha], cwd=cwd, env=env, check=False)
-    except TimeoutError:
-        return
+    save_result = await run_cmd(
+        ["git", "update-ref", recovery_ref, branch_sha], cwd=cwd, env=env, timeout=TIMEOUT_GIT, check=False
+    )
     if save_result.returncode == 0:
         pr_label = f"PR #{pr_number}: " if pr_number is not None else ""
         logger.warning(
@@ -1448,16 +1426,13 @@ async def get_pr_description(host: CodeHost, repo: RepositoryRef, pr_number: int
 
 
 async def is_ancestor(candidate_sha: str, descendant_sha: str, wdir: str, env: dict) -> bool:
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(
-                ["git", "merge-base", "--is-ancestor", candidate_sha, descendant_sha],
-                cwd=wdir,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        return False
+    result = await run_cmd(
+        ["git", "merge-base", "--is-ancestor", candidate_sha, descendant_sha],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     return result.returncode == 0
 
 
@@ -1470,16 +1445,13 @@ async def get_changed_files(
         actual = await get_head_sha(wdir, env)
         if actual and actual != expected_sha:
             logger.warning("get_changed_files: local HEAD %s differs from expected %s", actual, expected_sha)
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(
-                ["git", "diff", "--name-only", rev_range or f"origin/{base_branch}...HEAD"],
-                cwd=wdir,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        return []
+    result = await run_cmd(
+        ["git", "diff", "--name-only", rev_range or f"origin/{base_branch}...HEAD"],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     if result.returncode != 0:
         logger.error(
             "get_changed_files failed (exit %d): %s",
@@ -1495,16 +1467,13 @@ async def get_file_diff(file_path: str, base_branch: str, wdir: str, env: dict, 
     it is split on whitespace into separate git arguments (local-review passes
     ``"<merge_base> HEAD"``)."""
     range_args = rev_range.split() if rev_range else [f"origin/{base_branch}...HEAD"]
-    try:
-        async with asyncio.timeout(TIMEOUT_GIT):
-            result = await run_cmd(
-                ["git", "diff", *range_args, "--", file_path],
-                cwd=wdir,
-                env=env,
-                check=False,
-            )
-    except TimeoutError:
-        return ""
+    result = await run_cmd(
+        ["git", "diff", *range_args, "--", file_path],
+        cwd=wdir,
+        env=env,
+        timeout=TIMEOUT_GIT,
+        check=False,
+    )
     if result.returncode != 0:
         return ""
     return result.stdout.decode("utf-8")
@@ -1581,17 +1550,13 @@ async def fetch_pr_comments(pr_number: int, script_path: Path, wdir: str, env: d
     # component) so concurrent runs on different repos with the same PR number can't read each other's data.
     with tempfile.TemporaryDirectory(prefix="harness-pr-comments-") as tmp_dir:
         output_file = Path(tmp_dir) / "comments.json"
-        try:
-            async with asyncio.timeout(TIMEOUT_FETCH_COMMENTS):
-                result = await run_cmd(
-                    ["python3", str(script_path), "fetch", "--pr", str(pr_number), "--output", str(output_file)],
-                    cwd=wdir,
-                    env=env,
-                    check=False,
-                )
-        except TimeoutError:
-            logger.warning("PR #%d: failed to fetch comments: timeout", pr_number)
-            return []
+        result = await run_cmd(
+            ["python3", str(script_path), "fetch", "--pr", str(pr_number), "--output", str(output_file)],
+            cwd=wdir,
+            env=env,
+            timeout=TIMEOUT_FETCH_COMMENTS,
+            check=False,
+        )
         if result.returncode != 0:
             logger.warning("PR #%d: failed to fetch comments: %s", pr_number, result.stderr)
             return []
