@@ -909,6 +909,29 @@ def test_create_host_token_cmd_timeout_is_config_error(tmp_path: Path, monkeypat
     assert str(ei.value) == "[source.host] token_cmd timed out"
 
 
+@pytest.mark.parametrize(
+    ("toml", "expected"), [("", True), ("disclaimer = true\n", True), ("disclaimer = false\n", False)]
+)
+def test_create_host_passes_disclaimer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, toml: str, expected: bool
+) -> None:
+    seen: list[Any] = []
+
+    def fake(selection: Any) -> Any:
+        seen.append(selection)
+        return object()
+
+    monkeypatch.setattr(cli, "create_code_host", fake)
+    env = make_env(tmp_path)
+    text = env.config.read_text()
+    if toml:
+        assert "[project]" in text
+        text = text.replace("[project]\n", "[project]\n" + toml, 1)
+    env.config.write_text(text)
+    cli.create_host(load_config(env.config), tmp_path)
+    assert seen[0].disclaimer is expected
+
+
 def test_create_host_unknown_name(tmp_path: Path) -> None:
     cfg = _host_config(tmp_path, 'name = "nope"\n')
     with pytest.raises(ConfigError) as ei:

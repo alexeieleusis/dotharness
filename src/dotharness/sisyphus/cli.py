@@ -141,6 +141,7 @@ def create_host(config: SisyphusConfig, repo_dir: Path) -> tuple[CodeHost, str |
         options=source.options if source else {},
         token_cmd=token_cmd,
         working_directory=repo_dir,
+        disclaimer=config.project.disclaimer,
     )
     try:
         host = create_code_host(selection)

@@ -118,6 +118,7 @@ def _start_code_host(config: CodeHostSettings) -> CodeHost:
             name=config.code_host or None,
             options=config.code_host_options,
             token_cmd=None,
+            disclaimer=config.disclaimer,
         )
     )
 

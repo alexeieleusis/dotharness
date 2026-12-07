@@ -36,6 +36,11 @@ class CodeHostSettings(BaseSettings):
         validation_alias="DOTHARNESS_CODE_HOST_OPTIONS",
         description="Code host options as a JSON object",
     )
+    disclaimer: bool = Field(
+        default=True,
+        validation_alias="DOTHARNESS_VIBE_HEAL_DISCLAIMER",
+        description="Append the generated-by disclaimer to text posted to the code host (false turns it off)",
+    )
 
     model_config = SettingsConfigDict(
         env_file=[".env.vibeheal", ".env"],

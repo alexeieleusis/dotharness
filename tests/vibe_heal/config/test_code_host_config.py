@@ -4,6 +4,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from dotharness.code_host import CodeHost, HostSelection
@@ -27,6 +28,7 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "BASE_BRANCH",
         "DOTHARNESS_CODE_HOST",
         "DOTHARNESS_CODE_HOST_OPTIONS",
+        "DOTHARNESS_VIBE_HEAL_DISCLAIMER",
         "CODE_HOST",
         "CODE_HOST_OPTIONS",
     ):
@@ -65,6 +67,30 @@ class TestBaseBranchSetting:
     def test_read_from_default_dotenv(self, tmp_path: Path) -> None:
         (tmp_path / ".env.vibeheal").write_text("DOTHARNESS_BASE_BRANCH=develop\n")
         assert VibeHealConfig().base_branch == "develop"
+
+
+class TestDisclaimerSetting:
+    def test_default_is_on(self) -> None:
+        assert VibeHealConfig().disclaimer is True
+
+    @pytest.mark.parametrize(("raw", "expected"), [("false", False), ("0", False), ("true", True)])
+    def test_env_value(self, monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool) -> None:
+        monkeypatch.setenv("DOTHARNESS_VIBE_HEAL_DISCLAIMER", raw)
+        assert VibeHealConfig().disclaimer is expected
+
+    def test_read_from_env_file(self, tmp_path: Path) -> None:
+        env_file = tmp_path / "custom.env"
+        env_file.write_text("DOTHARNESS_VIBE_HEAL_DISCLAIMER=false\n")
+        assert VibeHealConfig(env_file=str(env_file)).disclaimer is False
+
+    def test_invalid_value_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DOTHARNESS_VIBE_HEAL_DISCLAIMER", "maybe")
+        with pytest.raises(ValidationError, match="DOTHARNESS_VIBE_HEAL_DISCLAIMER"):
+            VibeHealConfig()
+
+    def test_bare_name_is_ignored(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DISCLAIMER", "false")
+        assert VibeHealConfig().disclaimer is True
 
 
 class TestFields:

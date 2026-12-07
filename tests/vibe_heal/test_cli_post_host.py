@@ -15,6 +15,7 @@ def seen(monkeypatch):
     """Clean code host env vars; capture the selection passed to create_code_host."""
     monkeypatch.delenv("DOTHARNESS_CODE_HOST", raising=False)
     monkeypatch.delenv("DOTHARNESS_CODE_HOST_OPTIONS", raising=False)
+    monkeypatch.delenv("DOTHARNESS_VIBE_HEAL_DISCLAIMER", raising=False)
     captured = {}
 
     def fake(sel):
@@ -77,3 +78,17 @@ def test_empty_value_is_none(tmp_path, seen, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     cli._start_code_host_for_post(None)
     assert seen["sel"].name is None
+
+
+def test_selection_disclaimer_defaults_on(tmp_path, seen) -> None:
+    env = tmp_path / "e"
+    env.write_text("")
+    cli._start_code_host_for_post(str(env))
+    assert seen["sel"].disclaimer is True
+
+
+def test_selection_disclaimer_off_from_env_file(tmp_path, seen) -> None:
+    env = tmp_path / "e"
+    env.write_text("DOTHARNESS_VIBE_HEAL_DISCLAIMER=false\n")
+    cli._start_code_host_for_post(str(env))
+    assert seen["sel"].disclaimer is False
