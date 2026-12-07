@@ -163,21 +163,9 @@ def _check_host(cfg: HarnessConfig) -> str | None:
     return None if available else f"harness.host: host '{host_name}' is not available"
 
 
-@app.command("validate")
-def cmd_validate(
-    directory: Annotated[str, typer.Argument(metavar="DIRECTORY")] = ".",
-    config_path: Annotated[Path | None, typer.Option("--config", metavar="PATH")] = None,
-) -> None:
-    """Validate .harness.toml in DIRECTORY (default: current directory)."""
-    if config_path is None:
-        config_path = Path(directory) / HARNESS_CONFIG
+def _config_errors(cfg: HarnessConfig) -> list[str]:
+    """Return every validation error for a loaded config (empty when valid)."""
     errors = []
-    try:
-        cfg = load_config(Path(config_path))
-    except Exception as e:
-        typer.echo(str(e), err=True)
-        sys.exit(1)
-
     if not cfg.repo.working_dir.exists():
         errors.append(f"repo.working_dir: path does not exist: {cfg.repo.working_dir}")
     if not cfg.harness.knowledge_dir.exists():
@@ -190,7 +178,24 @@ def cmd_validate(
         errors.append(host_error)
     if cfg.vibe_heal.enabled and cfg.vibe_heal.python and not Path(cfg.vibe_heal.python).expanduser().exists():
         errors.append(f"vibe_heal.python: path does not exist: {cfg.vibe_heal.python}")
+    return errors
 
+
+@app.command("validate")
+def cmd_validate(
+    directory: Annotated[str, typer.Argument(metavar="DIRECTORY")] = ".",
+    config_path: Annotated[Path | None, typer.Option("--config", metavar="PATH")] = None,
+) -> None:
+    """Validate .harness.toml in DIRECTORY (default: current directory)."""
+    if config_path is None:
+        config_path = Path(directory) / HARNESS_CONFIG
+    try:
+        cfg = load_config(Path(config_path))
+    except Exception as e:
+        typer.echo(str(e), err=True)
+        sys.exit(1)
+
+    errors = _config_errors(cfg)
     if errors:
         for e in errors:
             typer.echo(e, err=True)
