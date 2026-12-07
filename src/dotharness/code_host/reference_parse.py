@@ -4,7 +4,6 @@ No I/O and no command lines live here. Each function turns one decoded row into 
 an absent field. Nothing but ``reference`` imports this module.
 """
 
-import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import Enum
@@ -15,8 +14,6 @@ from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
-    Check,
-    CheckStatus,
     Comment,
     CommitInfo,
     MergeableState,
@@ -325,81 +322,3 @@ def _work_item(repo: RepositoryRef, row: Mapping[str, Any]) -> WorkItem:
         created_at=_parse_time(row.get("createdAt")),
         state=_enum(WorkItemState, row.get("state"), WorkItemState.OPEN) or WorkItemState.OPEN,
     )
-
-
-_ZERO_YEAR = 1  # gh reports an unset completedAt as 0001-01-01T00:00:00Z
-_JOB_ID_RE = re.compile(r"/job/(\d+)")
-_UNNAMED_CHECK = "<unnamed>"
-
-
-def _check_time(value: object) -> datetime | None:
-    """A check timestamp, or ``None`` when it is unset (empty, unparseable or the zero value)."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if when.year <= _ZERO_YEAR:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
-
-
-def _check(row: Mapping[str, Any]) -> Check:
-    """A ``Check`` from one ``gh pr checks --json`` entry. The ``/job/<id>`` of the link is the job id."""
-    status = _enum(CheckStatus, row.get("bucket"), None)
-    if status is None:
-        msg = "gh pr checks returned a check with an unknown bucket"
-        raise CodeHostError(msg)
-    name = row.get("name")
-    link = row.get("link")
-    workflow = row.get("workflow")
-    job = _JOB_ID_RE.search(link) if isinstance(link, str) else None
-    return Check(
-        name=name if isinstance(name, str) and name else _UNNAMED_CHECK,
-        status=status,
-        details_url=link if isinstance(link, str) and link else None,
-        workflow_name=workflow if isinstance(workflow, str) and workflow else None,
-        started_at=_check_time(row.get("startedAt")),
-        completed_at=_check_time(row.get("completedAt")),
-        job_id=job.group(1) if job else None,
-    )
-
-
-def _object(value: Any, what: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        msg = f"gh {what} returned an unexpected response"
-        raise CodeHostError(msg)
-    return value
-
-
-def _split(repo: RepositoryRef) -> tuple[str, str]:
-    owner, _, name = repo.value.partition("/")
-    if not owner or not name:
-        msg = "repository identity must be written owner/repo"
-        raise CodeHostError(msg)
-    return owner, name
-
-
-def _path(data: Mapping[str, Any], *keys: str) -> dict[str, Any]:
-    """Follow ``keys`` through nested objects. Raises CodeHostError when a step is not an object."""
-    node: Any = data
-    for key in keys:
-        node = node.get(key) if isinstance(node, dict) else None
-    if not isinstance(node, dict):
-        msg = "gh api graphql returned an unexpected response"
-        raise CodeHostError(msg)
-    return node
-
-
-def _collect_viewed(files: Mapping[str, Any], viewed: dict[str, bool]) -> Mapping[str, Any]:
-    """Add the viewed flag of every file node of one page to ``viewed``. Returns the page info."""
-    nodes = files.get("nodes")
-    info = files.get("pageInfo")
-    if not isinstance(nodes, list) or not isinstance(info, dict):
-        msg = "gh api graphql returned an unexpected files response"
-        raise CodeHostError(msg)
-    for node in nodes:
-        if isinstance(node, dict) and isinstance(node.get("path"), str):
-            viewed[node["path"]] = node.get("viewerViewedState") == "VIEWED"
-    return info
