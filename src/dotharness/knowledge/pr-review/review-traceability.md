@@ -1,4 +1,4 @@
-<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd -->
+<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd, host-disclaimer -->
 
 # Requirement Traceability Review Instructions
 
@@ -59,7 +59,7 @@ Only report **P0** or **P1** findings — nothing lower-severity is worth surfac
 ### Inline findings (scope creep only, file-specific, P0/P1 only)
 For each P0 or P1 **scope-creep** finding that anchors to a specific file/line, post an
 inline review comment. Append the literal marker `<!-- dotharness-review-traceability -->`
-to the end of the body — it is invisible when rendered on GitHub and is how this tool
+after your text — it is invisible when rendered on GitHub and is how this tool
 recognizes its own traceability-review comments on a later run, so it must be present on
 every comment you post here:
 
@@ -78,7 +78,7 @@ flagged it.
 
 ### PR-level comment (always post exactly one)
 Always post exactly one PR-level comment, regardless of whether there are any findings,
-appending the same marker:
+appending the same marker after your text:
 
     <host-post-comment-cmd> $'# Requirement Traceability\n...<!-- dotharness-review-traceability -->'
 
@@ -93,6 +93,11 @@ appending the same marker:
 
       <host-post-comment-cmd> $'# Requirement Traceability\nLinked ticket: #N\nNo scope creep or requirement gaps found relative to the linked ticket.\n<!-- dotharness-review-traceability -->'
 
+<!-- if host-disclaimer -->
+After the marker, add a blank line and then `<host-disclaimer>`, so that it is the last
+text of every comment you post here, inline and PR-level.
+
+<!-- endif host-disclaimer -->
 This PR-level comment must always be posted, whether or not there are inline findings —
 it is how future runs detect that this PR's traceability review already happened.
 

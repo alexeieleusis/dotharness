@@ -1,4 +1,4 @@
-<!-- host-variables: host-post-inline-comment-cmd -->
+<!-- host-variables: host-post-inline-comment-cmd, host-disclaimer -->
 
 # Test Layer Review Instructions
 
@@ -43,12 +43,17 @@ layer. There is no P0, P2 or P3 here. Each finding must name:
 
 Cite paths and test names, never line numbers. Anchor the inline comment on the
 redundant test (fall back to line 1 of its file if the exact line is unavailable). Append
-the literal marker `<!-- dotharness-review-design -->` to the end of the body: it is
+the literal marker `<!-- dotharness-review-design -->` after your text: it is
 invisible when rendered and is how this tool recognizes (and does not repeat) these
 comments on a later run, so it must be present on every comment you post here:
 
     <host-post-inline-comment-cmd>"...<!-- dotharness-review-design -->"
 
+<!-- if host-disclaimer -->
+After the marker, add a blank line and then `<host-disclaimer>`, so that it is the last
+text of every comment you post here.
+
+<!-- endif host-disclaimer -->
 If an `## Already-flagged design findings` section lists locations already commented on,
 do not post another inline comment at those locations.
 

@@ -1,4 +1,4 @@
-<!-- host-variables: host-post-inline-comment-cmd -->
+<!-- host-variables: host-post-inline-comment-cmd, host-disclaimer -->
 
 # Code Review Instructions
 
@@ -35,12 +35,17 @@ would reproduce it — something that could directly become a unit test case.
 
 ## Output
 For each P0 (critical) or P1 (high priority) finding, post an inline review comment.
-Append the literal marker `<!-- dotharness-review-inline -->` to the end of the body — it
+Append the literal marker `<!-- dotharness-review-inline -->` after your text — it
 is invisible when rendered on GitHub and is how this tool recognizes its own comments on a
 later run, so it must be present on every comment you post here:
 
     <host-post-inline-comment-cmd>"...<!-- dotharness-review-inline -->"
 
+<!-- if host-disclaimer -->
+After the marker, add a blank line and then `<host-disclaimer>`, so that it is the last
+text of every comment you post here.
+
+<!-- endif host-disclaimer -->
 If the exact line is unavailable, fall back to line 1 of the file.
 Be specific: reference the exact code, explain why it is a problem, and suggest
 a concrete fix.

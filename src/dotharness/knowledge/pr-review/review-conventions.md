@@ -1,4 +1,4 @@
-<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd -->
+<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd, host-disclaimer -->
 
 # Conventions Review Instructions
 
@@ -43,8 +43,8 @@ P0. P2 findings are allowed in this pass only.
 ### Inline findings (file and line specific)
 Post one inline review comment per finding that anchors to a file and line. There is
 no cap on the number of inline findings. Begin the body with the severity (P1 or P2).
-Append the literal marker `<!-- dotharness-review-conventions -->` to the end of the
-body. It is invisible when rendered and is how this tool recognizes its own comments
+Append the literal marker `<!-- dotharness-review-conventions -->` after your
+text. It is invisible when rendered and is how this tool recognizes its own comments
 on a later run, so it must be present on every comment you post here:
 
     <host-post-inline-comment-cmd>"...<!-- dotharness-review-conventions -->"
@@ -56,7 +56,7 @@ line go in the PR-level comment.
 
 ### PR-level comment (always post exactly one)
 Always post exactly one PR-level comment, whether or not there are inline findings,
-ending with the same marker:
+ending with the same marker (after your text):
 
     <host-post-comment-cmd> $'# Conventions Review\n...<!-- dotharness-review-conventions -->'
 
@@ -68,6 +68,11 @@ ending with the same marker:
 
   and post no inline comments.
 
+<!-- if host-disclaimer -->
+After the marker, add a blank line and then `<host-disclaimer>`, so that it is the last
+text of every comment you post here, inline and PR-level.
+
+<!-- endif host-disclaimer -->
 This PR-level comment is how future runs detect that this review already happened.
 
 ## Static Analysis

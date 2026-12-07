@@ -1,4 +1,4 @@
-<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd -->
+<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd, host-disclaimer -->
 
 # Design Review Instructions
 
@@ -40,7 +40,7 @@ pass and are out of scope here. Stay focused on:
 For each P0 (critical — will actively cause defects or major near-term rework) or P1
 (high priority — meaningfully hurts maintainability) design finding that anchors to a
 specific file/line, post an inline review comment. Append the literal marker
-`<!-- dotharness-review-design -->` to the end of the body — it is invisible when
+`<!-- dotharness-review-design -->` after your text — it is invisible when
 rendered on GitHub and is how this tool recognizes its own design-review comments on a
 later run, so it must be present on every comment you post here:
 
@@ -52,7 +52,7 @@ suggest a concrete alternative.
 
 ### PR-level comment (always post exactly one)
 Always post exactly one PR-level comment, regardless of whether there are any inline
-findings, appending the same marker:
+findings, appending the same marker after your text:
 
     <host-post-comment-cmd> $'# Design Review\n...<!-- dotharness-review-design -->'
 
@@ -63,6 +63,11 @@ findings, appending the same marker:
 
       <host-post-comment-cmd> $'# Design Review\nNo blocking design/architecture issues found.\n<!-- dotharness-review-design -->'
 
+<!-- if host-disclaimer -->
+After the marker, add a blank line and then `<host-disclaimer>`, so that it is the last
+text of every comment you post here, inline and PR-level.
+
+<!-- endif host-disclaimer -->
 This PR-level comment must always be posted, whether or not there are inline
 findings — it is how future runs detect that this PR's design review already happened.
 

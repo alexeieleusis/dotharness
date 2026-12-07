@@ -39,6 +39,14 @@ PROHIBITION_PROMPTS = (
     "review-regret.md",
 )
 ALL_PROMPTS = ACTION_PROMPTS + PROHIBITION_PROMPTS
+BASELINE_NO_DISCLAIMER = REPO_ROOT / "tests" / "data" / "prompt_baseline_no_disclaimer"
+REVIEW_MARKERS = {
+    "review-file.md": "<!-- dotharness-review-inline -->",
+    "review-design.md": "<!-- dotharness-review-design -->",
+    "review-conventions.md": "<!-- dotharness-review-conventions -->",
+    "review-traceability.md": "<!-- dotharness-review-traceability -->",
+    "review-test-layers.md": "<!-- dotharness-review-design -->",
+}
 
 
 def _read(path: Path) -> str:
@@ -213,3 +221,43 @@ def test_non_optional_declared_name_missing_still_raises() -> None:
 
 
 PROMPT_VARIABLES_NO_DISCLAIMER_WITHOUT_CLI = {k: v for k, v in PROMPT_VARIABLES.items() if k != HOST_CLI}
+
+
+def _declares_disclaimer(name: str) -> bool:
+    return "host-disclaimer" in _read(TEMPLATES / name).split("\n", 1)[0]
+
+
+def test_no_disclaimer_baseline_covers_every_prompt_that_declares_it() -> None:
+    expected = {name for name in ALL_PROMPTS if _declares_disclaimer(name)}
+    assert {p.name for p in BASELINE_NO_DISCLAIMER.glob("*.md")} == expected
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in BASELINE_NO_DISCLAIMER.glob("*.md")))
+def test_reference_rendering_without_disclaimer_equals_the_frozen_baseline(name: str) -> None:
+    rendered = render_prompt(_read(TEMPLATES / name), PROMPT_VARIABLES_NO_DISCLAIMER)
+    assert rendered == _read(BASELINE_NO_DISCLAIMER / name)
+
+
+@pytest.mark.parametrize("name", sorted(REVIEW_MARKERS))
+def test_review_prompt_asks_for_the_disclaimer_after_the_marker(name: str) -> None:
+    marker = REVIEW_MARKERS[name]
+    template = _read(TEMPLATES / name)
+    enabled = render_prompt(template, PROMPT_VARIABLES)
+    assert DISCLAIMER in enabled
+    assert enabled.count(DISCLAIMER) == 1
+    assert marker in enabled
+    assert enabled.index(marker) < enabled.index(DISCLAIMER)
+    assert "to the end of the body" not in enabled
+    assert "<host-disclaimer>" not in enabled
+
+
+@pytest.mark.parametrize("name", sorted(REVIEW_MARKERS))
+def test_review_prompt_without_disclaimer_never_mentions_it(name: str) -> None:
+    disabled = render_prompt(_read(TEMPLATES / name), PROMPT_VARIABLES_NO_DISCLAIMER)
+    assert REVIEW_MARKERS[name] in disabled
+    assert DISCLAIMER not in disabled
+    assert "disclaimer" not in disabled.lower()
+    assert "automated tool" not in disabled
+    assert "<!-- if" not in disabled
+    assert "<!-- endif" not in disabled
+    assert "\n\n\n" not in disabled

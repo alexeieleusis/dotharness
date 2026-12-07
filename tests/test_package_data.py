@@ -12,7 +12,8 @@ PACKAGE_DIR = REPO_ROOT / "src" / "dotharness"
 # SHA-256 of each tracked file under the old root knowledge/ at commit cb0efc1 (pre-move), except files edited since:
 # the I-5 prompt rewording (spec_prism_flow naming), the lifecycle cheat sheet added for sisyphus, and the
 # generic/fastapi pattern sets added after the port (4817481) and later reworded by the plain-English editing
-# pass (b829cdc), and pr-review/address-comment.md (once-per-PR end push wording, issue #226).
+# pass (b829cdc), and pr-review/address-comment.md (once-per-PR end push wording, issue #226), and the review-file/design/traceability disclaimer
+# instruction (#312).
 KNOWLEDGE_SHA256 = {
     "patterns/fastapi/FASTAPI_ORGANIZATION_CONVENTION.md": "76a341eb86aa32d1021840be6069f51fcc47ddf9455b2c32d8f87ff89093974e",
     "patterns/fastapi/QUICK_REF_PATTERNS.md": "b5f672fcf3ecff686c14bb3429766aa2cb0457301ebb2a946cacad5307ca3eed",
@@ -38,12 +39,12 @@ KNOWLEDGE_SHA256 = {
     "pr-review/local-review-design.md": "ea4e46e550e2ea4aef8c93704bcaa97ec06ffbc127064b9d85f02fe0eeedb764",
     "pr-review/local-review-file.md": "5ef3c954bfb5a2632263958774b089ff70fdada25e61f365274b0126f1214464",
     "pr-review/local-review-summary.md": "92bfeef0fbf88337d992858120ddd181be8c29503c59f36006c1602eccf78a2f",
-    "pr-review/review-design.md": "05b6c3b7912251fd90b32d6fc49aebdb7d80b4ccc9ec1494f56428554846921d",
-    "pr-review/review-file.md": "1d5c70380fa04ac524786cd5e52478822e48d1121301fb313ae355929245095c",
+    "pr-review/review-design.md": "6a9b568edbf004fdf5a16a065652f7c23ab05f372db709a98fa85b9d177d85c1",
+    "pr-review/review-file.md": "56a1a6c0542a5644dd5a04a8182c6dbb929c5197920e110240c626e62e5dfa1c",
     "pr-review/review-prs.md": "1bfa0785e2d22f077fbd253cf664f081bfa9233c6ebbf4c0fc88024c1c31e9c5",
     "pr-review/review-regret.md": "3537507b7e614d1b301782447ecc7cc3da4d010d2c99f4ed73ae290348ef52c7",
     "pr-review/review-summary.md": "751c2cb9f080688b0b722cde80ce4eaeedfc59b3f7d0f5118074547207293640",
-    "pr-review/review-traceability.md": "8e6aff876b134440a2396b32304ba72865bd3b2852084c4e15c4bfd576d69c94",
+    "pr-review/review-traceability.md": "d6eb84c0cdef29e0aa30e07dd145375b286699bb673002e08cfd47e208aa0c06",
     "sisyphus/intake-prompt.md": "5147f54fdd7ae9970201762ba1d5e6bfc5fe14deb5c1215e40f94129f958ceb4",
     "sisyphus/linear-feed-prompt.md": "e76652507f9fdb9aaafc933dadb1c9c76eef4597791203dcade167e70fb3eddc",
     "sisyphus/orchestration-prompt.md": "d61daad4e07a627307874e782a899bae003ab024eeea908347455d283312ed6e",
