@@ -637,7 +637,7 @@ class InMemoryCodeHost:
     ) -> Comment:
         """Append a change-request-level comment. ``updated_at`` is its edit time (None: the host reports none)."""
         self._require_change_request(repo, number)
-        comment: Comment = replace(self._new_comment(repo, number, User(author), body), updated_at=updated_at)
+        comment = self._new_comment(repo, number, User(author), body, updated_at=updated_at)
         self._comments.setdefault(repo, {}).setdefault(number, []).append(comment)
         self._version += 1
         return comment
@@ -672,7 +672,9 @@ class InMemoryCodeHost:
         self._version += 1
         return reaction
 
-    def _new_comment(self, repo: RepositoryRef, number: int, author: User, body: str) -> Comment:
+    def _new_comment(
+        self, repo: RepositoryRef, number: int, author: User, body: str, updated_at: datetime | None = None
+    ) -> Comment:
         comment_id = self._next_id()
         return Comment(
             id=comment_id,
@@ -680,6 +682,7 @@ class InMemoryCodeHost:
             body=body,
             created_at=self._tick(),
             url=f"https://example.test/{repo.value}/pull/{number}#comment-{comment_id}",
+            updated_at=updated_at,
         )
 
     def add_thread(
