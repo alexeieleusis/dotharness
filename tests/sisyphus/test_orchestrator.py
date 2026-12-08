@@ -2816,6 +2816,22 @@ async def test_publish_body_honours_a_body_limited_client(world: World) -> None:
     assert limited.opened[0][3].startswith("Code-health preparation")
 
 
+@pytest.mark.parametrize("disclaimer", [True, False])
+async def test_publish_assembly_failure_fallback_follows_the_disclaimer_setting(
+    world: World, monkeypatch: pytest.MonkeyPatch, disclaimer: bool
+) -> None:
+    def boom(*_a: object, **_k: object) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(orchestrator.prbody, "compose_prework_body", boom)
+    world.disclaimer = disclaimer
+    world.ahead = "2"
+    run = _new_run(world)
+    await run.prework_publish(("tools/pkg/a.py",))
+    statement = orchestrator.prbody.prework_statement(ITEM)
+    assert world.opened[0][3] == (append_disclaimer(statement) if disclaimer else statement)
+
+
 def _scope_leaf(world: World, scope: str) -> None:
     (world.phases / "00-leaf0-leaf.md").write_text(f"## Scope\n{scope}\n\n## Requirements\nx\n")
 
