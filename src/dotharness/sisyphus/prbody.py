@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
 from dotharness.code_host.limits import (
     DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS,
     DISCLAIMER_SUFFIX_LEN,
-    append_disclaimer,
+    with_disclaimer,
 )
 from dotharness.sisyphus.intake import parse_resolved_decisions, split_resolved_decision
 from dotharness.sisyphus.modified import format_percent, parse_modified
@@ -456,7 +456,7 @@ def _reserve(disclaimer: bool) -> int:
 
 def _finish(body: str, disclaimer: bool) -> str:
     """The very last step of composition: the disclaimer (idempotent) when enabled, else the body as is."""
-    return append_disclaimer(body) if disclaimer else body
+    return with_disclaimer(body, disclaimer)
 
 
 def min_viable_chars(item: str, disclaimer: bool = True) -> int:

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from dotharness.code_host.errors import CodeHostError
-from dotharness.code_host.limits import append_disclaimer
+from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
@@ -1152,7 +1152,7 @@ class _Run:
             )
         except Exception:  # assembly must never stop the run
             statement = prbody.prework_statement(self.item)
-            return append_disclaimer(statement) if self.config.project.disclaimer else statement
+            return with_disclaimer(statement, self.config.project.disclaimer)
 
     async def prework_commits(
         self, records: Sequence[Mapping[str, Any]]
@@ -1532,7 +1532,7 @@ class _Run:
         try:
             return await self._assemble_pr_body()
         except Exception:  # assembly must never stop the run: fall back to the header alone
-            return append_disclaimer(header) if self.config.project.disclaimer else header
+            return with_disclaimer(header, self.config.project.disclaimer)
 
     async def _assemble_pr_body(self) -> str:
         plan_dir = prbody.locate_plan_dir(self.spf, self.repo) or self.plan_dir

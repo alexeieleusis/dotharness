@@ -24,3 +24,8 @@ def append_disclaimer(body: str) -> str:
     if body.endswith(DISCLAIMER):
         return body
     return body + DISCLAIMER_SEPARATOR + DISCLAIMER
+
+
+def with_disclaimer(body: str, enabled: bool) -> str:
+    """Return ``body`` with the disclaimer appended when ``enabled``, else ``body`` unchanged."""
+    return append_disclaimer(body) if enabled else body
