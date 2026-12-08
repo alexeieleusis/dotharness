@@ -18,7 +18,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from dotharness.code_host.declarations import (
     AnchorRules,
@@ -72,7 +71,7 @@ from dotharness.code_host.prompts import (
 from dotharness.code_host.reference_gh import gh_argv
 
 # The underscore names are kept as extracted from this module so existing call sites and patch targets stay unchanged;
-# ``reference_parse`` is private to ``code_host`` and ``reference`` is its only importer.
+# ``reference_parse`` and ``reference_remote`` are private to ``code_host`` and ``reference`` is their only importer.
 from dotharness.code_host.reference_parse import (
     _change_request,
     _commit_info,
@@ -93,6 +92,7 @@ from dotharness.code_host.reference_parse import (
     _user,
     _work_item,
 )
+from dotharness.code_host.reference_remote import _parse_remote_url, _split_host_and_path
 from dotharness.code_host.version import CODE_HOST_INTERFACE_VERSION
 from dotharness.repo_guard import IdentityCheck, assert_repo_identity
 from dotharness.subprocess_runner import RunResult, run
@@ -241,29 +241,6 @@ async def _post_json(
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def _parse_remote_url(remote_url: str) -> str | None:
-    """Parse ``owner/repo`` from a git remote URL.
-
-    SSH ``git@host:owner/repo.git`` is accepted for any host. HTTPS is accepted only when the host part contains
-    ``github``, so an owner/repo pair is never resolved against the wrong host.
-    """
-    # The repo name may contain dots (for example org/my.repo), so only a trailing .git suffix is removed.
-    if remote_url.startswith("git@"):
-        match = re.search(r":([^/]+)/(.+?)(?:\.git)?$", remote_url)
-        if match:
-            return f"{match.group(1)}/{match.group(2)}"
-        return None
-
-    parsed = urlparse(remote_url)
-    if "github" not in parsed.netloc:
-        return None
-    path = parsed.path.strip("/").removesuffix(".git")
-    parts = path.split("/")
-    if len(parts) == 2 and parts[0] and parts[1]:
-        return f"{parts[0]}/{parts[1]}"
-    return None
-
-
 # --------------------------------------------------------------------------------------------------------------------
 # Repository identity of a clone (used by the identity check the runners pass to the AI backend)
 # --------------------------------------------------------------------------------------------------------------------
@@ -293,21 +270,6 @@ async def _resolve_ssh_host(host: str) -> str:
                 resolved = _ssh_hosts[host] = line.split(maxsplit=1)[1].strip()
                 return resolved
     return host  # Unresolved: the alias itself, so the check fails closed. Not cached.
-
-
-def _split_host_and_path(url: str) -> tuple[str, str] | None:
-    normalized = url.strip().removesuffix(".git").rstrip("/")
-    if normalized.startswith(("https://", "ssh://")):
-        authority, sep, path = normalized.split("://", 1)[1].partition("/")
-        userinfo, at, hostport = authority.rpartition("@")
-        host, colon, port = hostport.rpartition(":")
-        if colon and port.isdigit():  # Strip an explicit port: it is not part of the host name.
-            authority = f"{userinfo}{at}{host}"
-    else:
-        authority, sep, path = normalized.partition(":")  # scp-style [user@]host:path
-    if not sep or not path:
-        return None
-    return authority.rpartition("@")[2] or authority, path
 
 
 async def origin_repository(url: str) -> RepositoryRef | None:
