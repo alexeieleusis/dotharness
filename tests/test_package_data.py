@@ -34,7 +34,7 @@ KNOWLEDGE_SHA256 = {
     "pr-review/address-comment.md": "a86d5ea011814b30a775a4aef06d9f9556f1cb70ea4d21f2c02cbbaecb66b411",
     "pr-review/address-comments.md": "250c23e0d005604382ef0d732baa7dd919d1428ae4967575c28f217952d5886d",
     "pr-review/ci-fix-prompt.md": "05428e6615b0cdccb218805de33e59611024373ab957d4694571913e6a350f96",
-    "pr-review/focused-review.md": "e8df05108ef571985807ccc81da14cb30f91b023cdbf815121a82e9537dc991c",
+    "pr-review/focused-review.md": "b6becaa6cef97fc1302e4aa8514655db2b54997a07afb3b5e47127108c663690",
     "pr-review/local-address-finding.md": "5bc748e734c7fdf8e3b6d52286c87b5b82dc5615f28ca5a7b6faf33aacda3838",
     "pr-review/local-review-design.md": "ea4e46e550e2ea4aef8c93704bcaa97ec06ffbc127064b9d85f02fe0eeedb764",
     "pr-review/local-review-file.md": "5ef3c954bfb5a2632263958774b089ff70fdada25e61f365274b0126f1214464",
