@@ -76,7 +76,7 @@ def test_append_disclaimer_adds_after_blank_line_once():
     assert mod.append_disclaimer("Fixed.\n\n") == f"Fixed.\n\n{d}"
 
 
-def _run_reply(mod, *, no_disclaimer=False, replies=None, tmp_path=None):
+def _run_reply(mod, *, tmp_path: Path, no_disclaimer=False, replies=None):
     comments = {
         "inline_comments": [
             {"id": 1, "path": "a.py", "line": 3, "replies": []},
