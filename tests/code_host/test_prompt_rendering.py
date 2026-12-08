@@ -244,7 +244,8 @@ def test_review_prompt_asks_for_the_disclaimer_after_the_marker(name: str) -> No
     template = _read(TEMPLATES / name)
     enabled = render_prompt(template, PROMPT_VARIABLES)
     assert DISCLAIMER in enabled
-    assert enabled.count(DISCLAIMER) == 1
+    # review-design.md also shows the disclaimer in its three example commands.
+    assert enabled.count(DISCLAIMER) == (4 if name == "review-design.md" else 1)
     assert marker in enabled
     assert enabled.index(marker) < enabled.index(DISCLAIMER)
     assert "to the end of the body" not in enabled
