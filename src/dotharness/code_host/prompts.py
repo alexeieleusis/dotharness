@@ -41,7 +41,7 @@ class PromptVariableError(ValueError):
 
 _PREAMBLE_RE = re.compile(r"\A<!-- host-variables: ([^>]*?) -->\n\n")
 _VARIABLE_RE = re.compile(r"<(host-[a-z-]+)>")
-_BLOCK_MARKER_RE = re.compile(r"<!-- (if|endif) (host-[a-z-]+) -->\n?")
+_BLOCK_MARKER_RE = re.compile(r"<!-- (if|else|endif) (host-[a-z-]+) -->\n?")
 
 
 def _next_open_block(kind: str, name: str, open_name: str | None, declared: set[str], used: set[str]) -> str | None:
@@ -52,21 +52,25 @@ def _next_open_block(kind: str, name: str, open_name: str | None, declared: set[
         return name
     if open_name != name:
         raise PromptVariableError(declared, used, {name})
-    return None
+    return None if kind == "endif" else name
 
 
 def _resolve_blocks(body: str, variables: Mapping[str, str], declared: set[str], used: set[str]) -> str:
     """Drop the marker lines of each ``if`` block, and the whole block when its variable is not supplied."""
     kept: list[str] = []
     open_name: str | None = None
+    in_else = False
     for line in body.splitlines(keepends=True):
         marker = _BLOCK_MARKER_RE.fullmatch(line)
         if marker is None:
-            if open_name is None or open_name in variables:
+            if open_name is None or (open_name in variables) != in_else:
                 kept.append(line)
             continue
         kind, name = marker.groups()
+        if kind == "else" and in_else:
+            raise PromptVariableError(declared, used, {name})
         open_name = _next_open_block(kind, name, open_name, declared, used)
+        in_else = kind == "else"
     if open_name is not None:
         raise PromptVariableError(declared, used, {open_name})
     return "".join(kept)
@@ -81,7 +85,8 @@ def render_prompt(template: str, variables: Mapping[str, str]) -> str:
     ``HOST_VARIABLES``: an agent is never given a command the host does not provide.
 
     Text that uses an optional variable sits between the lines ``<!-- if NAME -->`` and ``<!-- endif NAME -->``. The
-    host supplying ``NAME`` keeps the text and drops the two marker lines; otherwise the whole block is dropped. A block
+    host supplying ``NAME`` keeps the text and drops the two marker lines; otherwise the whole block is dropped. An
+    optional ``<!-- else NAME -->`` line splits the block: the text after it is kept only when ``NAME`` is not supplied. A block
     headed by a non-optional name, a nested or unclosed block, or a stray ``endif`` raises ``PromptVariableError``.
     """
     match = _PREAMBLE_RE.match(template)

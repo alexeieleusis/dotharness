@@ -270,7 +270,8 @@ FOCUSED_MARKER = "<Marker>"
 @pytest.mark.parametrize("name", SUMMARY_FOCUSED_ADDRESS)
 def test_summary_focused_and_address_prompts_ask_for_the_disclaimer_last(name: str) -> None:
     enabled = render_prompt(_read(TEMPLATES / name), PROMPT_VARIABLES)
-    assert enabled.count(DISCLAIMER) == 1
+    # focused-review.md also shows the disclaimer in its two `gh api` example bodies.
+    assert enabled.count(DISCLAIMER) == (3 if name == "focused-review.md" else 1)
     assert "blank line" in enabled
     assert "last" in enabled[enabled.index(DISCLAIMER) - 80 : enabled.index(DISCLAIMER) + 200]
     assert "<host-disclaimer>" not in enabled
@@ -297,4 +298,7 @@ def test_focused_review_keeps_the_marker_requirement_and_orders_it_before_the_di
         assert "line at the end" not in rendered
     enabled = render_prompt(template, PROMPT_VARIABLES)
     assert enabled.index("After the marker") < enabled.index(DISCLAIMER)
-    assert "part of that one" in enabled
+    assert "belongs to that one" in enabled
+    assert "immediately before the disclaimer" in enabled
+    assert "last line of the text" not in enabled
+    assert "last line of the text" in render_prompt(template, PROMPT_VARIABLES_NO_DISCLAIMER)
