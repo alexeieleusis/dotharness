@@ -288,3 +288,52 @@ def test_version_3_registration_is_rejected(monkeypatch: pytest.MonkeyPatch) -> 
         f"implementation targets interface version 3, this dotharness provides {CODE_HOST_INTERFACE_VERSION}" in message
     )
     assert CALLS == []
+
+
+def _build_opt_out(options: Any, token_cmd: Any, working_directory: Any = None, *, disclaimer: bool = True) -> Any:
+    CALLS.append(("factory", options, token_cmd, working_directory, disclaimer))
+    return SENTINEL
+
+
+def test_disclaimer_defaults_to_true() -> None:
+    assert sel("x").disclaimer is True
+
+
+def test_enabled_disclaimer_calls_factory_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A host that declares no support is called with exactly three arguments when the disclaimer is on."""
+    fake_eps(monkeypatch, FakeEP("mine", reg()))
+    assert create_code_host(sel("mine")) is SENTINEL
+    assert len(CALLS[-1]) == 4  # no disclaimer keyword, no fifth item
+
+
+def test_disabled_disclaimer_without_support_fails_before_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_eps(monkeypatch, FakeEP("mine", reg()))
+    selection = HostSelection("[harness] host", "mine", {}, None, disclaimer=False)
+    with pytest.raises(ConfigurationError) as exc:
+        create_code_host(selection)
+    assert (
+        str(exc.value) == 'code host setting [harness] host = "mine": host does not support turning the disclaimer off'
+    )
+    assert not [c for c in CALLS if c[0] == "factory"]
+
+
+def test_disabled_disclaimer_with_support_passes_keyword(monkeypatch: pytest.MonkeyPatch) -> None:
+    registration = HostRegistration(CODE_HOST_INTERFACE_VERSION, Opts, _build_opt_out, supports_disclaimer_opt_out=True)
+    fake_eps(monkeypatch, FakeEP("mine", registration))
+    assert create_code_host(HostSelection("[harness] host", "mine", {}, None, disclaimer=False)) is SENTINEL
+    assert CALLS[-1][4] is False
+
+
+def test_enabled_disclaimer_with_support_does_not_pass_keyword(monkeypatch: pytest.MonkeyPatch) -> None:
+    registration = HostRegistration(CODE_HOST_INTERFACE_VERSION, Opts, _build_opt_out, supports_disclaimer_opt_out=True)
+    fake_eps(monkeypatch, FakeEP("mine", registration))
+    create_code_host(sel("mine"))
+    assert CALLS[-1][4] is True  # the factory's own default
+
+
+def test_registration_opt_out_defaults_to_false() -> None:
+    assert reg().supports_disclaimer_opt_out is False
+
+
+def test_interface_version_stays_4() -> None:
+    assert CODE_HOST_INTERFACE_VERSION == 4

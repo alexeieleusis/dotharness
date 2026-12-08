@@ -1,9 +1,14 @@
-<!-- host-variables: host-post-comment-cmd -->
+<!-- host-variables: host-post-comment-cmd, host-disclaimer -->
 
 # Review Summary Instructions
 
 You just completed a per-file code review of a pull request. Post the final summary.
 
+<!-- if host-disclaimer -->
+Add a blank line and then `<host-disclaimer>` at the end of every summary you post, so
+that it is the last text of the comment.
+
+<!-- endif host-disclaimer -->
 Use:
     <host-post-comment-cmd> $'# Review Summary\n...'
 

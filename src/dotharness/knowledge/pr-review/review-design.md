@@ -1,4 +1,4 @@
-<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd -->
+<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd, host-disclaimer -->
 
 # Design Review Instructions
 
@@ -40,11 +40,17 @@ pass and are out of scope here. Stay focused on:
 For each P0 (critical — will actively cause defects or major near-term rework) or P1
 (high priority — meaningfully hurts maintainability) design finding that anchors to a
 specific file/line, post an inline review comment. Append the literal marker
-`<!-- dotharness-review-design -->` to the end of the body — it is invisible when
+`<!-- dotharness-review-design -->` after your text — it is invisible when
 rendered on GitHub and is how this tool recognizes its own design-review comments on a
 later run, so it must be present on every comment you post here:
 
+<!-- if host-disclaimer -->
+    <host-post-inline-comment-cmd>"...<!-- dotharness-review-design -->
+
+    <host-disclaimer>"
+<!-- else host-disclaimer -->
     <host-post-inline-comment-cmd>"...<!-- dotharness-review-design -->"
+<!-- endif host-disclaimer -->
 
 If the exact line is unavailable, fall back to line 1 of the file. Be specific:
 reference the exact code, explain the abstraction/placement/engineering problem, and
@@ -52,17 +58,30 @@ suggest a concrete alternative.
 
 ### PR-level comment (always post exactly one)
 Always post exactly one PR-level comment, regardless of whether there are any inline
-findings, appending the same marker:
+findings, appending the same marker after your text:
 
+<!-- if host-disclaimer -->
+    <host-post-comment-cmd> $'# Design Review\n...<!-- dotharness-review-design -->\n\n<host-disclaimer>'
+<!-- else host-disclaimer -->
     <host-post-comment-cmd> $'# Design Review\n...<!-- dotharness-review-design -->'
+<!-- endif host-disclaimer -->
 
 - If there are P0/P1 design findings, briefly summarize them here (a sentence or two
   per finding is enough — the inline comments carry the detail), plus any genuinely
   cross-cutting observation that doesn't anchor to one file/line.
 - If there are no P0/P1 design findings, post:
 
+<!-- if host-disclaimer -->
+      <host-post-comment-cmd> $'# Design Review\nNo blocking design/architecture issues found.\n<!-- dotharness-review-design -->\n\n<host-disclaimer>'
+<!-- else host-disclaimer -->
       <host-post-comment-cmd> $'# Design Review\nNo blocking design/architecture issues found.\n<!-- dotharness-review-design -->'
+<!-- endif host-disclaimer -->
 
+<!-- if host-disclaimer -->
+After the marker, add a blank line and then `<host-disclaimer>`, so that it is the last
+text of every comment you post here, inline and PR-level.
+
+<!-- endif host-disclaimer -->
 This PR-level comment must always be posted, whether or not there are inline
 findings — it is how future runs detect that this PR's design review already happened.
 

@@ -1,4 +1,4 @@
-<!-- host-variables: host-direct-reply-cmds, host-issue-comment-cmd, host-pr-comment-cmd, host-reply-inline-cmd -->
+<!-- host-variables: host-direct-reply-cmds, host-issue-comment-cmd, host-pr-comment-cmd, host-reply-inline-cmd, host-disclaimer -->
 
 # address-comment instructions
 
@@ -12,6 +12,12 @@ The runner pushes the branch to origin once, after all of this PR's comments hav
 
 **Do not invoke the `/address-pr-comments` skill/command or run `pr-comments.py reply`.** That flow re-requests review from reviewers after every push — this team does not do that, regardless of what that skill's own instructions say. Reply to the comment using the direct `<host-direct-reply-cmds>` commands in Step 4 below, and never request or re-request a review from anyone.
 
+<!-- if host-disclaimer -->
+Every reply you post (inline, issue, review-level, or a brief acknowledgment) must end
+with a blank line and then `<host-disclaimer>`, so that it is the last text of the
+reply, after any links.
+
+<!-- endif host-disclaimer -->
 ---
 
 ## Step 0 — Decide whether to act

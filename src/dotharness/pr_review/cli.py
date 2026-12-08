@@ -38,6 +38,7 @@ TEMPLATE = """\
 backend = "opencode"               # "opencode" or "claude"
 # host_token_cmd = "..."            # command printing the host token; absent means the host's default
 # host = "reference"                # code host; absent means "reference"
+# disclaimer = false                # drop the AI disclaimer from posted text; absent means on
 backend_timeout_seconds = 900
 
 # [harness.host_options]
@@ -136,6 +137,7 @@ def _build_host(cfg: HarnessConfig) -> CodeHost:
         options=cfg.harness.host_options,
         token_cmd=cfg.harness.host_token_cmd,
         working_directory=cfg.repo.working_dir if cfg.repo.working_dir.is_dir() else None,
+        disclaimer=cfg.harness.disclaimer,
     )
     return create_code_host(selection)
 

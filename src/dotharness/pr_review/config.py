@@ -125,6 +125,7 @@ class HarnessSection:
     host: str | None = None  # None means the built-in ``reference`` host
     host_options: dict[str, Any] = field(default_factory=dict)
     host_token_cmd: str | None = None
+    disclaimer: bool = True  # False turns the AI disclaimer off for every host write and prompt
     backend_timeout_seconds: int = 900
     knowledge_dir: Path = field(default_factory=default_knowledge_dir)
     path_prepend: list[str] = field(default_factory=list)
@@ -355,7 +356,7 @@ def _parse_convention_docs(section: dict) -> ConventionDocsConfig:
     )
 
 
-def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None]:
+def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None, bool]:
     """Validate ``[harness] host``, ``[harness.host_options]`` and ``host_token_cmd`` types. Reads no environment."""
     if "gh_token_cmd" in h:
         raise ConfigError(  # noqa: TRY003
@@ -371,7 +372,10 @@ def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None]:
     token_cmd = h.get("host_token_cmd")
     if token_cmd is not None and not isinstance(token_cmd, str):
         raise ConfigError(f"harness.host_token_cmd must be a string, got a {type(token_cmd).__name__}")  # noqa: TRY003
-    return host, dict(options), token_cmd
+    disclaimer = h.get("disclaimer", True)
+    if not isinstance(disclaimer, bool):
+        raise ConfigError(f"harness.disclaimer must be a boolean, got {disclaimer!r}")  # noqa: TRY003
+    return host, dict(options), token_cmd, disclaimer
 
 
 def _parse_harness_section(h: dict) -> HarnessSection:
@@ -381,12 +385,13 @@ def _parse_harness_section(h: dict) -> HarnessSection:
 
     path_prepend = list(h.get("path_prepend", {}).values())
     rkf = h.get("review_knowledge_file")
-    host, host_options, host_token_cmd = _parse_host_keys(h)
+    host, host_options, host_token_cmd, disclaimer = _parse_host_keys(h)
     return HarnessSection(
         backend=backend,
         host=host,
         host_options=host_options,
         host_token_cmd=host_token_cmd,
+        disclaimer=disclaimer,
         backend_timeout_seconds=h.get("backend_timeout_seconds", 900),
         knowledge_dir=Path(h["knowledge_dir"]).expanduser() if "knowledge_dir" in h else default_knowledge_dir(),
         path_prepend=path_prepend,

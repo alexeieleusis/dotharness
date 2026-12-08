@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from dotharness.code_host.errors import CodeHostError
+from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
@@ -1147,9 +1148,11 @@ class _Run:
                 workspace=self.workspace,
                 plan_dir=plan_dir,
                 max_chars=max_chars,
+                disclaimer=self.config.project.disclaimer,
             )
         except Exception:  # assembly must never stop the run
-            return prbody.prework_statement(self.item)
+            statement = prbody.prework_statement(self.item)
+            return with_disclaimer(statement, self.config.project.disclaimer)
 
     async def prework_commits(
         self, records: Sequence[Mapping[str, Any]]
@@ -1529,7 +1532,7 @@ class _Run:
         try:
             return await self._assemble_pr_body()
         except Exception:  # assembly must never stop the run: fall back to the header alone
-            return header
+            return with_disclaimer(header, self.config.project.disclaimer)
 
     async def _assemble_pr_body(self) -> str:
         plan_dir = prbody.locate_plan_dir(self.spf, self.repo) or self.plan_dir
@@ -1545,7 +1548,7 @@ class _Run:
         max_chars = (
             self.gh.max_body_chars if isinstance(self.gh, BodyLimitedPullRequestClient) else prbody.MAX_BODY_CHARS
         )
-        if max_chars < prbody.min_viable_chars(self.item):
+        if max_chars < prbody.min_viable_chars(self.item, self.config.project.disclaimer):
             logger.warning(
                 "PR body limit %d is smaller than the header plus truncation note; the host may reject the body",
                 max_chars,
@@ -1562,6 +1565,7 @@ class _Run:
             refactor_handoff_dir=self.handoff_dir,
             prework_link=await self.prework_link(),
             max_chars=max_chars,
+            disclaimer=self.config.project.disclaimer,
         )
 
     async def prework_link(self) -> str:

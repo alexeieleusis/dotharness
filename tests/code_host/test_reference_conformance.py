@@ -718,7 +718,14 @@ class GhStub:
         if reason is not None:
             self._rejected = True
             return RunResult(1, "", f"HTTP 422 {reason}")
-        self._posts.append(PostedItem("comment" if self._rejected else "review", payload["body"], len(inline)))
+        self._posts.append(
+            PostedItem(
+                "comment" if self._rejected else "review",
+                payload["body"],
+                len(inline),
+                tuple(c["body"] for c in inline),
+            )
+        )
         return RunResult(0, "{}", "")
 
 

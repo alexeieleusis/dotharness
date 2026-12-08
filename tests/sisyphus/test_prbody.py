@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SEPARATOR, DISCLAIMER_SUFFIX_LEN, append_disclaimer
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.pick import mentions_issue
 from dotharness.sisyphus.prbody import (
@@ -311,6 +312,7 @@ def _compose(
     deviations: str = "",
     requirements: str | None = None,
     max_chars: int = MAX_BODY_CHARS,
+    disclaimer: bool = False,
 ) -> str:
     ws = tmp_path / "ws"
     return compose_body(
@@ -324,6 +326,7 @@ def _compose(
         plan_dir=ws / "plan",
         home=tmp_path,
         max_chars=max_chars,
+        disclaimer=disclaimer,
     )
 
 
@@ -344,7 +347,7 @@ def test_compose_order_and_header(tmp_path: Path) -> None:
     assert "<summary>Full requirements</summary>\n\n# Req" in body
     assert not mentions_issue(body, 109) and not mentions_issue(body, 12)
     assert (
-        compose_body("o/r#109", workspace=tmp_path)
+        compose_body("o/r#109", workspace=tmp_path, disclaimer=False)
         == "Closes o/r#109\n\nNote: `requirements.md` is missing or unreadable; full requirements omitted."
     )
 
@@ -414,7 +417,11 @@ def test_read_requirements_degrades(tmp_path: Path) -> None:
 
 
 async def _build(
-    tmp_path: Path, plan: Path, git_out: str | None = "abc\tPhase 01: alpha\n", max_chars: int = MAX_BODY_CHARS
+    tmp_path: Path,
+    plan: Path,
+    git_out: str | None = "abc\tPhase 01: alpha\n",
+    max_chars: int = MAX_BODY_CHARS,
+    disclaimer: bool = False,
 ) -> str:
     async def run_git(_args: object) -> str | None:
         return git_out
@@ -428,6 +435,7 @@ async def _build(
         workspace=tmp_path,
         run_git=run_git,
         max_chars=max_chars,
+        disclaimer=disclaimer,
     )
 
 
@@ -943,6 +951,7 @@ def test_format_refactor_section_does_not_mutate() -> None:
 
 def _compose_refactor(tmp_path: Path, **kw: Any) -> str:
     ws = tmp_path / "ws"
+    kw.setdefault("disclaimer", False)
     return compose_body("o/r#109", workspace=ws, plan_dir=ws / "plan", home=tmp_path, **kw)
 
 
@@ -1238,14 +1247,14 @@ def test_prework_body_notes_a_missing_handoff(tmp_path: Path) -> None:
 
 
 def test_prework_body_omits_empty_sections(tmp_path: Path) -> None:
-    body = prbody.compose_prework_body("ENG-1", workspace=tmp_path)
+    body = prbody.compose_prework_body("ENG-1", workspace=tmp_path, disclaimer=False)
     assert body == prbody.prework_statement("ENG-1")
 
 
 @pytest.mark.parametrize("limit", [150, 400, 2000])
 def test_prework_body_never_exceeds_the_limit_when_the_statement_fits(tmp_path: Path, limit: int) -> None:
     files = [f"src/module{i}/file{i}.py" for i in range(200)]
-    body = prbody.compose_prework_body("ENG-1", files=files, workspace=tmp_path, max_chars=limit)
+    body = prbody.compose_prework_body("ENG-1", files=files, workspace=tmp_path, disclaimer=False, max_chars=limit)
     assert len(body) <= limit
     assert body.startswith(prbody.prework_statement("ENG-1"))
     if limit < 2000:
@@ -1253,7 +1262,7 @@ def test_prework_body_never_exceeds_the_limit_when_the_statement_fits(tmp_path: 
 
 
 def test_prework_body_keeps_the_statement_when_the_limit_is_tiny(tmp_path: Path) -> None:
-    body = prbody.compose_prework_body("ENG-1", files=["a.py"], workspace=tmp_path, max_chars=10)
+    body = prbody.compose_prework_body("ENG-1", files=["a.py"], workspace=tmp_path, disclaimer=False, max_chars=10)
     assert body == prbody.prework_statement("ENG-1")
 
 
@@ -1302,3 +1311,148 @@ def test_handoff_helpers_accept_the_prework_prefix(tmp_path: Path) -> None:
     path.write_text("- Deviations from the plan: none\n")
     (result,) = prbody.extract_refactor_handoffs([path], "prework")
     assert result.set == "java"
+
+
+# ------------------------------------------------------------- disclaimer (phase 07)
+
+
+def _long(tmp_path: Path, max_chars: int, disclaimer: bool) -> str:
+    return _compose(tmp_path, summary="s " * 100000, requirements="", max_chars=max_chars, disclaimer=disclaimer)
+
+
+def test_compose_body_ends_with_disclaimer_by_default(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    body = compose_body("o/r#109", summary="S", workspace=ws, plan_dir=ws / "plan", home=tmp_path, requirements="R")
+    assert body.endswith(DISCLAIMER_SEPARATOR + DISCLAIMER)
+    assert body.count(DISCLAIMER) == 1
+    assert body == append_disclaimer(_compose(tmp_path, summary="S", requirements="R"))
+
+
+def test_compose_body_disclaimer_off_is_unchanged(tmp_path: Path) -> None:
+    body = _compose(tmp_path, summary="S", requirements="R", disclaimer=False)
+    assert DISCLAIMER not in body
+    assert body == _compose(tmp_path, summary="S", requirements="R")
+
+
+@pytest.mark.parametrize("extra", [0, 1, 2, 60, 500])
+def test_compose_body_at_the_limit_with_disclaimer_fits(tmp_path: Path, extra: int) -> None:
+    limit = prbody.min_viable_chars("o/r#109") + extra
+    body = _long(tmp_path, limit, True)
+    assert len(body) <= limit
+    assert body.endswith(DISCLAIMER)
+    assert prbody.TRUNCATED_NOTE in body
+
+
+def test_compose_body_truncated_ends_note_then_disclaimer(tmp_path: Path) -> None:
+    body = _long(tmp_path, MAX_BODY_CHARS, True)
+    assert len(body) <= MAX_BODY_CHARS
+    assert body.endswith(prbody.TRUNCATED_NOTE + DISCLAIMER_SEPARATOR + DISCLAIMER)
+
+
+def test_compose_body_exact_fit_without_truncation(tmp_path: Path) -> None:
+    plain = _compose(tmp_path, summary="S", requirements="R")
+    exact = len(plain) + DISCLAIMER_SUFFIX_LEN
+    assert _compose(tmp_path, summary="S", requirements="R", max_chars=exact, disclaimer=True) == append_disclaimer(
+        plain
+    )
+    tight = _compose(tmp_path, summary="S", requirements="R", max_chars=exact - 1, disclaimer=True)
+    assert len(tight) <= exact - 1 and tight.endswith(DISCLAIMER)
+
+
+def test_min_viable_chars_adds_the_reserve_only_when_enabled() -> None:
+    off = prbody.min_viable_chars("o/r#109", False)
+    assert off == len("Closes o/r#109") + 2 + 2 + len(prbody.TRUNCATED_NOTE)
+    assert prbody.min_viable_chars("o/r#109") == off + DISCLAIMER_SUFFIX_LEN
+    assert prbody.min_viable_chars("o/r#109", True) == prbody.min_viable_chars("o/r#109")
+
+
+def test_compose_body_disclaimer_off_budget_unchanged(tmp_path: Path) -> None:
+    limit = prbody.min_viable_chars("o/r#109", False) + 100
+    body = _long(tmp_path, limit, False)
+    assert len(body) == limit and body.endswith(prbody.TRUNCATED_NOTE)
+
+
+def test_compose_body_tiny_limit_keeps_header_then_disclaimer(tmp_path: Path) -> None:
+    body = _compose(tmp_path, summary="S", requirements="R", max_chars=1, disclaimer=True)
+    assert body == append_disclaimer("Closes o/r#109")
+
+
+def test_compose_body_is_idempotent_over_the_disclaimer(tmp_path: Path) -> None:
+    body = _compose(tmp_path, summary="S" + DISCLAIMER_SEPARATOR + DISCLAIMER, requirements="", disclaimer=True)
+    assert body.count(DISCLAIMER) == 1
+
+
+def test_compose_body_title_functions_are_unchanged() -> None:
+    assert DISCLAIMER not in prbody.fallback_title("o/r#109")
+    assert DISCLAIMER not in prbody.prework_title("T")
+
+
+async def test_build_body_forwards_the_disclaimer_flag(tmp_path: Path) -> None:
+    (tmp_path / "phases").mkdir()
+    (tmp_path / "b.md").write_text("x")
+    plan = tmp_path / "plan"
+    plan.mkdir()
+    (plan / "requirements.md").write_text("## 1. Goal\n\n" + "Ship it. " * 500)
+    (plan / "init_manifest.json").write_text(json.dumps({"brief": str(tmp_path / "b.md")}))
+    on = await _build(tmp_path, plan, max_chars=800, disclaimer=True)
+    off = await _build(tmp_path, plan, max_chars=800, disclaimer=False)
+    assert len(on) <= 800 and on.endswith(DISCLAIMER)
+    assert DISCLAIMER not in off
+
+
+def test_prework_body_ends_with_disclaimer_by_default(tmp_path: Path) -> None:
+    body = prbody.compose_prework_body("ENG-1", workspace=tmp_path)
+    assert body == append_disclaimer(prbody.prework_statement("ENG-1"))
+    assert prbody.compose_prework_body("ENG-1", workspace=tmp_path, disclaimer=False) == prbody.prework_statement(
+        "ENG-1"
+    )
+
+
+@pytest.mark.parametrize("extra", [0, 1, 60, 300, 1500])
+def test_prework_body_at_the_limit_with_disclaimer_fits(tmp_path: Path, extra: int) -> None:
+    files = [f"src/module{i}/file{i}.py" for i in range(500)]
+    statement = prbody.prework_statement("ENG-1")
+    limit = len(statement) + 2 + 2 + len(prbody.PREWORK_TRUNCATED_NOTE) + DISCLAIMER_SUFFIX_LEN + extra
+    body = prbody.compose_prework_body("ENG-1", files=files, workspace=tmp_path, max_chars=limit)
+    assert len(body) <= limit
+    assert body.endswith(prbody.PREWORK_TRUNCATED_NOTE + DISCLAIMER_SEPARATOR + DISCLAIMER)
+    off = prbody.compose_prework_body("ENG-1", files=files, workspace=tmp_path, max_chars=limit, disclaimer=False)
+    assert len(off) == limit and off.endswith(prbody.PREWORK_TRUNCATED_NOTE)
+
+
+def test_prework_body_exact_fit_without_truncation(tmp_path: Path) -> None:
+    plain = prbody.compose_prework_body("ENG-1", files=["a.py"], workspace=tmp_path, disclaimer=False)
+    exact = len(plain) + DISCLAIMER_SUFFIX_LEN
+    assert prbody.compose_prework_body(
+        "ENG-1", files=["a.py"], workspace=tmp_path, max_chars=exact
+    ) == append_disclaimer(plain)
+    tight = prbody.compose_prework_body("ENG-1", files=["a.py"], workspace=tmp_path, max_chars=exact - 1)
+    assert len(tight) <= exact - 1 and tight.endswith(DISCLAIMER)
+
+
+def test_prework_body_tiny_limit_keeps_statement_then_disclaimer(tmp_path: Path) -> None:
+    body = prbody.compose_prework_body("ENG-1", files=["a.py"], workspace=tmp_path, max_chars=10)
+    assert body == append_disclaimer(prbody.prework_statement("ENG-1"))
+
+
+@pytest.mark.parametrize("flag", [True, False])
+async def test_bodies_composed_at_the_host_limit_are_accepted_by_create_draft(tmp_path: Path, flag: bool) -> None:
+    from dataclasses import replace
+
+    from dotharness.code_host.models import RepositoryRef
+    from dotharness.code_host.testing import DECLARATION, InMemoryCodeHost
+
+    limit = DECLARATION.limits.max_change_request_body_chars
+    fake = InMemoryCodeHost(declaration=replace(DECLARATION, limits=replace(DECLARATION.limits)))
+    repo = RepositoryRef("o/a")
+    build = _long(tmp_path, limit, flag)
+    prework = prbody.compose_prework_body(
+        "ENG-1", files=[f"f{i}.py" for i in range(20000)], workspace=tmp_path, max_chars=limit, disclaimer=flag
+    )
+    assert len(build) <= limit and len(prework) <= limit
+    for n, body in enumerate((build, prework)):
+        created = await fake.code_host().change_requests.create_draft(
+            repo, head=f"h{n}", base="main", title="t", body=body
+        )
+        assert created.body == body
+        assert body.endswith(DISCLAIMER) is flag

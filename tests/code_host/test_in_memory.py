@@ -15,14 +15,17 @@ from dotharness.code_host.errors import (
     NoChangeRequestError,
     UnsupportedCapabilityError,
 )
+from dotharness.code_host.limits import DISCLAIMER, DISCLAIMER_SEPARATOR
 from dotharness.code_host.models import (
     ChangeRequestState,
     CheckStatus,
+    InlineComment,
     RepositoryRef,
     ReviewState,
     User,
     WorkItemState,
 )
+from dotharness.code_host.reference import PROMPT_VARIABLES_NO_DISCLAIMER
 from dotharness.code_host.testing import (
     FAKE_REGISTRATION,
     CodeHostConformance,
@@ -79,6 +82,127 @@ class TestInMemoryWithAnUnsupportedOperation(CodeHostConformance):
         target.seeder.add_check(repo, cr.number, name="build", status=CheckStatus.FAIL, job_id="900")
         (check,) = await target.host.checks.list_checks(repo, cr.number)
         assert await target.host.checks.failed_log(repo, check) == "boom"
+
+
+def _disclaimed(text: str) -> str:
+    return text + DISCLAIMER_SEPARATOR + DISCLAIMER
+
+
+class TestFakeDisclaimer:
+    """The fake host appends the disclaimer to every posted text and reserves room for it (B-DIS-4)."""
+
+    async def _review(self, fake: InMemoryCodeHost, body: str, *, fallback_body: str | None = None, inline: int = 0):
+        host = fake.code_host()
+        comments = [InlineComment(f"c{i}", Anchor("a.py", i + 1, "RIGHT")) for i in range(inline)]
+        return await host.discussion.post_review(
+            await host.repository.current(), 1, body=body, inline_comments=comments, fallback_body=fallback_body
+        )
+
+    async def test_inline_bodies_are_recorded_with_the_disclaimer(self) -> None:
+        fake = InMemoryCodeHost()
+        await self._review(fake, "main", inline=2)
+        assert fake.posts() == [PostedItem("review", _disclaimed("main"), 2, (_disclaimed("c0"), _disclaimed("c1")))]
+
+    async def test_fallback_and_given_body_carry_it(self) -> None:
+        fake = InMemoryCodeHost()
+        fake.reject_inline_reviews("no")
+        await self._review(fake, "main", fallback_body="fb", inline=1)
+        fake.clear_failures()
+        fake.reject_inline_reviews("no")
+        await self._review(fake, "main", inline=1)
+        assert [p.body for p in fake.posts()] == [_disclaimed("fb"), _disclaimed("main")]
+        assert all(p.inline_bodies == () for p in fake.posts())
+
+    async def test_marker_stays_before_the_disclaimer(self) -> None:
+        fake = InMemoryCodeHost()
+        await self._review(fake, "text\n<!-- m -->")
+        assert fake.posts()[0].body == "text\n<!-- m -->" + DISCLAIMER_SEPARATOR + DISCLAIMER
+
+    @pytest.mark.parametrize("extra", [-60, -56, -55, -54, -1, 0, 1, 5_000])
+    async def test_truncated_body_fits_and_ends_with_the_disclaimer(self, extra: int) -> None:
+        fake = InMemoryCodeHost()
+        limit = fake.code_host().declaration.limits.max_review_body_chars
+        await self._review(fake, "x" * (limit + extra))
+        (post,) = fake.posts()
+        assert len(post.body) <= limit
+        assert post.body.endswith(DISCLAIMER)
+        if extra > -55:
+            assert "truncated" in post.body[-200:]
+        else:
+            assert post.body == _disclaimed("x" * (limit + extra))
+
+    async def test_truncation_uses_the_full_budget(self) -> None:
+        fake = InMemoryCodeHost()
+        limit = fake.code_host().declaration.limits.max_review_body_chars
+        await self._review(fake, "x" * (limit + 1))
+        assert len(fake.posts()[0].body) == limit
+
+    async def test_inline_bodies_are_not_truncated(self) -> None:
+        fake = InMemoryCodeHost()
+        huge = "z" * 70_000
+        host = fake.code_host()
+        await host.discussion.post_review(
+            await host.repository.current(),
+            1,
+            body="b",
+            inline_comments=[InlineComment(huge, Anchor("a.py", 1, "RIGHT"))],
+        )
+        assert fake.posts()[0].inline_bodies == (_disclaimed(huge),)
+
+
+class TestFakeDisclaimerOptOut:
+    async def _post_all(self, fake: InMemoryCodeHost) -> None:
+        host = fake.code_host()
+        repo = await host.repository.current()
+        await host.discussion.post_review(
+            repo, 1, body="b", inline_comments=[InlineComment("c", Anchor("a.py", 1, "RIGHT"))]
+        )
+        await host.discussion.post_comment(repo, 1, "pc")
+
+    async def test_default_is_on(self) -> None:
+        fake = InMemoryCodeHost()
+        await self._post_all(fake)
+        assert fake.posts()[0].body == _disclaimed("b")
+        assert fake.posts()[0].inline_bodies == (_disclaimed("c"),)
+        assert "host-disclaimer" in await fake.code_host().discussion.prompt_variables()
+
+    async def test_off_appends_nothing(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False)
+        await self._post_all(fake)
+        assert fake.posts()[0] == PostedItem("review", "b", 1, ("c",))
+        host = fake.code_host()
+        comment = (await host.discussion.post_comment(await host.repository.current(), 1, "x")).body
+        assert comment == "x"
+
+    async def test_off_reserves_nothing(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False)
+        limit = fake.code_host().declaration.limits.max_review_body_chars
+        host = fake.code_host()
+        repo = await host.repository.current()
+        await host.discussion.post_review(repo, 1, body="x" * limit, inline_comments=[])
+        await host.discussion.post_review(repo, 1, body="x" * (limit + 1), inline_comments=[])
+        first, second = fake.posts()
+        assert first.body == "x" * limit
+        assert len(second.body) == limit
+        assert DISCLAIMER not in second.body
+
+    async def test_off_supplies_no_disclaimer_variable(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False)
+        assert await fake.code_host().discussion.prompt_variables() == PROMPT_VARIABLES_NO_DISCLAIMER
+
+    async def test_explicit_prompt_variables_win(self) -> None:
+        fake = InMemoryCodeHost(disclaimer=False, prompt_variables={"a": "b"})
+        assert await fake.code_host().discussion.prompt_variables() == {"a": "b"}
+
+    async def test_registration_passes_the_switch(self) -> None:
+        assert FAKE_REGISTRATION.supports_disclaimer_opt_out is True
+        selection = HostSelection(
+            setting="s", name="dotharness.code_host.testing:FAKE_REGISTRATION", options={}, token_cmd=None
+        )
+        on = create_code_host(selection)
+        off = create_code_host(replace(selection, disclaimer=False))
+        assert "host-disclaimer" in await on.discussion.prompt_variables()
+        assert "host-disclaimer" not in await off.discussion.prompt_variables()
 
 
 class TestInMemorySpecifics:
@@ -160,7 +284,7 @@ class TestInMemorySpecifics:
         fake.clear_failures()
         result = await host.discussion.post_review(await host.repository.current(), 1, body="b", inline_comments=[])
         assert result.fell_back is False
-        assert fake.posts() == [PostedItem("review", "b", 0)]
+        assert fake.posts() == [PostedItem("review", _disclaimed("b"), 0)]
 
 
 class TestSeeding:
@@ -449,7 +573,7 @@ class TestDiscussionMethods:
         assert list(await discussion.comments(REPO, 99)) == []
         posted = await discussion.post_comment(REPO, cr.number, "from me")
         assert posted.author == User("me")
-        assert posted.body == "from me"
+        assert posted.body == _disclaimed("from me")
         assert (await discussion.comments(REPO, cr.number))[-1] == posted
         assert fake.comments[REPO][cr.number][-1] == posted
         assert [c.operation for c in fake.writes] == ["Discussion.post_comment"]
@@ -463,7 +587,10 @@ class TestDiscussionMethods:
         reply = await discussion.reply(REPO, cr.number, thread.id, "answer")
         (updated,) = await discussion.review_threads(REPO, cr.number)
         assert updated.comments == (root, reply)
+        assert reply.body == _disclaimed("answer")
         assert fake.threads[REPO][cr.number] == (updated,)
+        again = await discussion.reply(REPO, cr.number, thread.id, "second")  # every reply carries it, not the first
+        assert again.body == _disclaimed("second")
         with pytest.raises(CodeHostError, match="not found"):
             await discussion.reply(REPO, cr.number, "missing", "x")
 
