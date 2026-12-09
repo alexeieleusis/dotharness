@@ -505,7 +505,7 @@ async def test_effective_head_before_excludes_upstream_commits_after_rebase_onto
 
     notes: list[str] = []
     stub = SimpleNamespace(git=run_git, note=notes.append)
-    substitute = await orchestrator._Run.effective_head_before(stub, h0, "main")  # type: ignore[arg-type]
+    substitute = await orchestrator._Run.effective_head_before(stub, h0, "main")  # ty: ignore[invalid-argument-type]
     assert substitute == new_base
     assert git("diff", "--name-only", f"{substitute}..HEAD") == "f.txt"
     assert any(h0 in n and new_base in n for n in notes)
