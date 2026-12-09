@@ -452,7 +452,7 @@ async def _build_stage_prompt(
     item: str,
     template: str,
     brief: Path,
-    ticket: Path,
+    ticket: Path | None,
     host_ref: str | None,
     fetch_ticket: HostTicketFetcher | None,
 ) -> tuple[str, str, Path | None]:
@@ -514,13 +514,13 @@ async def run_intake(
     ``reparse_only`` with an existing brief makes no host call. A fetch failure raises ``IntakeError``. A blocking brief sets checkpoint C1 on the record.
     """
     _require_project_dirs(config)
-    repo = Path(config.project.repo_dir).expanduser()
+    repo = Path(config.project.repo_dir or "").expanduser()
     ticket = resolve_ticket_path(config, item)
     host_backed = uses_host_items(config.source.work_item)
     host_ref = _host_reference(config, item, fetch_ticket) if host_backed else item
     brief = resolve_brief_path(config, item)
     template = knowledge_file(PROMPT_FILE).read_text(encoding="utf-8")
-    rec = record or RunRecord.open(Path(config.project.workspace_dir).expanduser(), item)
+    rec = record or RunRecord.open(Path(config.project.workspace_dir or "").expanduser(), item)
 
     with rec.stage_scope(INTAKE_STAGE):
         if host_backed and reparse_only and brief.is_file():
