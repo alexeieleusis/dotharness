@@ -60,7 +60,9 @@ def test_validate_rejects_non_object_and_missing_field():
 
 
 def test_validate_rejects_item_mismatch_and_bad_scalars():
-    assert "does not match" in validate_record_data(_good(), "other")
+    error = validate_record_data(_good(), "other")
+    assert error is not None
+    assert "does not match" in error
     data = _good()
     data["stage"] = 3
     assert validate_record_data(data, "ENG-1") == "field 'stage' must be a string or null"
