@@ -23,6 +23,9 @@ def _format_need_lines(need: NeedsYou, resume: str, how: str, is_cleared: bool) 
     if need.action:
         lines.append(f"  action: {need.action}")
     lines.append(f"  resume: {resume}")
-    done = f" (cleared now: {'yes' if is_cleared else 'no'})" if how != "explicit" else ""
+    done = ""
+    if how != "explicit":
+        cleared_now = "yes" if is_cleared else "no"
+        done = f" (cleared now: {cleared_now})"
     lines.append(f"  auto-resume: {how}{done}")
     return lines
