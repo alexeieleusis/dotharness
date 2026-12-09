@@ -70,6 +70,7 @@ from dotharness.sisyphus.digest import (
     needs_from_stop,
     write_digest,
 )
+from dotharness.sisyphus.hostticket import HostTicketError, HostTicketFetcher, make_ticket_fetcher, normalise_host_ref
 from dotharness.sisyphus.intake import AgentRunner, run_intake
 from dotharness.sisyphus.lock import LockHeld, clone_lock
 from dotharness.sisyphus.orchestrator import (
@@ -217,6 +218,8 @@ class Services:
     label_remover: LabelRemover | None = None
     # Launcher for the stop-text presentation call (returns the RunResult, unlike `agent_runner`); tests pass a fake.
     present_launcher: Launcher = launch
+    # Fetches a host-backed work item's rendered ticket text for intake; `None` for linear/file trackers and no code host.
+    fetch_ticket: HostTicketFetcher | None = None
 
 
 ServicesFactory = Callable[[SisyphusConfig], Services]
@@ -314,6 +317,9 @@ def default_services(config: SisyphusConfig) -> Services:
         repo_info=repo_info,
         pr_state=pr_state,
         label_remover=label_remover,
+        fetch_ticket=(
+            make_ticket_fetcher(repo, host.work_items, host.discussion) if _uses_host_items(work_item) else None
+        ),
     )
 
 
@@ -381,6 +387,21 @@ BaseOption = Annotated[
         ),
     ),
 ]
+
+
+def _canonical_ref(config: SisyphusConfig, ref: str, *, lenient: bool = False) -> str:
+    """The canonical item reference for a ref-taking command; an invalid host ref exits 1 (``lenient``: kept as typed).
+
+    ``abandon`` is lenient so a record written under a non-canonical ref by an earlier version can still be abandoned.
+    """
+    try:
+        return normalise_host_ref(config, ref)
+    except HostTicketError as exc:
+        if lenient:
+            return ref
+        fail(str(exc))
+
+
 RefArgument = Annotated[str, typer.Argument(metavar="WORK_ITEM_REF")]
 
 
@@ -489,6 +510,7 @@ async def _run_one(
             today=services.today,
             write_digest_file=False,
             lock_held=True,
+            fetch_ticket=services.fetch_ticket,
         )
     except Exception as exc:
         workspace = Path(config.project.workspace_dir).expanduser()
@@ -691,13 +713,18 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir", "brief_path_template")
     assert config.project.repo_dir and config.project.workspace_dir  # noqa: S101
+    work_item_ref = _canonical_ref(config, work_item_ref)
     services = _services(factory, config)
     if not config.agent.backend and factory is None:
         fail("config error: [agent] backend is not set")
     try:
         with clone_lock(config.project.repo_dir, services.lock_dir):
             record = RunRecord.open(Path(config.project.workspace_dir).expanduser(), work_item_ref)
-            result = asyncio.run(run_intake(work_item_ref, config, services.agent_runner, record=record))
+            result = asyncio.run(
+                run_intake(
+                    work_item_ref, config, services.agent_runner, record=record, fetch_ticket=services.fetch_ticket
+                )
+            )
     except LockHeld:
         return
     except Exception as exc:
@@ -789,6 +816,7 @@ def resume_item_command(
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir")
     assert config.project.repo_dir and config.project.workspace_dir  # noqa: S101
+    work_item_ref = _canonical_ref(config, work_item_ref)
     services = _services(factory, config)
     state = _RunState(present=present_enabled(config, raw))
 
@@ -817,6 +845,7 @@ def abandon_command(ctx: typer.Context, work_item_ref: RefArgument, config_path:
     config = _load(config_path)
     _require(config, "repo_dir", "workspace_dir")
     assert config.project.repo_dir and config.project.workspace_dir  # noqa: S101
+    work_item_ref = _canonical_ref(config, work_item_ref, lenient=True)
     services = _services(factory, config)
     try:
         with clone_lock(config.project.repo_dir, services.lock_dir):

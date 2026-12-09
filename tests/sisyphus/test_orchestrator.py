@@ -59,6 +59,13 @@ from dotharness.sisyphus.stoprecord import build_abandoned_record, read_stop_rec
 from tests.sisyphus.conftest import forbidden_imports
 
 ITEM = "ENG-1"
+
+
+async def fake_fetch_ticket(ref: str) -> str:
+    """Stands in for the code host ticket fetcher: fixed rendered ticket text for any reference."""
+    return f"# Ticket {ref}\n\nTitle: fake ticket\n"
+
+
 SHA1 = "1" * 40
 SHA2 = "2" * 40
 SHA3 = "3" * 40
@@ -151,7 +158,8 @@ class World:
         self.find_calls = 0
         # label remover behaviour
         self.item = ITEM
-        self.source: WorkItemSource | None = None
+        # ITEM is a Linear-style key, so the shared world is not host-backed (a host item is `#<number>`).
+        self.source: WorkItemSource | None = WorkItemSource(kind="linear")
         self.label_calls: list[tuple[int, str]] = []
         self.label_error: Exception | None = None
         self.no_host = False  # no code host: pr_client=None, every host call and every `gh` argv is a failure
@@ -356,6 +364,7 @@ class World:
             self.config(),
             self.options(**kw),
             lock_held=lock_held,
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=self.agent,
             subprocess_runner=self.shell,
             pr_client=None if self.no_host else self,
@@ -500,6 +509,7 @@ async def test_two_items_get_distinct_handoff_dirs(world: World) -> None:
         world.config(),
         world.options(),
         lock_held=False,
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=world.agent,
         subprocess_runner=world.shell,
         pr_client=world,
@@ -725,6 +735,7 @@ async def test_c6_run_time_limit(world: World) -> None:
         ITEM,
         world.config(),
         world.options(),
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=slow,
         subprocess_runner=world.shell,
         pr_client=world,
@@ -1396,6 +1407,7 @@ async def test_digest_write_error_surfaces(world: World) -> None:
             ITEM,
             config,
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=world.agent,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1414,6 +1426,7 @@ async def test_digest_error_is_chained_to_stage_error(world: World) -> None:
             ITEM,
             config,
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=world.agent,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1428,6 +1441,7 @@ async def test_digest_can_be_deferred_to_the_caller(world: World) -> None:
         ITEM,
         world.config(),
         world.options(),
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=world.agent,
         subprocess_runner=world.shell,
         pr_client=world,
@@ -1445,6 +1459,7 @@ async def test_required_config_is_validated(world: World) -> None:
             ITEM,
             config,
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=world.agent,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1907,6 +1922,7 @@ async def test_agent_raising_writes_no_log_and_keeps_the_answer_file(world: Worl
             ITEM,
             world.config(),
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=boom,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1944,6 +1960,7 @@ async def test_dirty_clone_refuses_before_the_build_checkout(world: World) -> No
         ITEM,
         world.config(),
         world.options(),
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=world.agent,
         subprocess_runner=dirty_after_plan,
         pr_client=world,
@@ -3023,3 +3040,16 @@ async def test_no_host_push_failure_still_stops_at_c8(world: World) -> None:
     world.push_rc = 1
     result = await world.run()
     _assert_stop(world, result, Checkpoint.C8)
+
+
+async def test_stage_intake_passes_fetch_ticket_to_run_intake(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+    real = orchestrator.run_intake
+
+    async def spy(item, config, runner, record=None, **kwargs):
+        seen.update(kwargs)
+        return await real(item, config, runner, record, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "run_intake", spy)
+    await world.run()
+    assert seen["fetch_ticket"] is fake_fetch_ticket
