@@ -61,7 +61,13 @@ from dotharness.sisyphus.pick import (
 from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.resume import is_parked
 from dotharness.sisyphus.runrecord import RunRecord, encode_item, record_path
-from dotharness.sisyphus.stoprecord import build_abandoned_record, build_stop_record, write_stop_record
+from dotharness.sisyphus.stoprecord import (
+    build_abandoned_record,
+    build_stop_record,
+    is_abandoned,
+    read_stop_record,
+    write_stop_record,
+)
 
 TODAY = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -1801,9 +1807,9 @@ def test_abandon_ref_spellings_hit_the_canonical_record(tmp_path: Path, spelling
     result = env.invoke("abandon", spelling, "--config", str(env.config))
     assert result.exit_code == 0, result.output
     assert "no run record" not in result.output
-    assert (
-        sorted(p.name for p in ws.glob("*.json")) == [record_path(ws, "#147").name] or record_path(ws, "#147").exists()
-    )
+    assert is_abandoned(read_stop_record(record_path(ws, "#147")))
+    canonical = record_path(ws, "#147").name
+    assert sorted(p.name for p in ws.iterdir()) == [canonical, f"{canonical}.stopped.json"]
     assert not any("0147" in p.name for p in ws.rglob("*"))
 
 
@@ -1827,6 +1833,15 @@ def test_host_intake_without_fetcher_fails(tmp_path: Path) -> None:
     result = env.invoke("intake", "147", "--config", str(env.config))
     assert result.exit_code == 1
     assert "needs a ticket fetcher" in result.output
+
+
+@pytest.mark.parametrize("ref", ["0", "#0"])
+@pytest.mark.parametrize("command", ["intake", "resume"])
+def test_zero_host_ref_fails_cleanly(tmp_path: Path, command: str, ref: str) -> None:
+    env = _host_env(tmp_path, None)
+    result = env.invoke(command, ref, "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "invalid work item reference" in result.output
 
 
 def test_invalid_host_ref_fails_cleanly(tmp_path: Path) -> None:
