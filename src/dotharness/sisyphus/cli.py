@@ -630,7 +630,8 @@ async def _present_step(config: SisyphusConfig, services: Services, state: _RunS
             write_stop_text(paths[item], text)
         except OSError as exc:
             typer.echo(f"warning: cannot write stop text for {item}: {exc}", err=True)
-    line = _present_failure(result)
+    # a failed call already printed its own stderr line in present_stops; only a guard rejection is reported here
+    line = None if result.failure else _present_failure(result)
     if line:
         typer.echo(line, err=True)
 

@@ -191,7 +191,7 @@ def test_failing_launcher_shows_raw_with_one_stderr_line(
     assert f"Detail: {_detail('A-1')}" in env.digest
     assert "Detail:" in env.invoke("status", "--config", str(env.config)).output
     err = [line for line in out.stderr.splitlines() if line.strip()]
-    assert err
+    assert len(err) == 1
     assert err[0].startswith("presentation failed (backend ")
 
 
