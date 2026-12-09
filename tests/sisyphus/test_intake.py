@@ -93,11 +93,12 @@ class FakeRunner:
             self.side_effect()
 
 
-def test_prompt_file_has_exactly_two_placeholders() -> None:
+def test_prompt_file_has_exactly_three_placeholders() -> None:
     text = knowledge_file("sisyphus/intake-prompt.md").read_text()
     assert text.count("<work-item reference>") == 1
     assert text.count("<brief path>") == 1
-    assert len(re.findall(r"<[^>\n]+>", text)) == 2
+    assert text.count("<ticket source>") == 1
+    assert len(re.findall(r"<[^>\n]+>", text)) == 3
     drafting = knowledge_file("spec-prism-flow/requirements-doc-drafting-prompt.md").read_text()
     for line in drafting.splitlines():
         if len(line.strip()) > 40:
@@ -154,8 +155,8 @@ async def test_file_item_prompt_has_ticket_trailer(config: SisyphusConfig, tmp_p
 
 def test_prompt_file_names_code_host_not_github() -> None:
     text = knowledge_file("sisyphus/intake-prompt.md").read_text()
-    assert "code host" in text
-    assert "Linear or GitHub" not in text
+    assert "code host" in intake.FETCH_SENTENCE
+    assert "Linear or GitHub" not in text + intake.FETCH_SENTENCE
 
 
 def test_file_item_expands_tilde(config: SisyphusConfig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -635,7 +636,7 @@ def test_build_prompt_host_branch_unit() -> None:
 
 
 def test_missing_fetch_sentence_raises() -> None:
-    with pytest.raises(IntakeError, match="fetch-the-ticket"):
+    with pytest.raises(IntakeError, match="ticket source"):
         build_prompt("A <work-item reference> <brief path>", "#7", "/b", "/d", host_ticket_path="/t")
     # Without a host ticket path the template is not checked.
     build_prompt("A <work-item reference> <brief path>", "X", "/b", "/d")

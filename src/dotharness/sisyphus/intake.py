@@ -37,6 +37,7 @@ PROMPT_FILE = "sisyphus/intake-prompt.md"
 DRAFTING_PROMPT_FILE = "spec-prism-flow/requirements-doc-drafting-prompt.md"
 ITEM_PLACEHOLDER = "<work-item reference>"
 PATH_PLACEHOLDER = "<brief path>"
+SOURCE_PLACEHOLDER = "<ticket source>"
 SIDECAR_SUFFIX = ".intake.json"
 FETCH_SENTENCE = (
     "Fetch the ticket from Linear or the code host's issue tracker, using a CLI or a configured MCP server."
@@ -85,17 +86,21 @@ def build_prompt(
     ticket_path: Path | str | None = None,
     host_ticket_path: Path | str | None = None,
 ) -> str:
-    """Substitute the two placeholders and append the resolved drafting-prompt path as a trailer.
+    """Substitute the three placeholders and append the resolved drafting-prompt path as a trailer.
 
     With ``ticket_path`` (a ``file`` tracker item) a second trailer names the ticket file and marks it untrusted.
-    With ``host_ticket_path`` (a host-backed item) the fetch sentence is swapped for ``HOST_TICKET_SENTENCE`` and a
-    host trailer names the rendered ticket file; a template without ``FETCH_SENTENCE`` raises ``IntakeError``.
+    With ``host_ticket_path`` (a host-backed item) ``<ticket source>`` is filled with ``HOST_TICKET_SENTENCE`` (else ``FETCH_SENTENCE``) and a
+    host trailer names the rendered ticket file; a template without ``<ticket source>`` raises ``IntakeError``.
     """
-    if host_ticket_path is not None:
-        if FETCH_SENTENCE not in template:
-            raise IntakeError("intake prompt template does not contain the fetch-the-ticket sentence")
-        template = template.replace(FETCH_SENTENCE, HOST_TICKET_SENTENCE)
-    text = template.replace(ITEM_PLACEHOLDER, item).replace(PATH_PLACEHOLDER, str(brief_path))
+    if host_ticket_path is not None and SOURCE_PLACEHOLDER not in template:
+        raise IntakeError(f"intake prompt template does not contain the {SOURCE_PLACEHOLDER} placeholder")
+    source = FETCH_SENTENCE if host_ticket_path is None else HOST_TICKET_SENTENCE
+    text = (
+        template
+        .replace(SOURCE_PLACEHOLDER, source)
+        .replace(ITEM_PLACEHOLDER, item)
+        .replace(PATH_PLACEHOLDER, str(brief_path))
+    )
     out = f"{text.rstrip()}\n\nrequirements-doc-drafting-prompt.md is at {drafting_prompt_path}\n"
     if ticket_path is not None:
         out += _ticket_trailer(ticket_path)
