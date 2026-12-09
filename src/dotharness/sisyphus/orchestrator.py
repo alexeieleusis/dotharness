@@ -38,6 +38,7 @@ from dotharness.sisyphus.digest import (
     needs_from_stop,
     write_digest,
 )
+from dotharness.sisyphus.gate_plan_rules import gate_plan
 from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
 from dotharness.sisyphus.hostticket import HostTicketFetcher
@@ -371,11 +372,6 @@ def read_gate_entries(path: Path) -> list[GateEntry] | None:
         return gate_entries(path, raw)
     except GateConfigError as exc:
         raise OrchestratorError(str(exc)) from exc
-
-
-def _gate_applies(entry: GateEntry, repo_dir: Path, directory: Path) -> bool:
-    """An entry without ``packages`` applies everywhere; otherwise only to a listed directory (equality)."""
-    return entry.packages is None or any((repo_dir / pkg).resolve() == directory.resolve() for pkg in entry.packages)
 
 
 # --------------------------------------------------------------- the run
@@ -1653,10 +1649,7 @@ class _Run:
         dirs = package_dirs(self.repo, [c for c in changed if c.strip()])
         if not dirs:
             return [], "no changed files to gate"
-        plan: list[tuple[Path, str]] = []
-        for directory in dirs:
-            plan.extend((directory, c) for c in commands or [])
-            plan.extend((directory, e.run) for e in entries or [] if _gate_applies(e, self.repo, directory))
+        plan = gate_plan(self.repo, dirs, commands, entries)
         if not plan:
             return [], "no [[build.gate]] entry applies to the touched package directories"
         return plan, None
