@@ -353,3 +353,46 @@ def test_one_item_rejected_by_guard_mixes_raw_and_rewritten(tmp_path: Path, stop
 
 def test_needsyou_entry_dataclass_default_is_raw() -> None:
     assert NeedsYou("i", "C3", "q").text == ""
+
+
+class SpyLauncher(Launcher):
+    """Launcher that records the backend it is called with and the model on the options."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.backends: list[str | None] = []
+        self.models: list[Any] = []
+
+    async def __call__(self, backend: str | None, prompt: str, **kwargs: Any) -> RunResult:
+        self.backends.append(backend)
+        self.models.append(getattr(kwargs.get("backend_options"), "model", None))
+        return await super().__call__(backend, prompt, **kwargs)
+
+
+def test_presentation_phase_backend_and_model_reach_present_stops(tmp_path: Path, stops: dict[str, Any]) -> None:
+    stops["mode"] = {"A-1": "stop"}
+    launcher = SpyLauncher()
+    extra = '\n[agent.phases.presentation]\nbackend = "opencode"\nmodel = "m-1"\n'
+    env = _env(tmp_path, ["A-1"], launcher, extra)
+    assert _run(env).exit_code == 0
+    assert launcher.backends == ["opencode"]
+    assert launcher.models == ["m-1"]
+
+
+def test_without_presentation_override_tool_backend_and_no_model(tmp_path: Path, stops: dict[str, Any]) -> None:
+    stops["mode"] = {"A-1": "stop"}
+    launcher = SpyLauncher()
+    extra = '\n[agent.phases.build]\nmodel = "other"\n'
+    env = _env(tmp_path, ["A-1"], launcher, extra)
+    assert _run(env).exit_code == 0
+    assert launcher.backends == ["claude"]
+    assert launcher.models == [None]
+
+
+def test_presentation_model_only_uses_tool_backend(tmp_path: Path, stops: dict[str, Any]) -> None:
+    stops["mode"] = {"A-1": "stop"}
+    launcher = SpyLauncher()
+    env = _env(tmp_path, ["A-1"], launcher, '\n[agent.phases.presentation]\nmodel = "m-2"\n')
+    assert _run(env).exit_code == 0
+    assert launcher.backends == ["claude"]
+    assert launcher.models == ["m-2"]

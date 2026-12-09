@@ -618,9 +618,15 @@ async def _present_step(config: SisyphusConfig, services: Services, state: _RunS
     records = _stopped_records(state)
     if not records:
         return
+    resolution = resolve_phase(
+        config.agent.phases, "presentation", config.agent.backend, backends.names()[0], valid_phases, PHASES_SECTION
+    )
+    # an unset tool-level backend stays unset (present_stops then reports it) unless the phase names its own
+    unset = not config.agent.backend and "backend" not in config.agent.phases.get("presentation", {})
     result = await present_stops(
         records,
-        backend=config.agent.backend,
+        backend=None if unset else resolution.backend.value,
+        model=resolution.model,
         launcher=services.present_launcher,
         timeout_minutes=config.limits.presentation_timeout_minutes,
     )
