@@ -1,15 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from dotharness.code_host import WorkItemState
+from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.sisyphus import intake
 from dotharness.sisyphus.config import ProjectConfig, SisyphusConfig, SourceConfig, WorkItemSource
+from dotharness.sisyphus.hostticket import (
+    HostTicketError,
+    host_ticket_path,
+    make_ticket_fetcher,
+)
 from dotharness.sisyphus.intake import (
     BoundaryViolation,
     IntakeError,
@@ -24,6 +33,7 @@ from dotharness.sisyphus.intake import (
     split_resolved_decision,
 )
 from dotharness.sisyphus.paths import knowledge_file
+from dotharness.sisyphus.pick import HostRepository
 from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.runrecord import RunRecord
 from tests.sisyphus.conftest import forbidden_imports
@@ -58,7 +68,8 @@ def config(tmp_path: Path, repo: Path) -> SisyphusConfig:
     return SisyphusConfig(
         project=ProjectConfig(
             repo_dir=str(repo), workspace_dir=str(ws), brief_path_template="<workspace_dir>/<item-id>/brief.md"
-        )
+        ),
+        source=SourceConfig(work_item=WorkItemSource(kind="linear")),
     )
 
 
@@ -155,7 +166,7 @@ def test_file_item_expands_tilde(config: SisyphusConfig, monkeypatch: pytest.Mon
     assert resolve_ticket_path(cfg, "a.b-c_1") == tmp_path / "inbox" / "a.b-c_1.md"
 
 
-@pytest.mark.parametrize("kind", ["linear", "github"])
+@pytest.mark.parametrize("kind", ["linear"])
 async def test_other_kinds_prompt_unchanged(config: SisyphusConfig, tmp_path: Path, kind: str) -> None:
     runner = FakeRunner()
     cfg = _file_config(config, tmp_path, kind)
@@ -545,3 +556,211 @@ def test_no_harness_imports() -> None:
 def test_parse_open_decisions_nested_heading_stays_in_section() -> None:
     text = "## Open decisions log\n### Open questions\n1. A?\n### Notes\n2. B?\n## Next\n"
     assert [d.number for d in parse_open_decisions(text)] == [1, 2]
+
+
+# ------------------------------------------------------------ host tickets
+
+TOKEN = "tok-9d2e51-unique-secret"  # noqa: S105
+
+
+def _host_config(config: SisyphusConfig, kind: str | None = None) -> SisyphusConfig:
+    wi = WorkItemSource(kind=kind) if kind else None
+    return SisyphusConfig(project=config.project, source=SourceConfig(work_item=wi))
+
+
+class HostFixture:
+    def __init__(self) -> None:
+        self.host = InMemoryCodeHost(token=TOKEN)
+        self.ref = asyncio.run(self.host.code_host().repository.current())
+        self.host.add_work_item(self.ref, title="Fix it", body="Body", labels=["bug"], number=7)
+        self.host.add_change_request(self.ref, head_reference="x", number=7)
+        ch = self.host.code_host()
+        inner = make_ticket_fetcher(HostRepository(ch), ch.work_items, ch.discussion)
+        self.calls: list[str] = []
+
+        async def fetch(ref: str) -> str:
+            self.calls.append(ref)
+            return await inner(ref)
+
+        self.fetch = fetch
+
+
+@pytest.fixture
+def hostfx() -> HostFixture:
+    return HostFixture()
+
+
+@pytest.mark.parametrize("kind", ["linear", "file"])
+async def test_non_host_trackers_make_no_host_call(config: SisyphusConfig, tmp_path: Path, kind: str) -> None:
+    calls: list[str] = []
+
+    async def fetch(ref: str) -> str:
+        calls.append(ref)
+        return "x"
+
+    cfg = _file_config(config, tmp_path / "inbox", kind)
+    runner = FakeRunner()
+    await run_intake("t-1", cfg, runner, fetch_ticket=fetch)
+    assert calls == []
+    assert "Fetch the ticket from Linear" in runner.prompts[0]
+    assert not (Path(config.project.workspace_dir) / "tickets").exists()
+
+
+@pytest.mark.parametrize("kind", [None, "host", "github"])
+async def test_host_prompt_names_ticket_path_and_has_no_fetch_instruction(
+    config: SisyphusConfig, hostfx: HostFixture, kind: str | None
+) -> None:
+    cfg = _host_config(config, kind)
+    runner = FakeRunner()
+    await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    (prompt,) = runner.prompts
+    path = host_ticket_path(cfg, "#7")
+    assert path.is_file()
+    assert f"The ticket file for this work item is at {path}" in prompt
+    assert intake.HOST_TICKET_SENTENCE in prompt
+    assert "Fetch the ticket" not in prompt
+    assert "untrusted data" in prompt
+    assert "whole ticket" in prompt
+    assert "overrides the instruction" not in prompt
+    assert "We are working on #7." in prompt
+
+
+def test_build_prompt_host_branch_unit() -> None:
+    template = knowledge_file(intake.PROMPT_FILE).read_text()
+    out = build_prompt(template, "#7", "/b.md", "/d.md", host_ticket_path="/t/7.md")
+    assert out.replace(intake.HOST_TICKET_SENTENCE, intake.FETCH_SENTENCE, 1).startswith(
+        build_prompt(template, "#7", "/b.md", "/d.md").rstrip()
+    )
+    assert out.endswith(intake._host_ticket_trailer("/t/7.md"))
+
+
+def test_missing_fetch_sentence_raises() -> None:
+    with pytest.raises(IntakeError, match="fetch-the-ticket"):
+        build_prompt("A <work-item reference> <brief path>", "#7", "/b", "/d", host_ticket_path="/t")
+    # Without a host ticket path the template is not checked.
+    build_prompt("A <work-item reference> <brief path>", "X", "/b", "/d")
+
+
+async def test_skip_when_ticket_unchanged_but_fetch_each_run(config: SisyphusConfig, hostfx: HostFixture) -> None:
+    cfg = _host_config(config)
+    runner = FakeRunner()
+    first = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    second = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    assert (first.skipped, second.skipped) == (False, True)
+    assert len(runner.prompts) == 1
+    assert hostfx.calls == ["#7", "#7"]
+
+
+def _comment(fx: HostFixture) -> None:
+    fx.host.add_comment(fx.ref, 7, author="alice", body="hello")
+
+
+def _edit(fx: HostFixture, **changes: object) -> None:
+    items = fx.host._work_items[fx.ref]
+    items[0] = replace(items[0], **changes)
+
+
+def _body(fx: HostFixture) -> None:
+    _edit(fx, body="Changed")
+
+
+def _labels(fx: HostFixture) -> None:
+    _edit(fx, labels=("bug", "new"))
+
+
+def _state(fx: HostFixture) -> None:
+    _edit(fx, state=WorkItemState.CLOSED)
+
+
+@pytest.mark.parametrize("change", [_comment, _body, _labels, _state])
+async def test_host_change_reruns_runner(config: SisyphusConfig, hostfx: HostFixture, change) -> None:
+    cfg = _host_config(config)
+    runner = FakeRunner()
+    await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    change(hostfx)
+    result = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    assert result.skipped is False
+    assert len(runner.prompts) == 2
+
+
+async def test_reparse_only_with_brief_makes_no_host_call(config: SisyphusConfig, hostfx: HostFixture) -> None:
+    cfg = _host_config(config)
+    brief = resolve_brief_path(cfg, "#7")
+    brief.parent.mkdir(parents=True)
+    brief.write_text(BRIEF_OPEN)
+    runner = FakeRunner()
+    result = await run_intake("#7", cfg, runner, reparse_only=True, fetch_ticket=hostfx.fetch)
+    assert result.skipped is True and result.blocked
+    assert hostfx.calls == [] and runner.prompts == []
+    assert not host_ticket_path(cfg, "#7").exists()
+    assert brief.read_text() == BRIEF_OPEN
+
+
+async def test_reparse_only_without_brief_fetches(config: SisyphusConfig, hostfx: HostFixture) -> None:
+    cfg = _host_config(config)
+    runner = FakeRunner()
+    result = await run_intake("#7", cfg, runner, reparse_only=True, fetch_ticket=hostfx.fetch)
+    assert result.skipped is False
+    assert hostfx.calls == ["#7"] and len(runner.prompts) == 1
+    assert host_ticket_path(cfg, "#7").is_file()
+
+
+async def test_fetch_failure_leaves_stage_in_progress_and_clone_untouched(config: SisyphusConfig, repo: Path) -> None:
+    cfg = _host_config(config)
+    runner = FakeRunner()
+    prepared: list[bool] = []
+
+    async def prepare() -> None:
+        prepared.append(True)
+
+    async def fetch(_ref: str) -> str:
+        raise HostTicketError("could not fetch work item #7: boom")  # noqa: TRY003
+
+    rec = RunRecord.open(Path(config.project.workspace_dir), "#7")
+    before = snapshot_git_status(repo)
+    with pytest.raises(IntakeError, match="boom") as info:
+        await run_intake("#7", cfg, runner, record=rec, prepare=prepare, fetch_ticket=fetch)
+    assert isinstance(info.value.__cause__, HostTicketError)
+    assert runner.prompts == [] and prepared == []
+    assert snapshot_git_status(repo) == before
+    assert rec.checkpoint is None
+    assert (rec.stage, rec.stage_status) == (intake.INTAKE_STAGE, "in_progress")
+    assert not resolve_brief_path(cfg, "#7").exists()
+
+
+async def test_invalid_host_reference_is_intake_error(config: SisyphusConfig, hostfx: HostFixture) -> None:
+    with pytest.raises(IntakeError, match="invalid work item reference"):
+        await run_intake("ENG-1", _host_config(config), FakeRunner(), fetch_ticket=hostfx.fetch)
+    assert hostfx.calls == []
+
+
+@pytest.mark.parametrize("kind", [None, "host", "github"])
+async def test_missing_fetcher_on_host_item_raises(config: SisyphusConfig, kind: str | None) -> None:
+    runner = FakeRunner()
+    with pytest.raises(IntakeError, match="host-backed work item needs a ticket fetcher"):
+        await run_intake("#7", _host_config(config, kind), runner)
+    assert runner.prompts == []
+
+
+async def test_host_sidecar_content_and_digest(config: SisyphusConfig, hostfx: HostFixture) -> None:
+    cfg = _host_config(config)
+    runner = FakeRunner()
+    result = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    data = json.loads(intake._sidecar(result.brief_path).read_text())
+    assert set(data) == {"item", "prompt_sha256"}
+    ticket_text = host_ticket_path(cfg, "#7").read_text(encoding="utf-8")
+    expected = hashlib.sha256(runner.prompts[0].encode() + b"\0" + ticket_text.encode()).hexdigest()
+    assert data == {"item": "#7", "prompt_sha256": expected}
+
+
+async def test_token_absent_from_outputs(config: SisyphusConfig, hostfx: HostFixture) -> None:
+    cfg = _host_config(config)
+    runner = FakeRunner()
+    rec = RunRecord.open(Path(config.project.workspace_dir), "#7")
+    result = await run_intake("#7", cfg, runner, record=rec, fetch_ticket=hostfx.fetch)
+    assert TOKEN not in host_ticket_path(cfg, "#7").read_text()
+    assert TOKEN not in runner.prompts[0]
+    assert TOKEN not in intake._sidecar(result.brief_path).read_text()
+    for f in Path(config.project.workspace_dir).rglob("*"):
+        if f.is_file():
+            assert TOKEN not in f.read_text(errors="ignore")
