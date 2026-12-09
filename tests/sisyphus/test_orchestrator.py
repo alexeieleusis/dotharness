@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,7 +59,16 @@ from dotharness.sisyphus.runrecord import RunRecord
 from dotharness.sisyphus.stoprecord import build_abandoned_record, read_stop_record, write_stop_record
 from tests.sisyphus.conftest import forbidden_imports
 
-ITEM = "ENG-1"
+ITEM = "#1"  # a valid code host reference: the shared world is host-backed (the fake fetcher renders the ticket)
+
+
+async def fake_fetch_ticket(ref: str) -> str:
+    """Stands in for the code host ticket fetcher: fixed rendered ticket text for any reference."""
+    return f"# Ticket {ref}\n\nTitle: fake ticket\n"
+
+
+QITEM = shlex.quote(ITEM)  # the resume command quotes the `#` so a shell does not read it as a comment
+
 SHA1 = "1" * 40
 SHA2 = "2" * 40
 SHA3 = "3" * 40
@@ -151,7 +161,8 @@ class World:
         self.find_calls = 0
         # label remover behaviour
         self.item = ITEM
-        self.source: WorkItemSource | None = None
+        self.fetch_ticket: Callable[[str], Awaitable[str]] | None = fake_fetch_ticket
+        self.source: WorkItemSource | None = WorkItemSource(kind="github")
         self.label_calls: list[tuple[int, str]] = []
         self.label_error: Exception | None = None
         self.no_host = False  # no code host: pr_client=None, every host call and every `gh` argv is a failure
@@ -356,6 +367,7 @@ class World:
             self.config(),
             self.options(**kw),
             lock_held=lock_held,
+            fetch_ticket=self.fetch_ticket,
             agent_runner=self.agent,
             subprocess_runner=self.shell,
             pr_client=None if self.no_host else self,
@@ -489,7 +501,7 @@ async def test_build_prompt_handoff_dir_is_the_items_plan_dir_not_the_workspace_
 
 
 async def test_two_items_get_distinct_handoff_dirs(world: World) -> None:
-    other = "ENG-2"
+    other = "#2"
     assert plan_dir_name(other) != plan_dir_name(ITEM)
     await world.run()
     first_prompt = world.agent_prompts[2]
@@ -500,6 +512,7 @@ async def test_two_items_get_distinct_handoff_dirs(world: World) -> None:
         world.config(),
         world.options(),
         lock_held=False,
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=world.agent,
         subprocess_runner=world.shell,
         pr_client=world,
@@ -667,7 +680,7 @@ async def test_c5_intake_boundary_violation(world: World) -> None:
     assert "tracked.txt" in _stop(world).detail
     action = _stop(world).action
     assert "The intake agent changed the target repository" in action
-    assert "sisyphus resume ENG-1" in action
+    assert f"sisyphus resume {QITEM}" in action
     assert "retry budget" not in action
     assert "--reset-retries" not in action
 
@@ -725,6 +738,7 @@ async def test_c6_run_time_limit(world: World) -> None:
         ITEM,
         world.config(),
         world.options(),
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=slow,
         subprocess_runner=world.shell,
         pr_client=world,
@@ -1396,6 +1410,7 @@ async def test_digest_write_error_surfaces(world: World) -> None:
             ITEM,
             config,
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=world.agent,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1414,6 +1429,7 @@ async def test_digest_error_is_chained_to_stage_error(world: World) -> None:
             ITEM,
             config,
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=world.agent,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1428,6 +1444,7 @@ async def test_digest_can_be_deferred_to_the_caller(world: World) -> None:
         ITEM,
         world.config(),
         world.options(),
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=world.agent,
         subprocess_runner=world.shell,
         pr_client=world,
@@ -1445,6 +1462,7 @@ async def test_required_config_is_validated(world: World) -> None:
             ITEM,
             config,
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=world.agent,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1655,7 +1673,7 @@ async def test_stop_record_written_for_each_checkpoint(world: World, setup, cp: 
     assert stop.stage is not None
     assert stop.questions
     assert stop.action
-    assert stop.resume_command == f"sisyphus resume {ITEM} --config <your .sisyphus.toml>"
+    assert stop.resume_command == f"sisyphus resume {QITEM} --config <your .sisyphus.toml>"
     line = _needs_you_lines(world.digest_text(), cp)[0]
     assert "Action:" in line
     assert f"Resume: `{stop.resume_command}`" in line
@@ -1735,7 +1753,7 @@ async def test_options_resume_command_is_stored(world: World) -> None:
     await world.run(resume_command="sisyphus resume {item} --config /c.toml --base b")
     stop = _stop(world)
     assert stop is not None
-    assert stop.resume_command == "sisyphus resume ENG-1 --config /c.toml --base b"
+    assert stop.resume_command == f"sisyphus resume {QITEM} --config /c.toml --base b"
 
 
 def _brief(world: World) -> Path:
@@ -1792,6 +1810,7 @@ async def test_resume_skips_a_stage_completed_before_a_between_stage_limit_stop(
         world.clock.now += 3 * 3600
 
     kw = {
+        "fetch_ticket": fake_fetch_ticket,
         "agent_runner": slow,
         "subprocess_runner": world.shell,
         "pr_client": world,
@@ -1907,6 +1926,7 @@ async def test_agent_raising_writes_no_log_and_keeps_the_answer_file(world: Worl
             ITEM,
             world.config(),
             world.options(),
+            fetch_ticket=fake_fetch_ticket,
             agent_runner=boom,
             subprocess_runner=world.shell,
             pr_client=world,
@@ -1944,6 +1964,7 @@ async def test_dirty_clone_refuses_before_the_build_checkout(world: World) -> No
         ITEM,
         world.config(),
         world.options(),
+        fetch_ticket=fake_fetch_ticket,
         agent_runner=world.agent,
         subprocess_runner=dirty_after_plan,
         pr_client=world,
@@ -2313,7 +2334,7 @@ async def test_open_pr_title_missing_artifacts_is_the_fallback(world: World) -> 
     world.brief_text = "## Open decisions log\n\nNone\n"  # no H1 anywhere
     result = await world.run()
     assert result.completed
-    assert world.opened[0][2] == "Sisyphus: ENG-1"
+    assert world.opened[0][2] == f"Sisyphus: {ITEM}"
 
 
 async def test_title_failure_does_not_stop_the_run(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2323,7 +2344,7 @@ async def test_title_failure_does_not_stop_the_run(world: World, monkeypatch: py
     monkeypatch.setattr(orchestrator.prbody, "derive_title", boom)
     result = await world.run()
     assert result.completed
-    assert world.opened[0][2] == "Sisyphus: ENG-1"
+    assert world.opened[0][2] == f"Sisyphus: {ITEM}"
 
 
 async def test_existing_pr_does_not_open_or_retitle(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2348,6 +2369,19 @@ async def test_label_removed_once_on_clean_finish_with_configured_label(world: W
     result = await world.run()
     assert result.completed
     assert world.label_calls == [(7, "bot-pick")]
+
+
+async def test_linear_world_runs_through_run_item_without_a_ticket_fetcher(world: World) -> None:
+    # The non-host path is unchanged: a Linear key, a linear source and no fetcher (Linear is read by the intake agent).
+    world.item = "ENG-1"
+    world.source = WorkItemSource(kind="linear")
+    world.fetch_ticket = None
+    result = await world.run()
+    assert result.completed
+    assert world.events[0] == "agent:intake"
+    assert world.label_calls == []
+    assert RunRecord.open(world.tmp / "ws", "ENG-1").checkpoint is None
+    assert branch_name("ENG-1") in " ".join(map(str, world.events))
 
 
 async def test_no_tracker_call_for_linear(world: World) -> None:
@@ -2582,7 +2616,7 @@ async def test_disabled_refactor_is_skipped_on_a_fresh_run(world: World, monkeyp
     assert result.stages_run == ("intake", "plan", "prework", "build", "push", "open-pr")
     assert calls == ["check_time"] * 6  # one per stage that ran; none for refactor, no handler call
     assert "agent:refactor" not in world.events
-    assert "git push origin sisyphus/eng-1-cf2640ff" in world.events
+    assert f"git push origin {branch_name(ITEM)}" in world.events
     assert "open_pr" in world.events
     assert not [m for m in marks if m[0] == "refactor"]
 
@@ -2757,7 +2791,7 @@ async def test_publish_pushes_and_opens_one_draft_pr_against_the_resolved_base(w
     branch, base, title, body = world.opened[0]
     assert (branch, base) == (PREWORK_BRANCH, "base-branch")
     assert title.startswith("Prework: ")
-    assert body.splitlines()[0].startswith(f"Code-health preparation for {ITEM}")
+    assert body.splitlines()[0].startswith(f"Code-health preparation for {ITEM[0]}\u200b{ITEM[1:]}")
     assert "tools/pkg/a.py" in body
     assert RunRecord.open(world.tmp / "ws", ITEM).base_branch == PREWORK_BRANCH
     assert run.effective_base == PREWORK_BRANCH
@@ -3023,3 +3057,16 @@ async def test_no_host_push_failure_still_stops_at_c8(world: World) -> None:
     world.push_rc = 1
     result = await world.run()
     _assert_stop(world, result, Checkpoint.C8)
+
+
+async def test_stage_intake_passes_fetch_ticket_to_run_intake(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+    real = orchestrator.run_intake
+
+    async def spy(item, config, runner, record=None, **kwargs):
+        seen.update(kwargs)
+        return await real(item, config, runner, record, **kwargs)
+
+    monkeypatch.setattr(orchestrator, "run_intake", spy)
+    await world.run()
+    assert seen["fetch_ticket"] is fake_fetch_ticket

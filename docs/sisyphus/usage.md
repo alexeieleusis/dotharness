@@ -123,6 +123,14 @@ A clean finish (zero open decisions) leaves a parked record: a run record that i
 `stage_status` `complete`, no checkpoint and no stop record. Intake then prints `next: sisyphus resume REF --config F`
 after the `brief: <path>` line. With open decisions (checkpoint C1) it prints no `next:` line.
 
+For a host-backed tracker (`kind = "host"` or `"github"`) intake fetches the ticket through the code host and writes it
+to `<workspace_dir>/tickets/<enc>.md` before the agent runs. The agent reads that file and does not fetch the ticket
+itself. The brief is redrafted when the ticket changes (comments, body, labels or state). A fetch failure leaves the
+item retryable: no checkpoint is set and there is no fallback to agent-side retrieval. Comments need the code host's
+`Capability.DISCUSSION`. It is not required at startup, but a code host without it fails the intake mid-run. Bare `147`
+and `#147` are the same item, and the canonical form is `#147`. Linear stays agent-fetched through MCP. The
+commands that take a work item reference are `intake`, `resume` and `abandon`. `run` takes no reference.
+
 `sisyphus resume REF --config F` continues a parked record from the `plan` stage using the existing brief. It does not
 re-run the intake agent and does not re-draft the brief, and completed stages are skipped. It does re-parse the brief
 for blocking open decisions first: if any remain, the item stops at C1 as usual, otherwise it continues to `plan`.
@@ -181,6 +189,12 @@ exists and is writable from where the producer runs.
 The producer is safe to repeat. A ticket Sisyphus finished stays in Linear status `pick_state`, but its file is
 still present (never re-written) and it has a run record (never re-picked). If you delete a ticket file by hand,
 the producer writes it again and Sisyphus still skips it because of the run record.
+
+For host-backed trackers there are no ticket files in `[source.work_item].dir`: intake writes the code host ticket to
+`<workspace_dir>/tickets/<enc>.md` (see "`sisyphus intake`"). `dir` is required for `file` and has no default. It must
+not be `<workspace_dir>/tickets`. If it points there and the workspace later switches to a host-backed kind, the
+`_23147.md` stems pass the file tracker's reference check and the file tracker would list them. This is a configuration
+choice and the code does not guard against it.
 
 ## Stopped items and resume
 
@@ -551,9 +565,9 @@ directory, so the workspace only holds items that still matter. Nothing is delet
 path is allowed and `~` is expanded).
 
 - **Files moved**, per item: the run record `<enc>.json`, the stop record `<enc>.json.stopped.json`,
-  the restructured stop text `<enc>.stopped.md`, `<enc>.answer.md`, `<enc>.answer.md.used`, the brief with its `.intake.json` sidecar, and the whole `plan-<n>/`
+  the restructured stop text `<enc>.stopped.md`, `<enc>.answer.md`, `<enc>.answer.md.used`, the code host ticket file `<enc>.md` (host-backed items), the brief with its `.intake.json` sidecar, and the whole `plan-<n>/`
   tree. `<enc>` is the encoded work-item ref used in file names, for example `_23147`.
-- **Flat layout, original names**, for example `<archive>/_23147.json` and `<archive>/plan-147/`. A brief outside
+- **Flat layout, original names**, for example `<archive>/_23147.json`, `<archive>/_23147.md` (the code host ticket) and `<archive>/plan-147/`. A brief outside
   the workspace moves to `<archive>/<basename>`. A brief that is not found gives a warning (on stderr).
 - **Not moved**: digests, the shared pre-#147 `workspace/handoffs/` directory, and `file`-kind tickets in
   `[source.work_item].dir`. Digests are never moved or deleted.
@@ -565,7 +579,9 @@ path is allowed and `~` is expanded).
   there is nothing to archive it prints nothing and exits 0.
 - **Lock**: it takes the clone lock like `abandon` and exits 0 quietly when the lock is held.
 - **Name collisions**: a destination name that already exists refuses that item. It is reported to stderr, nothing
-  is overwritten, the other items continue, and the exit code is 1.
+  is overwritten, the other items continue, and the exit code is 1. A brief named `<enc>.md` (for example from
+  the template `<workspace_dir>/<item-id>.md`) whose content differs from the code host ticket file of the same name
+  also refuses the item.
 - **Safe to rerun**: it creates the archive directory on first use and is idempotent. If it was interrupted, run it
   again. The run record moves last, so an interrupted item is still found and completed.
 - **Config error**: an archive directory equal to, or containing, the workspace is a config error (exit 1, nothing

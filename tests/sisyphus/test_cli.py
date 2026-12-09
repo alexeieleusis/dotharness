@@ -7,8 +7,10 @@ No test runs an agent, the harness, gh, spec-prism-flow or ``git push``.
 from __future__ import annotations
 
 import ast
+import asyncio
 import re
 import shlex
+import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -37,6 +39,7 @@ from dotharness.sisyphus.agent import AgentError, make_agent_runner
 from dotharness.sisyphus.cleanup import PrInfo
 from dotharness.sisyphus.cli import Services, app
 from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
+from dotharness.sisyphus.hostticket import host_ticket_path, make_ticket_fetcher
 from dotharness.sisyphus.intake import IntakeResult, OpenDecision
 from dotharness.sisyphus.lock import LockHeld, clone_lock
 from dotharness.sisyphus.orchestrator import (
@@ -57,8 +60,14 @@ from dotharness.sisyphus.pick import (
 )
 from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.resume import is_parked
-from dotharness.sisyphus.runrecord import RunRecord, record_path
-from dotharness.sisyphus.stoprecord import build_abandoned_record, build_stop_record, write_stop_record
+from dotharness.sisyphus.runrecord import RunRecord, encode_item, record_path
+from dotharness.sisyphus.stoprecord import (
+    build_abandoned_record,
+    build_stop_record,
+    is_abandoned,
+    read_stop_record,
+    write_stop_record,
+)
 
 TODAY = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -1657,3 +1666,186 @@ def test_status_help_is_host_neutral() -> None:
     assert result.exit_code == 0, result.output
     assert "GitHub" not in result.output
     assert re.search(r"\bgh\b", result.output) is None
+
+
+# ------------------------------------------------- host ticket fetcher wiring
+
+
+def _host_env(tmp_path: Path, fetch_ticket: Any = None) -> Env:
+    """An env whose config is host-backed (kind = "github") with services carrying ``fetch_ticket``."""
+    env = make_env(tmp_path)
+    text = env.config.read_text().replace(
+        'kind = "linear"\nassignee = "me@x.io"\npick_state = "Todo"',
+        'kind = "github"\nassignee = "me"\npick_label = "bot"',
+    )
+    env.config.write_text(text)
+    env.services.fetch_ticket = fetch_ticket
+    return env
+
+
+def _host_fetcher(host: InMemoryCodeHost) -> Any:
+    ch = host.code_host()
+    return make_ticket_fetcher(HostRepository(ch), ch.work_items, ch.discussion)
+
+
+def _seeded_host() -> InMemoryCodeHost:
+    host = InMemoryCodeHost()
+    repo = asyncio.run(host.code_host().repository.current())
+    host.add_work_item(repo, title="Fix it", body="Body", number=147)
+    return host
+
+
+def _writes_brief(prompts: list[str]) -> Any:
+    async def agent(prompt: str) -> None:
+        prompts.append(prompt)
+        match = re.search(r"Save the brief file to (\S+)\.", prompt)
+        assert match
+        brief = Path(match.group(1))
+        brief.parent.mkdir(parents=True, exist_ok=True)
+        brief.write_text("# Brief\n\n## Open decisions log\n\nNone\n\n## Next step\n\nGo.\n")
+
+    return agent
+
+
+def test_default_services_fetch_ticket_set_only_for_host_backed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = InMemoryCodeHost()
+    monkeypatch.setattr(cli, "create_host", lambda _config, _repo_dir: (host.code_host(), None))
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "lin").mkdir()
+    (tmp_path / "file").mkdir()
+    assert cli.default_services(_github_config(tmp_path / "gh")).fetch_ticket is not None
+    monkeypatch.setenv("LINEAR_API_KEY", "k")
+    linear = make_env(tmp_path / "lin")
+    assert cli.default_services(load_config(linear.config)).fetch_ticket is None
+    file_cfg = make_env(tmp_path / "file")
+    file_cfg.config.write_text(
+        file_cfg.config.read_text().replace(
+            'kind = "linear"\nassignee = "me@x.io"\npick_state = "Todo"', 'kind = "file"\ndir = "items"'
+        )
+    )
+    cfg = load_config(file_cfg.config)
+    assert cfg.source.work_item is not None
+    assert cfg.source.work_item.kind == "file"
+    assert cli.default_services(cfg).fetch_ticket is None
+
+
+def test_intake_passes_fetch_ticket_to_run_intake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fetcher(_ref: str) -> str:
+        return "text"
+
+    env = _host_env(tmp_path, fetcher)
+    seen: dict[str, Any] = {}
+
+    async def fake_intake(item, config, runner, record=None, **kw):
+        seen.update(item=item, **kw)
+        return IntakeResult(tmp_path / "b.md", True, ())
+
+    monkeypatch.setattr(cli, "run_intake", fake_intake)
+    result = env.invoke("intake", "147", "--config", str(env.config))
+    assert result.exit_code == 0, result.output
+    assert seen["fetch_ticket"] is fetcher
+    assert seen["item"] == "#147"
+
+
+def test_run_one_passes_fetch_ticket_to_run_item(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    async def fetcher(_ref: str) -> str:
+        return "text"
+
+    env = _host_env(tmp_path, fetcher)
+    RunRecord.open(tmp_path / "ws", "#147").mark_stage("intake", "complete")
+    result = env.invoke("resume", "147", "--config", str(env.config), "--base", "main")
+    assert result.exit_code == 0, result.output
+    ((_item, _options, kwargs),) = fake_run_item["calls"]
+    assert kwargs["fetch_ticket"] is fetcher
+
+
+def test_run_passes_fetch_ticket_to_run_item(tmp_path: Path, fake_run_item: dict[str, Any]) -> None:
+    async def fetcher(_ref: str) -> str:
+        return "text"
+
+    env = make_env(tmp_path, ["ENG-1"])
+    env.services.fetch_ticket = fetcher
+    assert env.invoke("run", "--config", str(env.config), "--base", "main").exit_code == 0
+    assert fake_run_item["calls"][0][2]["fetch_ticket"] is fetcher
+
+
+@pytest.mark.parametrize("spelling", ["147", "#147", "#0147"])
+def test_intake_ref_spellings_share_record_brief_and_ticket(tmp_path: Path, spelling: str) -> None:
+    prompts: list[str] = []
+    env = _host_env(tmp_path, _host_fetcher(_seeded_host()))
+    env.services.agent_runner = _writes_brief(prompts)
+    subprocess.run(["git", "init", "-q", str(tmp_path / "repo")], check=True)  # noqa: S607
+    result = env.invoke("intake", spelling, "--config", str(env.config))
+    assert result.exit_code == 0, result.output
+    ws = tmp_path / "ws"
+    cfg = load_config(env.config)
+    assert record_path(ws, "#147").exists()
+    assert RunRecord.open(ws, "#147").item == "#147"
+    assert host_ticket_path(cfg, "#147").read_text().startswith("---\nnumber: 147\n")
+    assert sorted(p.name for p in (ws / "tickets").iterdir()) == [host_ticket_path(cfg, "#147").name]
+    assert [p.name for p in ws.glob("*.md")] == [f"{encode_item('#147')}.md"]
+
+
+@pytest.mark.parametrize("spelling", ["147", "#147", "#0147"])
+def test_resume_ref_spellings_run_the_canonical_item(
+    tmp_path: Path, fake_run_item: dict[str, Any], spelling: str
+) -> None:
+    env = _host_env(tmp_path)
+    RunRecord.open(tmp_path / "ws", "#147").mark_stage("intake", "complete")
+    result = env.invoke("resume", spelling, "--config", str(env.config), "--base", "main")
+    assert result.exit_code == 0, result.output
+    assert items(fake_run_item) == ["#147"]
+
+
+@pytest.mark.parametrize("spelling", ["147", "#147", "#0147"])
+def test_abandon_ref_spellings_hit_the_canonical_record(tmp_path: Path, spelling: str) -> None:
+    env = _host_env(tmp_path)
+    ws = tmp_path / "ws"
+    RunRecord.open(ws, "#147").mark_stage("intake", "complete")
+    result = env.invoke("abandon", spelling, "--config", str(env.config))
+    assert result.exit_code == 0, result.output
+    assert "no run record" not in result.output
+    assert is_abandoned(read_stop_record(record_path(ws, "#147")))
+    canonical = record_path(ws, "#147").name
+    assert sorted(p.name for p in ws.iterdir()) == [canonical, f"{canonical}.stopped.json"]
+    assert not any("0147" in p.name for p in ws.rglob("*"))
+
+
+def test_linear_ref_passes_through_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env = make_env(tmp_path)
+    seen: dict[str, Any] = {}
+
+    async def fake_intake(item, config, runner, record=None, **kw):
+        seen.update(item=item, record=record, fetch_ticket=kw.get("fetch_ticket", "missing"))
+        return IntakeResult(tmp_path / "b.md", True, ())
+
+    monkeypatch.setattr(cli, "run_intake", fake_intake)
+    assert env.invoke("intake", "ENG-0147", "--config", str(env.config)).exit_code == 0
+    assert seen["item"] == "ENG-0147"
+    assert seen["record"].item == "ENG-0147"
+    assert seen["fetch_ticket"] is None
+
+
+def test_host_intake_without_fetcher_fails(tmp_path: Path) -> None:
+    env = _host_env(tmp_path, None)
+    result = env.invoke("intake", "147", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "needs a ticket fetcher" in result.output
+
+
+@pytest.mark.parametrize("ref", ["0", "#0"])
+@pytest.mark.parametrize("command", ["intake", "resume"])
+def test_zero_host_ref_fails_cleanly(tmp_path: Path, command: str, ref: str) -> None:
+    env = _host_env(tmp_path, None)
+    result = env.invoke(command, ref, "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "invalid work item reference" in result.output
+
+
+def test_invalid_host_ref_fails_cleanly(tmp_path: Path) -> None:
+    env = _host_env(tmp_path, None)
+    result = env.invoke("intake", "ENG-1", "--config", str(env.config))
+    assert result.exit_code == 1
+    assert "invalid work item reference" in result.output

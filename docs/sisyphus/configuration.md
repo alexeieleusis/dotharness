@@ -89,6 +89,15 @@ expands `~` in it. Sisyphus itself ignores `assignee`, `pick_state` and `pick_la
 (`knowledge/sisyphus/linear-feed-prompt.md`). The prompt reads them from this table to choose the Linear ticket to export.
 `assignee` and `pick_state` are required by the producer. `pick_label` is optional. `dir` is rejected for any other kind.
 
+For a host-backed kind, intake fetches the ticket through the code host and writes `<workspace_dir>/tickets/<enc>.md`
+before the agent runs. The brief is redrafted when the ticket changes (comments, body, labels, state). A fetch failure
+leaves the item retryable (no checkpoint, no fallback to agent-side retrieval). Comments need the code host's
+`Capability.DISCUSSION`; it is not checked at startup, and a code host without it fails the intake mid-run. `147` and
+`#147` are the same item (canonical `#147`). `linear` stays agent-fetched through MCP. `dir` for `file` has no default
+and must not be `<workspace_dir>/tickets`: if the workspace later switches to a host-backed kind, the `_23147.md`
+stems would pass the file tracker's reference check and be listed. The code does not guard against this. The commands
+that take a reference are `intake`, `resume` and `abandon`; `run` takes none.
+
 For `kind = "host"` (or its alias `"github"`), Sisyphus both reads and writes `pick_label`. With `remove_label_when_settled` on (the
 default when the host can remove a label), it removes the label from the issue when the item settles. The item settles when the finish trigger has opened the
 draft PR, or when you run `sisyphus abandon #<number>`. The label is removed even if the draft PR gate failed.
@@ -254,7 +263,9 @@ Optional.
 
 `sisyphus archive --config F` moves the files of settled items from `[project].workspace_dir` into the archive
 directory (see [`sisyphus archive`](usage.md#sisyphus-archive)). A recorded gate failure does not keep an item from being moved. The layout is flat and keeps the original
-names, for example `<archive>/_23147.json` and `<archive>/plan-147/`. The directory is created on first use.
+names, for example `<archive>/_23147.json`, `<archive>/_23147.md` (the code host ticket file of a host-backed item) and
+`<archive>/plan-147/`. A brief named `<enc>.md` whose content differs from that ticket file refuses the item. The
+directory is created on first use.
 
 - A relative `dir` resolves against `[project].workspace_dir`, not the invoking working directory, so the
   default is `<workspace_dir>/archive`. This is an exception to the Path rule above. A relative `dir` needs

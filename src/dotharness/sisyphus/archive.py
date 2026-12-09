@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotharness.sisyphus.config import ConfigError, SisyphusConfig
+from dotharness.sisyphus.hostticket import host_ticket_path
 from dotharness.sisyphus.intake import SIDECAR_SUFFIX, IntakeError, resolve_brief_path
 from dotharness.sisyphus.orchestrator import plan_dir_name
 from dotharness.sisyphus.resume import USED_SUFFIX, answer_path, answers_log_path
@@ -79,6 +80,8 @@ def _collect(config: SisyphusConfig, rec: RunRecord, archive_dir: Path | None) -
         answers_log_path(rec_path),
         workspace / plan_dir_name(rec.item),
     ]
+    if workspace_dir:  # host_ticket_path raises when unset; archive tolerates that
+        candidates.append(host_ticket_path(config, rec.item))
     warnings: list[str] = []
     try:
         brief = resolve_brief_path(config, rec.item)
@@ -98,7 +101,7 @@ def _collect(config: SisyphusConfig, rec: RunRecord, archive_dir: Path | None) -
 
 
 def item_files(config: SisyphusConfig, rec: RunRecord) -> list[Path]:
-    """Existing files of one item (stop record, stop text, answer files, answers log, brief and sidecar, ``plan-<n>/``), run record last.
+    """Existing files of one item (stop record, stop text, answer files, answers log, host ticket file, brief and sidecar, ``plan-<n>/``), run record last.
 
     Missing paths are skipped. Digests, the legacy shared ``handoffs/`` and the legacy ``.stop.json`` suffix are
     not part of the set. Does not select items.
@@ -179,10 +182,18 @@ def archive_item(config: SisyphusConfig, rec: RunRecord, archive_dir: Path) -> A
     Same filesystem uses ``os.replace``; on ``EXDEV`` the file or tree is copied, then the source deleted (a
     failed delete is a warning and the source is left); the copy goes to ``.<name>.partial`` first and is renamed
     when complete, so an existing destination is always whole and stale partials are cleaned on rerun. Other ``OSError`` propagate.
+    Two sources of this call that share a destination name with different content (for example a brief template
+    producing ``<enc>.md`` next to the host ticket file) refuse the item the same way, before anything moves.
     """
     files, warnings = _collect(config, rec, archive_dir)
     result = ArchiveResult(item=rec.item, warnings=warnings)
     pairs = [(src, archive_dir / src.name) for src in files]
+    first_for: dict[Path, Path] = {}
+    for src, dest in pairs:
+        other = first_for.setdefault(dest, src)
+        if other is not src and not _same_content(other, src):
+            result.collision = dest
+            return result
     for _, dest in pairs:
         _remove_path(_partial_path(dest))  # stale leftover of an interrupted cross-filesystem copy
     stale: list[tuple[Path, Path]] = []  # identical copy already at dest: a delete failed on an earlier run

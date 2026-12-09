@@ -39,6 +39,7 @@ from dotharness.sisyphus.digest import (
 )
 from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
+from dotharness.sisyphus.hostticket import HostTicketFetcher
 from dotharness.sisyphus.intake import AgentRunner, BoundaryViolation, resolve_brief_path, run_intake
 from dotharness.sisyphus.lock import clone_lock
 from dotharness.sisyphus.orchestrator_rules import (
@@ -392,6 +393,7 @@ class _Run:
         pr_client: PullRequestClient | None,
         clock: Callable[[], float],
         label_remover: LabelRemover | None = None,
+        fetch_ticket: HostTicketFetcher | None = None,
     ) -> None:
         if not config.project.repo_dir:
             raise OrchestratorError("[project].repo_dir is not set")
@@ -406,6 +408,7 @@ class _Run:
         self.sh = subprocess_runner
         self.gh = pr_client  # None means the project declares no code host: every pull request step is skipped
         self.label_remover = label_remover
+        self.fetch_ticket = fetch_ticket
         self.clock = clock
         self.repo = Path(config.project.repo_dir).expanduser()
         self.workspace = Path(config.project.workspace_dir).expanduser()
@@ -849,6 +852,7 @@ class _Run:
                 self.rec,
                 reparse_only=reparse,
                 prepare=self.prepare_intake_base,
+                fetch_ticket=self.fetch_ticket,
             )
         except BoundaryViolation as exc:
             raise _Stop(Checkpoint.C5, str(exc)) from exc
@@ -1676,6 +1680,7 @@ async def run_item(
     today: datetime | None = None,
     write_digest_file: bool = True,
     lock_held: bool = False,
+    fetch_ticket: HostTicketFetcher | None = None,
 ) -> RunResult:
     """Run one work item through the stages, stopping at the first checkpoint.
 
@@ -1691,7 +1696,9 @@ async def run_item(
     if not config.project.repo_dir:
         raise OrchestratorError("[project].repo_dir is not set")
     with nullcontext() if lock_held else clone_lock(config.project.repo_dir, options.lock_dir):
-        run = _Run(item, config, options, agent_runner, subprocess_runner, pr_client, clock, label_remover)
+        run = _Run(
+            item, config, options, agent_runner, subprocess_runner, pr_client, clock, label_remover, fetch_ticket
+        )
         error: BaseException | None = None
         checkpoint: Checkpoint | None = None
         try:
