@@ -471,6 +471,7 @@ async def run_intake(
     with rec.stage_scope(INTAKE_STAGE):
         prompt = ""
         digest = ""
+        host_path: Path | None = None
         if host_backed and reparse_only and brief.is_file():
             skipped = True  # no host call: the existing brief is only re-parsed
         else:
@@ -488,7 +489,8 @@ async def run_intake(
             before = _brief_stamp(brief)
             if prepare is not None:
                 await prepare()
-            async with repo_unchanged_async(repo, ignore=(brief, _sidecar(brief))):
+            ignore = (brief, _sidecar(brief)) if host_path is None else (brief, _sidecar(brief), host_path)
+            async with repo_unchanged_async(repo, ignore=ignore):
                 await runner(prompt)
             after = _brief_stamp(brief)
             if after is None or after == before:

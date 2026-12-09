@@ -764,3 +764,20 @@ async def test_token_absent_from_outputs(config: SisyphusConfig, hostfx: HostFix
     for f in Path(str(config.project.workspace_dir)).rglob("*"):
         if f.is_file():
             assert TOKEN not in f.read_text(errors="ignore")
+
+
+async def test_host_ticket_inside_clone_does_not_trip_boundary(
+    config: SisyphusConfig, hostfx: HostFixture, repo: Path
+) -> None:
+    project = replace(
+        config.project, workspace_dir=str(repo / "ws"), brief_path_template="<workspace_dir>/<item-id>.brief.md"
+    )
+    cfg = SisyphusConfig(project=project, source=SourceConfig(work_item=None))
+    brief = resolve_brief_path(cfg, "#7")
+
+    async def runner(_prompt: str) -> None:
+        brief.write_text(BRIEF_NONE)
+
+    result = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
+    assert not result.skipped
+    assert host_ticket_path(cfg, "#7").is_file()

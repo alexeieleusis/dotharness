@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -583,3 +584,104 @@ def test_collision_on_stop_text_refuses_and_moves_nothing(tmp_path: Path) -> Non
     assert (tmp_path / "ws" / f"{ENC}.stopped.md").read_text() == "stop text"
     assert (arch / f"{ENC}.stopped.md").read_text() == "different"
     assert rec.path.exists()
+
+
+# ------------------------------------------------------------ host ticket file
+
+
+def _ticket(cfg: SisyphusConfig, text: str = "ticket") -> Path:
+    path = Path(cfg.project.workspace_dir or "") / "tickets" / f"{ENC}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_archive_moves_host_ticket(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rec = _populate(cfg)
+    src = _ticket(cfg, "the ticket")
+    arch = tmp_path / "arch"
+    res = archive_item(cfg, rec, arch)
+    assert not res.refused
+    assert arch / f"{ENC}.md" in res.moved
+    assert (arch / f"{ENC}.md").read_text() == "the ticket"
+    assert not src.exists()
+    assert res.moved[-1] == arch / f"{ENC}.json"
+
+
+def test_item_files_includes_ticket_in_order(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rec = _populate(cfg)
+    ticket = _ticket(cfg)
+    ws = tmp_path / "ws"
+    files = item_files(cfg, rec)
+    assert files[-1] == ws / f"{ENC}.json"
+    assert files.index(ws / "plan-147") + 1 == files.index(ticket)
+    assert files.index(ticket) < files.index(ws / f"{ENC}.brief.md") < files.index(ws / f"{ENC}.brief.md.intake.json")
+
+
+def test_absent_ticket_is_skipped_silently(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rec = _populate(cfg)
+    assert not any(p.name == f"{ENC}.md" for p in item_files(cfg, rec))
+    res = archive_item(cfg, rec, tmp_path / "arch")
+    assert res.warnings == [] and not res.refused
+
+
+def _clash(tmp_path: Path, brief_text: str, ticket_text: str) -> tuple[SisyphusConfig, RunRecord, Path]:
+    cfg = _config(tmp_path, brief_template="<workspace_dir>/<item-id>.md")
+    ws = tmp_path / "ws"
+    rec = RunRecord.open(ws, ITEM)
+    (ws / f"{ENC}.md").write_text(brief_text)
+    _ticket(cfg, ticket_text)
+    return cfg, rec, tmp_path / "arch"
+
+
+def test_clashing_brief_and_ticket_refuse_first_archive(tmp_path: Path) -> None:
+    cfg, rec, arch = _clash(tmp_path, "brief", "ticket")
+    res = archive_item(cfg, rec, arch)
+    assert res.refused
+    assert res.collision == arch / f"{ENC}.md"
+    assert res.moved == []
+    assert not arch.exists() or [p.name for p in arch.iterdir()] == []
+    assert (tmp_path / "ws" / f"{ENC}.md").read_text() == "brief"
+    assert (tmp_path / "ws" / "tickets" / f"{ENC}.md").read_text() == "ticket"
+    assert (tmp_path / "ws" / f"{ENC}.json").exists()
+
+
+def test_clashing_with_existing_destination_refuses(tmp_path: Path) -> None:
+    cfg, rec, arch = _clash(tmp_path, "brief", "ticket")
+    arch.mkdir()
+    (arch / f"{ENC}.md").write_text("something else")
+    res = archive_item(cfg, rec, arch)
+    assert res.refused
+    assert res.collision == arch / f"{ENC}.md"
+    assert res.moved == []
+    assert (arch / f"{ENC}.md").read_text() == "something else"
+    assert [p.name for p in arch.iterdir()] == [f"{ENC}.md"]
+
+
+def test_identical_brief_and_ticket_do_not_refuse(tmp_path: Path) -> None:
+    cfg, rec, arch = _clash(tmp_path, "same", "same")
+    res = archive_item(cfg, rec, arch)
+    assert not res.refused
+    assert (arch / f"{ENC}.md").read_text() == "same"
+    assert not (tmp_path / "ws" / f"{ENC}.json").exists()
+
+
+def test_rerun_after_full_archive_with_ticket_is_noop(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rec = _populate(cfg)
+    _ticket(cfg)
+    arch = tmp_path / "arch"
+    assert archive_item(cfg, rec, arch).moved
+    again = archive_item(cfg, rec, arch)
+    assert again.moved == [] and not again.refused
+    assert again.warnings == []
+
+
+def test_collect_tolerates_unset_workspace_dir(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rec = RunRecord.open(tmp_path / "ws", ITEM)
+    cfg = replace(cfg, project=replace(cfg.project, workspace_dir=None))
+    assert item_files(cfg, rec) == [rec.path]
