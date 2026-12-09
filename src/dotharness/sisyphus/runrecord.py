@@ -23,14 +23,19 @@ from typing import Any
 
 from dotharness.fileio import atomic_write_json
 from dotharness.paths import DATA_DIR_TILDE
-from dotharness.sisyphus.runrecord_rules import RECORD_SUFFIX, encode_item, fold_item
+from dotharness.sisyphus.runrecord_rules import (
+    RECORD_SUFFIX,
+    STAGE_COMPLETE,
+    STAGE_IN_PROGRESS,
+    STAGE_STATUSES,
+    encode_item,
+    validate_record_data,
+)
+from dotharness.sisyphus.runrecord_rules import fold_item as fold_item
 
 DEFAULT_STATE_DIR = f"{DATA_DIR_TILDE}/sisyphus"
 
-STAGE_IN_PROGRESS = "in_progress"
-STAGE_COMPLETE = "complete"
 GATE_FAILED_KEY = "gate-failed"  # additive: 1 once a gate command failed, so status and reruns still see it
-STAGE_STATUSES = (STAGE_IN_PROGRESS, STAGE_COMPLETE)
 
 
 class RunRecordError(Exception):
@@ -90,7 +95,7 @@ class RunRecord:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise RunRecordError(f"run record {path} is unreadable or corrupt: {exc}") from exc
-        problem = _validate(data, item)
+        problem = validate_record_data(data, item)
         if problem:
             raise RunRecordError(f"run record {path} is invalid: {problem}")
         return cls(
@@ -183,49 +188,3 @@ class RunRecord:
         })
         self.save()
         return changed
-
-
-def _valid_resets(resets: Any) -> bool:
-    return isinstance(resets, list) and all(
-        isinstance(e, dict)
-        and isinstance(e.get("at"), str)
-        and (e.get("stage") is None or isinstance(e.get("stage"), str))
-        and isinstance(e.get("keys"), dict)
-        for e in resets
-    )
-
-
-def _validate(data: Any, item: str) -> str | None:
-    if not isinstance(data, dict):
-        return "top level is not a JSON object"
-    for key in ("item", "stage", "stage_status", "checkpoint", "started_at", "updated_at", "retries"):
-        if key not in data:
-            return f"missing field {key!r}"
-    stored = data["item"]
-    if not isinstance(stored, str) or fold_item(stored) != fold_item(item):
-        return f"item reference {stored!r} does not match {item!r}"
-    problem = _validate_scalars(data)
-    if problem:
-        return problem
-    retries = data["retries"]
-    if not isinstance(retries, dict) or not all(
-        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0 for k, v in retries.items()
-    ):
-        return "field 'retries' must map strings to non-negative integers"
-    if "resets" in data and not _valid_resets(data["resets"]):
-        return "field 'resets' must be a list of reset events"
-    if "base_branch" in data and (not isinstance(data["base_branch"], str) or not data["base_branch"]):
-        return "field 'base_branch' must be a non-empty string"
-    return None
-
-
-def _validate_scalars(data: dict[str, Any]) -> str | None:
-    for key in ("stage", "checkpoint"):
-        if data[key] is not None and not isinstance(data[key], str):
-            return f"field {key!r} must be a string or null"
-    if data["stage_status"] is not None and data["stage_status"] not in STAGE_STATUSES:
-        return "field 'stage_status' has an unknown value"
-    for key in ("started_at", "updated_at"):
-        if not isinstance(data[key], str):
-            return f"field {key!r} must be a string"
-    return None

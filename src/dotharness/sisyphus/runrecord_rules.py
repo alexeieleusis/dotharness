@@ -1,9 +1,14 @@
-"""Pure item-reference encoding rules for run records (standard library only, no I/O)."""
+"""Pure item-encoding and record-validation rules for run records (standard library only, no I/O)."""
 
 # ruff: noqa: TRY003
 from __future__ import annotations
 
 import hashlib
+from typing import Any
+
+STAGE_IN_PROGRESS = "in_progress"
+STAGE_COMPLETE = "complete"
+STAGE_STATUSES = (STAGE_IN_PROGRESS, STAGE_COMPLETE)
 
 RECORD_SUFFIX = ".json"
 _MAX_ENCODED = 120
@@ -36,3 +41,49 @@ def encode_item(item: str) -> str:
     if len(encoded) <= _MAX_ENCODED:
         return encoded
     return f"{encoded[: _MAX_ENCODED - 70]}__{hashlib.sha256(raw).hexdigest()}"
+
+
+def _valid_resets(resets: Any) -> bool:
+    return isinstance(resets, list) and all(
+        isinstance(e, dict)
+        and isinstance(e.get("at"), str)
+        and (e.get("stage") is None or isinstance(e.get("stage"), str))
+        and isinstance(e.get("keys"), dict)
+        for e in resets
+    )
+
+
+def validate_record_data(data: Any, item: str) -> str | None:
+    if not isinstance(data, dict):
+        return "top level is not a JSON object"
+    for key in ("item", "stage", "stage_status", "checkpoint", "started_at", "updated_at", "retries"):
+        if key not in data:
+            return f"missing field {key!r}"
+    stored = data["item"]
+    if not isinstance(stored, str) or fold_item(stored) != fold_item(item):
+        return f"item reference {stored!r} does not match {item!r}"
+    problem = _validate_scalars(data)
+    if problem:
+        return problem
+    retries = data["retries"]
+    if not isinstance(retries, dict) or not all(
+        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0 for k, v in retries.items()
+    ):
+        return "field 'retries' must map strings to non-negative integers"
+    if "resets" in data and not _valid_resets(data["resets"]):
+        return "field 'resets' must be a list of reset events"
+    if "base_branch" in data and (not isinstance(data["base_branch"], str) or not data["base_branch"]):
+        return "field 'base_branch' must be a non-empty string"
+    return None
+
+
+def _validate_scalars(data: dict[str, Any]) -> str | None:
+    for key in ("stage", "checkpoint"):
+        if data[key] is not None and not isinstance(data[key], str):
+            return f"field {key!r} must be a string or null"
+    if data["stage_status"] is not None and data["stage_status"] not in STAGE_STATUSES:
+        return "field 'stage_status' has an unknown value"
+    for key in ("started_at", "updated_at"):
+        if not isinstance(data[key], str):
+            return f"field {key!r} must be a string"
+    return None
