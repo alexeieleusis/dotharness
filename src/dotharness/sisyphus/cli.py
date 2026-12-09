@@ -29,7 +29,9 @@ from typing import Annotated, Any
 
 import typer
 
+from dotharness import backends
 from dotharness.ai_backend import launch
+from dotharness.backends.phases import resolve_phase
 from dotharness.cli_common import fail
 from dotharness.code_host import Capability, CodeHost, ConfigurationError
 from dotharness.code_host.declarations import REMOVE_LABEL
@@ -59,7 +61,14 @@ from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay i
     _token_config_error,
 )
 from dotharness.sisyphus.cli_status_rules import _auto_resume_how, _format_need_lines
-from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
+from dotharness.sisyphus.config import (
+    PHASES_SECTION,
+    ConfigError,
+    SisyphusConfig,
+    WorkItemSource,
+    load_config,
+    valid_phases,
+)
 from dotharness.sisyphus.config import uses_host_items as _uses_host_items
 from dotharness.sisyphus.digest import (
     DigestReport,
@@ -221,9 +230,15 @@ class Services:
     present_launcher: Launcher = launch
     # Fetches a host-backed work item's rendered ticket text for intake; `None` for linear/file trackers and no code host.
     fetch_ticket: HostTicketFetcher | None = None
+    # Per-phase runner factory: phase name -> runner. When set it serves every agent phase; when `None` the single
+    # `agent_runner` does (injected single runners in tests keep meaning "used for every phase").
+    runner_factory: RunnerFactory | None = None
 
 
 ServicesFactory = Callable[[SisyphusConfig], Services]
+
+
+RunnerFactory = Callable[[str], AgentRunner]
 
 
 async def _no_backend(_prompt: str) -> None:
@@ -268,6 +283,31 @@ def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
     return _no_backend
 
 
+def _make_runner_factory(config: SisyphusConfig, repo_dir: Path) -> RunnerFactory:
+    """Runner factory: resolves a phase with ``resolve_phase`` and builds that phase's runner (no fallback, D-4).
+
+    ``[agent] backend`` stays required: when it is unset and the phase names no backend of its own, the runner raises
+    the same ``[agent] backend is not set`` error as ``_make_runner``.
+    """
+
+    def factory(phase: str) -> AgentRunner:
+        entry = config.agent.phases.get(phase, {})
+        if not config.agent.backend and "backend" not in entry:
+            return _no_backend
+        resolution = resolve_phase(
+            config.agent.phases, phase, config.agent.backend, backends.names()[0], valid_phases, PHASES_SECTION
+        )
+        return make_agent_runner(
+            resolution.backend.value,
+            repo_dir,
+            timeout_minutes=config.limits.max_run_minutes,
+            phase=phase,
+            model=resolution.model,
+        )
+
+    return factory
+
+
 def _non_host_tracker(work_item: WorkItemSource | None) -> TrackerClient | None:
     """The Linear or file tracker for ``work_item``, or ``None`` when the items are host-backed (or unconfigured)."""
     if work_item is not None and work_item.kind == "linear":
@@ -282,7 +322,11 @@ def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     tracker = _non_host_tracker(config.source.work_item)
     if tracker is None:  # config load rejects this combination; guard against hand-built configs
         raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
-    return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
+    return Services(
+        tracker=tracker,
+        agent_runner=_make_runner(config, repo_dir),
+        runner_factory=_make_runner_factory(config, repo_dir),
+    )
 
 
 def default_services(config: SisyphusConfig) -> Services:
@@ -315,6 +359,7 @@ def default_services(config: SisyphusConfig) -> Services:
         lookup=HostPullRequestLookup(repo),
         pr_client=HostPullRequestClient(repo),
         agent_runner=runner,
+        runner_factory=_make_runner_factory(config, repo_dir),
         repo_info=repo_info,
         pr_state=pr_state,
         label_remover=label_remover,
@@ -504,6 +549,7 @@ async def _run_one(
             config,
             options,
             agent_runner=services.agent_runner,
+            runner_factory=services.runner_factory,
             subprocess_runner=services.subprocess_runner,
             pr_client=services.pr_client,
             label_remover=services.label_remover,
@@ -719,12 +765,11 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     if not config.agent.backend and factory is None:
         fail("config error: [agent] backend is not set")
     try:
+        intake_runner = services.runner_factory(INTAKE_STAGE) if services.runner_factory else services.agent_runner
         with clone_lock(config.project.repo_dir, services.lock_dir):
             record = RunRecord.open(Path(config.project.workspace_dir).expanduser(), work_item_ref)
             result = asyncio.run(
-                run_intake(
-                    work_item_ref, config, services.agent_runner, record=record, fetch_ticket=services.fetch_ticket
-                )
+                run_intake(work_item_ref, config, intake_runner, record=record, fetch_ticket=services.fetch_ticket)
             )
     except LockHeld:
         return

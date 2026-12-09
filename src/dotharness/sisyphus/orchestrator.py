@@ -389,6 +389,7 @@ class _Run:
         clock: Callable[[], float],
         label_remover: LabelRemover | None = None,
         fetch_ticket: HostTicketFetcher | None = None,
+        runner_factory: Callable[[str], AgentRunner] | None = None,
     ) -> None:
         if not config.project.repo_dir:
             raise OrchestratorError("[project].repo_dir is not set")
@@ -400,6 +401,8 @@ class _Run:
         self.config = config
         self.opt = options
         self.agent = agent_runner
+        self.runner_factory = runner_factory
+        self._phase_runners: dict[str, AgentRunner] = {}
         self.sh = subprocess_runner
         self.gh = pr_client  # None means the project declares no code host: every pull request step is skipped
         self.label_remover = label_remover
@@ -837,6 +840,14 @@ class _Run:
             )
         await self.git("checkout", "--detach", ref, network=True)
 
+    def runner_for(self, phase: str) -> AgentRunner:
+        """The runner for ``phase``: from the factory when one is set (built once per phase), else the single runner."""
+        if self.runner_factory is None:
+            return self.agent
+        if phase not in self._phase_runners:
+            self._phase_runners[phase] = self.runner_factory(phase)
+        return self._phase_runners[phase]
+
     async def stage_intake(self) -> None:
         reparse = (
             (self.prior_cp == Checkpoint.C1.value or self.parked)
@@ -847,7 +858,7 @@ class _Run:
             result = await run_intake(
                 self.item,
                 self.config,
-                self.agent,
+                self.runner_for(INTAKE_STAGE),
                 self.rec,
                 reparse_only=reparse,
                 prepare=self.prepare_intake_base,
@@ -918,7 +929,7 @@ class _Run:
         answer = read_answer(self.rec.path)
         if answer:
             prompt += f"\n\nThe user answered your earlier stop. Their answer:\n\n{answer}\n"
-        await self.agent(prompt)
+        await self.runner_for(stage)(prompt)
         if answer:
             consume_answer(self.rec.path, self.rec.item, answer)
         if stop_file.is_file():
@@ -1707,6 +1718,7 @@ async def run_item(
     write_digest_file: bool = True,
     lock_held: bool = False,
     fetch_ticket: HostTicketFetcher | None = None,
+    runner_factory: Callable[[str], AgentRunner] | None = None,
 ) -> RunResult:
     """Run one work item through the stages, stopping at the first checkpoint.
 
@@ -1723,7 +1735,16 @@ async def run_item(
         raise OrchestratorError("[project].repo_dir is not set")
     with nullcontext() if lock_held else clone_lock(config.project.repo_dir, options.lock_dir):
         run = _Run(
-            item, config, options, agent_runner, subprocess_runner, pr_client, clock, label_remover, fetch_ticket
+            item,
+            config,
+            options,
+            agent_runner,
+            subprocess_runner,
+            pr_client,
+            clock,
+            label_remover,
+            fetch_ticket,
+            runner_factory,
         )
         error: BaseException | None = None
         checkpoint: Checkpoint | None = None
