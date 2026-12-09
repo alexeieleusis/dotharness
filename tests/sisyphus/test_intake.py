@@ -783,6 +783,7 @@ async def test_host_ticket_inside_clone_does_not_trip_boundary(
     assert not result.skipped
     assert host_ticket_path(cfg, "#7").is_file()
 
+
 def test_brief_path_placeholder_constants() -> None:
     from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
     from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
