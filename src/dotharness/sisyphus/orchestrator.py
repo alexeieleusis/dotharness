@@ -18,13 +18,13 @@ import shlex
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
 from dotharness.backends import names as backend_names
-from dotharness.backends.phases import resolve_phase
+from dotharness.backends.phases import format_phase, resolve_phase
 from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
@@ -653,7 +653,9 @@ class _Run:
                 began = self.clock()
                 await handlers[stage]()
                 self.done_stages.append(stage)
-                self.timings.append(StageTiming(self.item, stage, self.clock() - began))
+                self.timings.append(
+                    StageTiming(self.item, stage, self.clock() - began, phase=self.rec.phases.get(stage))
+                )
         except _Stop as stop:
             self.rec.set_checkpoint(stop.checkpoint.value)
             self.stop = stop
@@ -842,8 +844,30 @@ class _Run:
             )
         await self.git("checkout", "--detach", ref, network=True)
 
+    def record_phase(self, key: str, phase: str, *, own_backend_only: bool = False) -> None:
+        """Store ``format_phase`` text under record key ``key`` when ``[agent.phases]`` is configured.
+
+        Nothing is stored without phases config, or when no backend is known (unset tool backend and no own
+        ``backend``), or, with ``own_backend_only``, when the phase has no ``backend`` of its own.
+        """
+        phases = self.config.agent.phases
+        if not phases:
+            return
+        own = "backend" in phases.get(phase, {})
+        if own_backend_only and not own:
+            return
+        if not own and self.config.agent.backend is None:
+            return
+        resolution = resolve_phase(
+            phases, phase, self.config.agent.backend, backend_names()[0], valid_phases, PHASES_SECTION
+        )
+        if own_backend_only:
+            resolution = replace(resolution, model=None)  # vibe_heal is given a backend only, never a model
+        self.rec.set_phase(key, format_phase(resolution))
+
     def runner_for(self, phase: str) -> AgentRunner:
         """The runner for ``phase``: from the factory when one is set (built once per phase), else the single runner."""
+        self.record_phase(phase, phase)
         if self.runner_factory is None:
             return self.agent
         if phase not in self._phase_runners:
@@ -1061,6 +1085,7 @@ class _Run:
 
         The env file the detection found is passed via ``vibe_heal_args``.
         """
+        self.record_phase("prework_vibe_heal", "prework_vibe_heal", own_backend_only=True)
         for index, path in enumerate(files):
             if index > 0:
                 self.check_time()
@@ -1310,6 +1335,7 @@ class _Run:
         if groups_ran:
             self.check_time()
         cmd_head = await self.rev_parse_head()
+        self.record_phase("refactor_vibe_heal", "refactor_vibe_heal", own_backend_only=True)
         args = vibe_heal_args(
             ["cleanup-pr", "--base-branch", f"origin/{self.effective_base}"],
             detection.env_file,

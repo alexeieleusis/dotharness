@@ -160,7 +160,8 @@ def cost_lines(records: Sequence[RunRecord], report: DigestReport) -> list[str]:
     lines = [f"{rec.item}: stage reached {stage_desc(rec)}; wall-clock {elapsed(rec)} since start" for rec in records]
     for t in report.timings:
         tokens = f", {t.tokens} tokens" if t.tokens is not None else ", tokens not reported"
-        lines.append(f"{t.item} / {t.stage}: {t.seconds:.0f}s{tokens}")
+        phase = f" ({t.phase})" if t.phase else ""
+        lines.append(f"{t.item} / {t.stage}: {t.seconds:.0f}s{tokens}{phase}")
     return lines
 
 

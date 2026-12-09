@@ -121,7 +121,7 @@ from dotharness.sisyphus.resume import (
 )
 from dotharness.sisyphus.runrecord import STAGE_IN_PROGRESS, RunRecord, record_path
 from dotharness.sisyphus.settled import is_settled
-from dotharness.sisyphus.stages import INTAKE_STAGE
+from dotharness.sisyphus.stages import INTAKE_STAGE, STAGE_ORDER
 from dotharness.sisyphus.stoprecord import (
     CLEARS_BY,
     StopRecord,
@@ -1025,10 +1025,18 @@ def _status_block(rec: RunRecord, awaiting: str, config: SisyphusConfig, config_
         lines.insert(1, "  state: abandoned")
         lines.append(f"  abandoned_at: {stop.stopped_at}")
         lines.append(f"  re-enable: {stop.resume_command}")
+    lines.extend(f"  {text}" for _, text in sorted(rec.phases.items(), key=lambda kv: _phase_position(kv[0])))
     lines.extend(f"  {describe_reset(rec.item, e)}" for e in rec.resets)
     if need is not None:
         lines.extend(_need_lines(rec, stop, need, config, config_path))
     return lines
+
+
+def _phase_position(key: str) -> tuple[int, int]:
+    """Status order of a record phase key: ``STAGE_ORDER``, a ``<stage>_vibe_heal`` key right after its stage."""
+    parent = key.removesuffix("_vibe_heal")
+    index = STAGE_ORDER.index(parent) if parent in STAGE_ORDER else len(STAGE_ORDER)
+    return (index, int(parent != key))
 
 
 async def _pr_closed(rec: RunRecord, stop: Any, pr_state: Callable[[int], Awaitable[str]]) -> bool:
