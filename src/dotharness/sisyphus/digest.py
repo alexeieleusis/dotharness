@@ -15,11 +15,14 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Sequence
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from dotharness.sisyphus.config import SisyphusConfig
+from dotharness.sisyphus.digest_contracts import DeclinedEntry as DeclinedEntry  # re-exported
+from dotharness.sisyphus.digest_contracts import DigestReport, NeedsYou
+from dotharness.sisyphus.digest_contracts import DoneEntry as DoneEntry  # re-exported
+from dotharness.sisyphus.digest_contracts import StageTiming as StageTiming  # re-exported
 from dotharness.sisyphus.rails import Checkpoint
 from dotharness.sisyphus.runrecord import RunRecord
 from dotharness.sisyphus.stoprecord import StopRecord, read_stop_record, read_stop_text, stop_record_path
@@ -40,58 +43,6 @@ CHECKPOINT_QUESTIONS: dict[str, str] = {
 
 class DigestWriteError(Exception):
     """Raised when the digest file cannot be written (the CLI maps it to a non-zero exit)."""
-
-
-@dataclass(frozen=True)
-class NeedsYou:
-    """An extra question for the human, rendered under "Needs you"."""
-
-    item: str
-    checkpoint: str
-    question: str
-    action: str = ""
-    resume: str = ""
-    # Restructured stop text (multi-line) that replaces the raw detail, and the path of the stop record it came from.
-    text: str = ""
-    record: str = ""
-
-
-@dataclass(frozen=True)
-class DoneEntry:
-    """A PR opened or updated, or a commit, with the evidence strings the caller supplies."""
-
-    summary: str
-    evidence: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class DeclinedEntry:
-    """A CI failure that was not auto-fixed, with the reason."""
-
-    summary: str
-    reason: str
-
-
-@dataclass(frozen=True)
-class StageTiming:
-    """Wall-clock seconds for one stage, and tokens when the backend reported them."""
-
-    item: str
-    stage: str
-    seconds: float
-    tokens: int | None = None
-
-
-@dataclass(frozen=True)
-class DigestReport:
-    """Caller-supplied digest content that run records do not carry."""
-
-    needs_you: tuple[NeedsYou, ...] = ()
-    done: tuple[DoneEntry, ...] = ()
-    declined: tuple[DeclinedEntry, ...] = ()
-    deviations: tuple[str, ...] = ()
-    limits_hit: tuple[str, ...] = ()
-    timings: tuple[StageTiming, ...] = ()
 
 
 def indent_block(text: str, width: int) -> list[str]:
