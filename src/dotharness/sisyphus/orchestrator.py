@@ -23,13 +23,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
+from dotharness.backends import names as backend_names
+from dotharness.backends.phases import resolve_phase
 from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.build_complete_rules import missing_handoff_clause
 from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
-from dotharness.sisyphus.config import SisyphusConfig
+from dotharness.sisyphus.config import PHASES_SECTION, SisyphusConfig, valid_phases
 from dotharness.sisyphus.digest import (
     DigestReport,
     DoneEntry,
@@ -1044,6 +1046,16 @@ class _Run:
             await self.prework_gate()
             await self.prework_publish(files)
 
+    def vibe_heal_ai_tool(self, phase: str) -> str | None:
+        """The backend name for ``--ai-tool`` when ``phase`` has its own ``backend`` in ``[agent.phases]``, else None."""
+        phases = self.config.agent.phases
+        if "backend" not in phases.get(phase, {}):
+            return None
+        resolution = resolve_phase(
+            phases, phase, self.config.agent.backend, backend_names()[0], valid_phases, PHASES_SECTION
+        )
+        return resolution.backend.value
+
     async def prework_health_pass(self, files: Sequence[str]) -> None:
         """``vibe_heal dedupe`` then ``vibe_heal fix`` for each file, one at a time; a non-zero exit stops at C5.
 
@@ -1053,7 +1065,12 @@ class _Run:
             if index > 0:
                 self.check_time()
             for command in ("dedupe", "fix"):
-                res = await self.sh(vibe_heal_args([command, path], self.prework_vibeheal_env_file), self.repo)
+                res = await self.sh(
+                    vibe_heal_args(
+                        [command, path], self.prework_vibeheal_env_file, self.vibe_heal_ai_tool("prework_vibe_heal")
+                    ),
+                    self.repo,
+                )
                 if res.returncode != 0:
                     self.stop_vibe_heal_failed(PREWORK_RETRY_KEY, command, res, path)
 
@@ -1293,7 +1310,11 @@ class _Run:
         if groups_ran:
             self.check_time()
         cmd_head = await self.rev_parse_head()
-        args = vibe_heal_args(["cleanup-pr", "--base-branch", f"origin/{self.effective_base}"], detection.env_file)
+        args = vibe_heal_args(
+            ["cleanup-pr", "--base-branch", f"origin/{self.effective_base}"],
+            detection.env_file,
+            self.vibe_heal_ai_tool("refactor_vibe_heal"),
+        )
         res = await self.sh(args, self.repo)
         commits = await self.commits_since(cmd_head)  # fix commits only; the leftover commit below must not count
         await self.commit_leftover_edits("after")
