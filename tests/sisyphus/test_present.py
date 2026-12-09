@@ -219,3 +219,89 @@ def test_split_output_direct() -> None:
     assert split_output('{"a": "x", "b": "y", "c": "z"}', ["a", "b"]) == {"a": "x", "b": "y"}
     with pytest.raises(ValueError, match="no output"):
         split_output("", ["a"])
+
+
+# ------------------------------------------------------- model and failure line
+
+
+from dotharness.backends import BackendName  # noqa: E402
+from dotharness.backends.phases import with_model  # noqa: E402
+from dotharness.sisyphus.present import PRESENT_PROFILES  # noqa: E402
+
+
+@pytest.mark.parametrize("name", list(PRESENT_PROFILES))
+async def test_model_is_applied_to_profile(name: BackendName) -> None:
+    fake = Fake(_ok(_good([R1, R2])))
+    out = await present_stops([R1, R2], backend=name.value, launcher=fake, timeout_minutes=5, model="m1")
+    assert out.failure is None
+    assert len(fake.calls) == 1
+    assert fake.calls[0][1]["backend_options"] == with_model(PRESENT_PROFILES[name](), "m1")
+
+
+async def test_model_reaches_claude_options() -> None:
+    fake = Fake(_ok(_good([R1, R2])))
+    await present_stops([R1, R2], backend="claude", launcher=fake, timeout_minutes=5, model="m1")
+    assert fake.calls[0][1]["backend_options"].model == "m1"
+
+
+@pytest.mark.parametrize("name", list(PRESENT_PROFILES))
+async def test_no_model_leaves_profile_unchanged(name: BackendName) -> None:
+    fake = Fake(_ok(_good([R1, R2])))
+    out = await _run(fake, backend=name.value)
+    assert out.failure is None
+    assert len(fake.calls) == 1
+    assert fake.calls[0][1]["backend_options"] == PRESENT_PROFILES[name]()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _ok("", returncode=3),
+        _ok("", returncode=124, timed_out=True),
+        _ok("", returncode=127, not_found=True),
+        _ok("not json"),
+    ],
+)
+async def test_failure_prints_one_line_naming_phase_and_backend(
+    result: RunResult, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = await _run(Fake(result), backend="opencode")
+    err = capsys.readouterr().err
+    assert out.failure is not None
+    assert len(err.splitlines()) == 1
+    assert "presentation" in err
+    assert "opencode" in err
+    assert out.failure in err
+
+
+async def test_unset_backend_prints_one_presentation_line(capsys: pytest.CaptureFixture[str]) -> None:
+    await _run(Fake(_ok("")), backend=None)
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1
+    assert "presentation" in err
+
+
+async def test_failure_line_has_no_secrets_or_argv(capsys: pytest.CaptureFixture[str]) -> None:
+    secret_record = _record("#9", "SECRET-PROMPT-MARK detail")
+    fake = Fake(_ok("SECRET-STDOUT-MARK", returncode=3, stderr="SECRET-STDERR-MARK"))
+    await present_stops([secret_record], backend="claude", launcher=fake, timeout_minutes=5, model="SECRET-MODEL-MARK")
+    err = capsys.readouterr().err
+    assert len(err.splitlines()) == 1
+    for mark in ("SECRET-PROMPT-MARK", "SECRET-STDOUT-MARK", "SECRET-STDERR-MARK", "SECRET-MODEL-MARK", "--"):
+        assert mark not in err
+
+
+async def test_success_and_rejection_print_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    await _run(Fake(_ok(_good([R1, R2]))))
+    bad = json.dumps({"#194": "nothing useful", "#195": "nothing useful"})
+    out = await _run(Fake(_ok(bad)))
+    assert out.rejected
+    assert capsys.readouterr().err == ""
+
+
+async def test_empty_records_print_nothing_and_do_not_call(capsys: pytest.CaptureFixture[str]) -> None:
+    fake = Fake(_ok(_good([R1])))
+    out = await present_stops([], backend="claude", launcher=fake, timeout_minutes=5, model="m1")
+    assert out.failure is None
+    assert fake.calls == []
+    assert capsys.readouterr().err == ""
