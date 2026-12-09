@@ -10,11 +10,11 @@ from typing import Any
 
 from dotharness.code_host.errors import TokenCommandError
 from dotharness.sisyphus.config import ConfigError
-from dotharness.sisyphus.digest import DigestReport
+from dotharness.sisyphus.digest import DigestReport, NeedsYou, indent_block
 from dotharness.sisyphus.orchestrator import RunResult
 from dotharness.sisyphus.present import PresentResult
 from dotharness.sisyphus.runrecord import RunRecord
-from dotharness.sisyphus.stoprecord import fill_resume_template, is_abandoned
+from dotharness.sisyphus.stoprecord import CLEARS_BY, fill_resume_template, is_abandoned
 
 DEFAULT_BASE_BRANCH = "main"
 
@@ -87,3 +87,22 @@ def _awaiting(rec: RunRecord, stop: Any) -> str:
     if rec.checkpoint is not None:
         return "you"
     return "error" if stop is not None and not is_abandoned(stop) else "none"
+
+
+def _auto_resume_how(checkpoint: str | None, stop: Any) -> str:
+    """How an item resumes by itself: the stop record's ``clears_by``, else the checkpoint's default, else ``explicit``."""
+    if checkpoint is None:
+        return "explicit"
+    return stop.clears_by if stop else CLEARS_BY.get(checkpoint, "explicit")
+
+
+def _format_need_lines(need: NeedsYou, resume: str, how: str, is_cleared: bool) -> list[str]:
+    """Question, action, resume command and auto-resume mode; ``is_cleared`` is only shown when ``how`` is not explicit."""
+    lines = [f"  question: {need.question}"]
+    lines.extend(indent_block(need.text, 4))
+    if need.action:
+        lines.append(f"  action: {need.action}")
+    lines.append(f"  resume: {resume}")
+    done = f" (cleared now: {'yes' if is_cleared else 'no'})" if how != "explicit" else ""
+    lines.append(f"  auto-resume: {how}{done}")
+    return lines

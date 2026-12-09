@@ -49,7 +49,9 @@ from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay i
     BASE_SOURCE_FLAG,
     BASE_SOURCE_HOST,
     DEFAULT_BASE_BRANCH,
+    _auto_resume_how,
     _awaiting,
+    _format_need_lines,
     _merge,
     _present_failure,
     _resolve_base,
@@ -950,20 +952,10 @@ def _need_lines(
     rec: RunRecord, stop: Any, need: NeedsYou, config: SisyphusConfig, config_path: str | Path
 ) -> list[str]:
     """Question, action, resume command and auto-resume mode for an item that is waiting on someone."""
-    lines = [f"  question: {need.question}"]
-    lines.extend(indent_block(need.text, 4))
-    if need.action:
-        lines.append(f"  action: {need.action}")
-    lines.append(f"  resume: {need.resume or _resume_command(config_path, rec.item)}")
-    how = "explicit"
-    if rec.checkpoint is not None:
-        how = stop.clears_by if stop else CLEARS_BY.get(rec.checkpoint, "explicit")
-    done = ""
-    if how != "explicit":
-        is_cleared = cleared(rec, stop, config, datetime.now(UTC))
-        done = f" (cleared now: {'yes' if is_cleared else 'no'})"
-    lines.append(f"  auto-resume: {how}{done}")
-    return lines
+    how = _auto_resume_how(rec.checkpoint, stop)
+    is_cleared = how != "explicit" and cleared(rec, stop, config, datetime.now(UTC))
+    resume = need.resume or _resume_command(config_path, rec.item)
+    return _format_need_lines(need, resume, how, is_cleared)
 
 
 def _status_block(rec: RunRecord, awaiting: str, config: SisyphusConfig, config_path: str | Path) -> list[str]:
