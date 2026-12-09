@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from dotharness.sisyphus.cli_rules import _auto_resume_how, _format_need_lines
+from dotharness.sisyphus.cli_status_rules import _auto_resume_how, _format_need_lines
 from dotharness.sisyphus.digest import NeedsYou
 
 

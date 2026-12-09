@@ -49,9 +49,7 @@ from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay i
     BASE_SOURCE_FLAG,
     BASE_SOURCE_HOST,
     DEFAULT_BASE_BRANCH,
-    _auto_resume_how,
     _awaiting,
-    _format_need_lines,
     _merge,
     _present_failure,
     _resolve_base,
@@ -60,6 +58,7 @@ from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay i
     _summarise,
     _token_config_error,
 )
+from dotharness.sisyphus.cli_status_rules import _auto_resume_how, _format_need_lines
 from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
 from dotharness.sisyphus.config import uses_host_items as _uses_host_items
 from dotharness.sisyphus.digest import (
