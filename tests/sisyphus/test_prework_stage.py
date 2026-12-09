@@ -420,7 +420,7 @@ async def test_disabled_in_config_is_skipped(tmp_path: Path) -> None:
 
     w = World(tmp_path)
     config = replace(w.config(), prework=PreworkConfig(enabled=False))
-    run = orchestrator._Run(ITEM, config, w.options(), w.agent, w.shell, w, w.clock, w)
+    run = orchestrator._Run(ITEM, config, w.options(), w.agent, w.shell, w, w.clock, w, fetch_ticket=w.fetch_ticket)
     await run.execute()
     assert "prework" in run.skipped
     assert "prework" not in run.done_stages

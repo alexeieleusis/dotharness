@@ -603,7 +603,7 @@ async def test_non_host_trackers_make_no_host_call(config: SisyphusConfig, tmp_p
     await run_intake("t-1", cfg, runner, fetch_ticket=fetch)
     assert calls == []
     assert "Fetch the ticket from Linear" in runner.prompts[0]
-    assert not (Path(config.project.workspace_dir) / "tickets").exists()
+    assert not (Path(str(config.project.workspace_dir)) / "tickets").exists()
 
 
 @pytest.mark.parametrize("kind", [None, "host", "github"])
@@ -716,7 +716,7 @@ async def test_fetch_failure_leaves_stage_in_progress_and_clone_untouched(config
     async def fetch(_ref: str) -> str:
         raise HostTicketError("could not fetch work item #7: boom")  # noqa: TRY003
 
-    rec = RunRecord.open(Path(config.project.workspace_dir), "#7")
+    rec = RunRecord.open(Path(str(config.project.workspace_dir)), "#7")
     before = snapshot_git_status(repo)
     with pytest.raises(IntakeError, match="boom") as info:
         await run_intake("#7", cfg, runner, record=rec, prepare=prepare, fetch_ticket=fetch)
@@ -756,11 +756,11 @@ async def test_host_sidecar_content_and_digest(config: SisyphusConfig, hostfx: H
 async def test_token_absent_from_outputs(config: SisyphusConfig, hostfx: HostFixture) -> None:
     cfg = _host_config(config)
     runner = FakeRunner()
-    rec = RunRecord.open(Path(config.project.workspace_dir), "#7")
+    rec = RunRecord.open(Path(str(config.project.workspace_dir)), "#7")
     result = await run_intake("#7", cfg, runner, record=rec, fetch_ticket=hostfx.fetch)
     assert TOKEN not in host_ticket_path(cfg, "#7").read_text()
     assert TOKEN not in runner.prompts[0]
     assert TOKEN not in intake._sidecar(result.brief_path).read_text()
-    for f in Path(config.project.workspace_dir).rglob("*"):
+    for f in Path(str(config.project.workspace_dir)).rglob("*"):
         if f.is_file():
             assert TOKEN not in f.read_text(errors="ignore")

@@ -37,7 +37,7 @@ async def test_commits_give_one_draft_pr_against_the_resolved_base_and_the_featu
     assert pr.title.startswith("Prework: ")
     assert pr.is_draft
     assert pr.state is ChangeRequestState.OPEN
-    assert pr.body.splitlines()[0].startswith(f"Code-health preparation for {ITEM}")
+    assert pr.body.splitlines()[0].startswith(f"Code-health preparation for {ITEM[0]}\u200b{ITEM[1:]}")
     assert f"Closes {ITEM}" not in pr.body
     assert not [w for w in fake.writes if w.operation != "ChangeRequests.create_draft"]  # no label, reviewer, merge
 
