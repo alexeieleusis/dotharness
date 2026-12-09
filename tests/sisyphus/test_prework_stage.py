@@ -32,7 +32,9 @@ class Fake:
         self.dirty = ""
         self.diff = ""
         self.commits = 0
-        self.rebased: dict[str, str] = {}  # recorded id -> merge-base with HEAD, for ids that are no longer ancestors
+        self.rebased: dict[
+            str, str
+        ] = {}  # recorded id -> merge-base of origin/<base> and HEAD, for ids that are no longer ancestors
         self.ancestor_rc: int | None = None  # forces the --is-ancestor return code when set
         self.gate_rc = 0
         self.vh_rc: dict[tuple[str, str], int] = {}
@@ -64,7 +66,7 @@ class Fake:
             if a[2] == "--is-ancestor":
                 rc = self.ancestor_rc if self.ancestor_rc is not None else (1 if a[3] in self.rebased else 0)
                 return CommandResult(rc, "", "fatal: bad object" if rc > 1 else "")
-            return CommandResult(0, f"{self.rebased[a[2]]}\n", "")
+            return CommandResult(0, f"{next(iter(self.rebased.values()))}\n", "")  # merge-base origin/<base> HEAD
         if a[1] == "status":
             return CommandResult(0, self.dirty, "")
         if a[1] == "diff":

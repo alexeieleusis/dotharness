@@ -27,7 +27,9 @@ class Fake:
         self.dirty = ""
         self.diff = ""
         self.commits = 0
-        self.rebased: dict[str, str] = {}  # recorded id -> merge-base with HEAD, for ids that are no longer ancestors
+        self.rebased: dict[
+            str, str
+        ] = {}  # recorded id -> merge-base of origin/<base> and HEAD, for ids that are no longer ancestors
         self.ancestor_rc: int | None = None  # forces the --is-ancestor return code when set
         self.gate_rc = 0
         self.calls: list[tuple[str, ...]] = []
@@ -45,7 +47,7 @@ class Fake:
             if a[2] == "--is-ancestor":
                 rc = self.ancestor_rc if self.ancestor_rc is not None else (1 if a[3] in self.rebased else 0)
                 return CommandResult(rc, "", "fatal: bad object" if rc > 1 else "")
-            return CommandResult(0, f"{self.rebased[a[2]]}\n", "")
+            return CommandResult(0, f"{next(iter(self.rebased.values()))}\n", "")  # merge-base origin/<base> HEAD
         if a[1] == "status":
             return CommandResult(0, self.dirty, "")
         if a[1] == "diff":
@@ -457,3 +459,53 @@ async def test_refactor_groups_measure_from_merge_base_after_rebase(env: Env, mo
     monkeypatch.setattr(env.run, "_name_status", name_status)
     await orchestrator._Run.refactor_groups(env.run)  # Env stubs the bound method
     assert tips == ["m0"]
+
+
+async def test_effective_head_before_excludes_upstream_commits_after_rebase_onto_newer_base(tmp_path: Path) -> None:
+    """Real git: main moves A -> B, the branch (A -> h0) is rebased to B -> h0'; the range must not hold B."""
+    import subprocess
+    from types import SimpleNamespace
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],  # noqa: S607
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("a")
+    git("add", "a.txt")
+    git("commit", "-qm", "A")
+    git("checkout", "-qb", "feature")
+    (tmp_path / "f.txt").write_text("f")
+    git("add", "f.txt")
+    git("commit", "-qm", "h0")
+    h0 = git("rev-parse", "HEAD")
+    git("checkout", "-q", "main")
+    (tmp_path / "docs.md").write_text("x")
+    git("add", "docs.md")
+    git("commit", "-qm", "B")
+    new_base = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", new_base)
+    git("checkout", "-q", "feature")
+    git("rebase", "-q", "main")
+
+    async def run_git(*args: str, ok: bool = True) -> CommandResult:
+        p = subprocess.run(
+            ["git", *args],  # noqa: S607
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return CommandResult(p.returncode, p.stdout, p.stderr)
+
+    notes: list[str] = []
+    stub = SimpleNamespace(git=run_git, note=notes.append)
+    substitute = await orchestrator._Run.effective_head_before(stub, h0, "main")  # type: ignore[arg-type]
+    assert substitute == new_base
+    assert git("diff", "--name-only", f"{substitute}..HEAD") == "f.txt"
+    assert any(h0 in n and new_base in n for n in notes)
