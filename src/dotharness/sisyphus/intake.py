@@ -435,6 +435,58 @@ async def _fetch_and_write(
         raise IntakeError(str(exc)) from exc
 
 
+def _require_project_dirs(config: SisyphusConfig) -> None:
+    if not config.project.repo_dir:
+        raise IntakeError("[project].repo_dir is not set")
+    if not config.project.workspace_dir:
+        raise IntakeError("[project].workspace_dir is not set")
+
+
+async def _build_stage_prompt(
+    config: SisyphusConfig,
+    item: str,
+    template: str,
+    brief: Path,
+    ticket: Path,
+    host_ref: str | None,
+    fetch_ticket: HostTicketFetcher | None,
+) -> tuple[str, str, Path | None]:
+    """The final prompt, its digest (host ticket text included) and the host ticket path, if any."""
+    ticket_text: str | None = None
+    host_path: Path | None = None
+    if host_ref is not None:
+        ticket_text, host_path = await _fetch_and_write(config, host_ref, fetch_ticket)
+    prompt = build_prompt(template, item, brief, knowledge_file(DRAFTING_PROMPT_FILE), ticket, host_path)
+    payload = prompt.encode("utf-8")
+    if ticket_text is not None:
+        payload += b"\0" + ticket_text.encode("utf-8")
+    return prompt, hashlib.sha256(payload).hexdigest(), host_path
+
+
+async def _draft_brief(
+    item: str,
+    repo: Path,
+    brief: Path,
+    prompt: str,
+    digest: str,
+    host_path: Path | None,
+    runner: AgentRunner,
+    prepare: Callable[[], Awaitable[None]] | None,
+) -> None:
+    """Run the agent under the repo boundary guard, require a fresh brief and write the sidecar."""
+    brief.parent.mkdir(parents=True, exist_ok=True)
+    before = _brief_stamp(brief)
+    if prepare is not None:
+        await prepare()
+    ignore = (brief, _sidecar(brief)) if host_path is None else (brief, _sidecar(brief), host_path)
+    async with repo_unchanged_async(repo, ignore=ignore):
+        await runner(prompt)
+    after = _brief_stamp(brief)
+    if after is None or after == before:
+        raise IntakeError(f"the agent did not write the brief at {brief}")
+    _sidecar(brief).write_text(json.dumps({"item": item, "prompt_sha256": digest}), encoding="utf-8")
+
+
 async def run_intake(
     item: str,
     config: SisyphusConfig,
@@ -456,10 +508,7 @@ async def run_intake(
     ``fetch_ticket`` and written to the ticket file before the skip check, and its text joins the digest;
     ``reparse_only`` with an existing brief makes no host call. A fetch failure raises ``IntakeError``. A blocking brief sets checkpoint C1 on the record.
     """
-    if not config.project.repo_dir:
-        raise IntakeError("[project].repo_dir is not set")
-    if not config.project.workspace_dir:
-        raise IntakeError("[project].workspace_dir is not set")
+    _require_project_dirs(config)
     repo = Path(config.project.repo_dir).expanduser()
     ticket = resolve_ticket_path(config, item)
     host_backed = uses_host_items(config.source.work_item)
@@ -469,33 +518,15 @@ async def run_intake(
     rec = record or RunRecord.open(Path(config.project.workspace_dir).expanduser(), item)
 
     with rec.stage_scope(INTAKE_STAGE):
-        prompt = ""
-        digest = ""
-        host_path: Path | None = None
         if host_backed and reparse_only and brief.is_file():
             skipped = True  # no host call: the existing brief is only re-parsed
         else:
-            ticket_text, host_path = (
-                await _fetch_and_write(config, host_ref, fetch_ticket) if host_backed else (None, None)
+            prompt, digest, host_path = await _build_stage_prompt(
+                config, item, template, brief, ticket, host_ref if host_backed else None, fetch_ticket
             )
-            prompt = build_prompt(template, item, brief, knowledge_file(DRAFTING_PROMPT_FILE), ticket, host_path)
-            payload = prompt.encode("utf-8")
-            if ticket_text is not None:
-                payload += b"\0" + ticket_text.encode("utf-8")
-            digest = hashlib.sha256(payload).hexdigest()
             skipped = (reparse_only and brief.is_file()) or _unchanged(brief, item, digest)
-        if not skipped:
-            brief.parent.mkdir(parents=True, exist_ok=True)
-            before = _brief_stamp(brief)
-            if prepare is not None:
-                await prepare()
-            ignore = (brief, _sidecar(brief)) if host_path is None else (brief, _sidecar(brief), host_path)
-            async with repo_unchanged_async(repo, ignore=ignore):
-                await runner(prompt)
-            after = _brief_stamp(brief)
-            if after is None or after == before:
-                raise IntakeError(f"the agent did not write the brief at {brief}")
-            _sidecar(brief).write_text(json.dumps({"item": item, "prompt_sha256": digest}), encoding="utf-8")
+            if not skipped:
+                await _draft_brief(item, repo, brief, prompt, digest, host_path, runner, prepare)
     decisions = parse_open_decisions(brief.read_text(encoding="utf-8"))
     if decisions:
         rec.set_checkpoint(Checkpoint.C1.value)
