@@ -61,6 +61,8 @@ class Fake:
             return CommandResult(0, f"{self.head}\n", "")
         if a[1:] == ("rev-parse", "--abbrev-ref", "HEAD"):
             return CommandResult(0, f"{self.branch}\n", "")
+        if a[1:3] == ("merge-base", "--is-ancestor"):
+            return CommandResult(0)
         if a[1] == "diff":
             return CommandResult(0, "", "")
         if a[1] == "status":

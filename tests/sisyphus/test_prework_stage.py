@@ -32,6 +32,8 @@ class Fake:
         self.dirty = ""
         self.diff = ""
         self.commits = 0
+        self.rebased: dict[str, str] = {}  # recorded id -> merge-base with HEAD, for ids that are no longer ancestors
+        self.ancestor_rc: int | None = None  # forces the --is-ancestor return code when set
         self.gate_rc = 0
         self.vh_rc: dict[tuple[str, str], int] = {}
         self.branch_exists = False
@@ -58,6 +60,11 @@ class Fake:
             return CommandResult(0, f"{self.head}\n", "")
         if a[1:] == ("rev-parse", "--abbrev-ref", "HEAD"):
             return CommandResult(0, f"{self.branch}\n", "")
+        if a[1] == "merge-base":
+            if a[2] == "--is-ancestor":
+                rc = self.ancestor_rc if self.ancestor_rc is not None else (1 if a[3] in self.rebased else 0)
+                return CommandResult(rc, "", "fatal: bad object" if rc > 1 else "")
+            return CommandResult(0, f"{self.rebased[a[2]]}\n", "")
         if a[1] == "status":
             return CommandResult(0, self.dirty, "")
         if a[1] == "diff":
@@ -522,3 +529,43 @@ async def test_no_host_no_commits_makes_no_push_no_note_and_keeps_the_base(
     assert not [c for c in env.fake.calls if c[:2] == ("git", "push")]
     assert env.run.notes.count(orchestrator.NO_CODE_HOST_NOTE) == 0
     assert env.run.rec.base_branch is None
+
+
+async def _recorded_prework_group(env: Env) -> None:
+    env.groups = [G("generic")]
+    path = env.run.prework_input_path
+    await env.run.record_group_entry(env.groups[0], path=path)
+    env.fake.head = "h9"
+    env.fake.rebased = {"h0": "m0"}
+
+
+async def test_pattern_pass_after_rebase_checks_from_merge_base(env: Env) -> None:
+    env.run.prework_vibeheal = False
+    await _recorded_prework_group(env)
+    await env.run.stage_prework()  # no handoff yet: the agent reruns, then its group is checked
+    assert len(env.agent_calls) == 1
+    assert ("git", "diff", "--no-renames", "--name-status", "-z", "m0..HEAD") in env.fake.calls
+    assert not any("h0..HEAD" in c for c in env.fake.calls)
+    assert env.retries() == 0
+    assert any("h0" in n and "m0" in n for n in env.run.notes)
+    assert env.run.read_refactor_input(env.run.prework_input_path)[0]["head_before"] == "h0"
+
+
+async def test_prework_commits_split_at_merge_base_after_rebase(env: Env) -> None:
+    await _recorded_prework_group(env)
+    records = env.run.read_refactor_input(env.run.prework_input_path)
+    await env.run.prework_commits(records)
+    base = f"origin/{env.run.opt.base_branch}"
+    logs = [c[-1] for c in env.fake.calls if c[1:2] == ("log",)]
+    assert logs == [f"{base}..m0", "m0..HEAD"]
+
+
+async def test_prework_commits_unrebased_uses_recorded_id(env: Env) -> None:
+    await _recorded_prework_group(env)
+    env.fake.rebased = {}
+    await env.run.prework_commits(env.run.read_refactor_input(env.run.prework_input_path))
+    assert [c[-1] for c in env.fake.calls if c[1:2] == ("log",)] == [
+        f"origin/{env.run.opt.base_branch}..h0",
+        "h0..HEAD",
+    ]
+    assert not env.run.notes

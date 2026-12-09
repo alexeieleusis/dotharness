@@ -544,7 +544,7 @@ class _Run:
         """
         # On resume, measure from the pre-refactor HEAD so files the agent itself added are not regrouped.
         recorded = self.read_refactor_input()
-        tip = str(recorded[0]["head_before"]) if recorded else "HEAD"
+        tip = await self.effective_head_before(str(recorded[0]["head_before"])) if recorded else "HEAD"
         entries = await self._name_status(tip)
         added = await self.list_added_paths(tip, entries)
         ratios = await self.list_modified_code_units(tip, entries)
@@ -1092,7 +1092,8 @@ class _Run:
                 # against ``head_before..HEAD`` would flag them as this group's out-of-scope edits.
                 continue
             recorded = next(e for e in self.read_refactor_input(path) if e["set"] == group.set)
-            await self.check_refactor_group(group, str(recorded["head_before"]), PREWORK_SPEC)
+            head_before = await self.effective_head_before(str(recorded["head_before"]))
+            await self.check_refactor_group(group, head_before, PREWORK_SPEC)
 
     async def prework_gate(self) -> None:
         """Run the gate plan once, only when the pre-work branch carries commits; a failure stops at C5."""
@@ -1163,7 +1164,7 @@ class _Run:
     ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
         """Pre-work commits split by tool: before the first pattern group's ``head_before`` is vibe_heal's, after is the agents'."""
         base = f"origin/{self.opt.base_branch}"
-        split = str(records[0]["head_before"]) if records else "HEAD"
+        split = await self.effective_head_before(str(records[0]["head_before"])) if records else "HEAD"
 
         async def log(rev_range: str) -> list[tuple[str, str]]:
             res = await self.git("log", "--reverse", prbody.COMMIT_LOG_FORMAT, rev_range, ok=False)
@@ -1229,7 +1230,7 @@ class _Run:
                         },
                     )
                 recorded = next(e for e in self.read_refactor_input() if e["set"] == group.set)
-                head_before = str(recorded["head_before"])
+                head_before = await self.effective_head_before(str(recorded["head_before"]))
                 await self.check_refactor_group(group, head_before, REFACTOR_SPEC)
                 await self.gate_range(head_before, REFACTOR_SPEC)
             await self.refactor_health_step(bool(groups))
@@ -1295,6 +1296,34 @@ class _Run:
 
     def refactor_handoff_path(self, set_name: str) -> Path:
         return self.handoff_dir / f"refactor-{set_name}.md"
+
+    async def effective_head_before(self, recorded: str) -> str:
+        """Return ``recorded`` if it is an ancestor of HEAD, else its merge-base with HEAD (the branch was rebased).
+
+        A person can rebase the branch while the run is stopped; the recorded ``head_before`` then is not an
+        ancestor of HEAD and ``recorded..HEAD`` would hold commits the agent did not make. The merge-base is the
+        substitute and a note names both ids. Nothing is fetched or written; the recorded value stays in the input file.
+        Any ``--is-ancestor`` failure other than "not an ancestor" (for example an unknown commit) raises.
+
+        Known limit: if the rebase rewrote the group agent's own earlier commits, the merge-base is older than the
+        agent's first commit and the range may not match exactly the agent's commits.
+        """
+        res = await self.git("merge-base", "--is-ancestor", recorded, "HEAD", ok=False)
+        if res.returncode == 0:
+            return recorded
+        if res.returncode != 1:
+            raise OrchestratorError(
+                f"cannot check recorded head_before {recorded} against HEAD: {res.stderr.strip() or 'git failed'}"
+            )
+        base = await self.git("merge-base", recorded, "HEAD", ok=False)
+        substitute = base.stdout.strip()
+        if base.returncode != 0 or not substitute:
+            raise OrchestratorError(
+                f"cannot find the merge-base of recorded head_before {recorded} and HEAD: "
+                f"{base.stderr.strip() or 'no common ancestor'}"
+            )
+        self.note(f"head_before {recorded} is not an ancestor of HEAD (rebased); using merge-base {substitute}")
+        return substitute
 
     async def check_refactor_group(self, group: StackGroup, head_before: str, spec: AgentStageSpec) -> None:
         """Stop at C5 (one retry increment) if the group's checkout, handoff or edits are not as required."""
