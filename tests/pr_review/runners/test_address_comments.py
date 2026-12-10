@@ -1241,7 +1241,7 @@ async def test_address_single_comment_warns_when_no_commit_and_no_reply_observed
             {},
             *_hr(),
             "sha-before",
-            our_login="harness-bot",
+            tracking=address_comments._ReplyTracking(our_login="harness-bot"),
         )
     assert any("silent skip" in r.message for r in caplog.records)
 
@@ -1266,7 +1266,7 @@ async def test_address_single_comment_no_warning_when_commit_made(caplog):
             {},
             *_hr(),
             "sha-before",
-            our_login="harness-bot",
+            tracking=address_comments._ReplyTracking(our_login="harness-bot"),
         )
     mock_reply_observed.assert_not_called()
     assert not any("silent skip" in r.message for r in caplog.records)
@@ -1291,7 +1291,7 @@ async def test_address_single_comment_no_warning_when_reply_observed_check_raise
             {},
             *_hr(),
             "sha-before",
-            our_login="harness-bot",
+            tracking=address_comments._ReplyTracking(our_login="harness-bot"),
         )
     assert not any("silent skip" in r.message for r in caplog.records)
 
@@ -1348,7 +1348,17 @@ async def test_address_single_comment_records_issue_comment_after_clean_run(monk
     backend.run = AsyncMock()
     backend.run.return_value = None
     await address_comments._address_single_comment(
-        _ISSUE_COMMENT, 7, "tmpl", backend, "/w", "acme/frontend", {}, *_hr(), "sha", None, None, "acme-frontend"
+        _ISSUE_COMMENT,
+        7,
+        "tmpl",
+        backend,
+        "/w",
+        "acme/frontend",
+        {},
+        *_hr(),
+        "sha",
+        None,
+        address_comments._ReplyTracking(None, "acme-frontend"),
     )
     assert recorded == [("acme-frontend", 7, "issue:6161750034")]
 
@@ -1363,7 +1373,17 @@ async def test_address_single_comment_does_not_record_when_backend_raises(monkey
     boom.run.side_effect = RuntimeError("boom")
 
     await address_comments._address_single_comment(
-        _ISSUE_COMMENT, 7, "tmpl", boom, "/w", "acme/frontend", {}, *_hr(), "sha", None, None, "acme-frontend"
+        _ISSUE_COMMENT,
+        7,
+        "tmpl",
+        boom,
+        "/w",
+        "acme/frontend",
+        {},
+        *_hr(),
+        "sha",
+        None,
+        address_comments._ReplyTracking(None, "acme-frontend"),
     )
     assert recorded == []
 
@@ -1434,7 +1454,17 @@ async def test_address_single_comment_does_not_record_for_any_backend_failure(fa
     backend.run.side_effect = failure
 
     post_sha, rewritten = await address_comments._address_single_comment(
-        _ISSUE_COMMENT, 7, "tmpl", backend, "/w", "acme/frontend", {}, *_hr(), "sha", None, None, "acme-frontend"
+        _ISSUE_COMMENT,
+        7,
+        "tmpl",
+        backend,
+        "/w",
+        "acme/frontend",
+        {},
+        *_hr(),
+        "sha",
+        None,
+        address_comments._ReplyTracking(None, "acme-frontend"),
     )
     assert recorded == []
     assert post_sha == "sha-after"
@@ -1450,7 +1480,17 @@ async def test_address_single_comment_does_not_record_when_no_commit_and_no_repl
     backend.run = AsyncMock()
     backend.run.return_value = None
     await address_comments._address_single_comment(
-        _ISSUE_COMMENT, 7, "tmpl", backend, "/w", "acme/frontend", {}, *_hr(), "sha", None, "bot", "acme-frontend"
+        _ISSUE_COMMENT,
+        7,
+        "tmpl",
+        backend,
+        "/w",
+        "acme/frontend",
+        {},
+        *_hr(),
+        "sha",
+        None,
+        address_comments._ReplyTracking("bot", "acme-frontend"),
     )
     assert recorded == []
 
@@ -1464,7 +1504,17 @@ async def test_address_single_comment_records_when_reply_observed_without_commit
     backend.run = AsyncMock()
     backend.run.return_value = None
     await address_comments._address_single_comment(
-        _ISSUE_COMMENT, 7, "tmpl", backend, "/w", "acme/frontend", {}, *_hr(), "sha", None, "bot", "acme-frontend"
+        _ISSUE_COMMENT,
+        7,
+        "tmpl",
+        backend,
+        "/w",
+        "acme/frontend",
+        {},
+        *_hr(),
+        "sha",
+        None,
+        address_comments._ReplyTracking("bot", "acme-frontend"),
     )
     assert recorded == [("acme-frontend", 7, "issue:6161750034")]
 
@@ -1660,6 +1710,10 @@ def test_round_cap_warns_once_naming_pr_and_comment(caplog):
     assert "PR #7" in warnings[0] and "issue-comment-123" in warnings[0] and "re-add" in warnings[0]
 
 
+def _sig(edit, rocket):
+    return address_comments._SignalledComment(_SIGNAL_COMMENT, edit, rocket)
+
+
 async def _run_single(comment, tmp_xdg, *, backend_error=False, **kwargs):
     mock_backend = MagicMock()
     mock_backend.run = AsyncMock(side_effect=RuntimeError("boom") if backend_error else None)
@@ -1674,7 +1728,7 @@ async def _run_single(comment, tmp_xdg, *, backend_error=False, **kwargs):
             {},
             *_hr(),
             "sha-0",
-            repo_slug="acme-frontend",
+            tracking=address_comments._ReplyTracking(repo_slug="acme-frontend"),
             **kwargs,
         )
 
@@ -1685,7 +1739,7 @@ async def test_clean_signalled_run_advances_watermark_and_rounds(tmp_xdg):
     edit = datetime(2026, 1, 1, tzinfo=UTC)
     rocket = datetime(2026, 1, 2, tzinfo=UTC)
     for expected in (1, 2):
-        await _run_single(_SIGNAL_COMMENT, tmp_xdg, handled_version=edit, rocket_at=rocket)
+        await _run_single(_SIGNAL_COMMENT, tmp_xdg, signal=_sig(edit, rocket))
         wm = state.get_comment_watermark("acme-frontend", 1, "issue:issue-comment-123")
         assert wm == state.Watermark(edit, expected, rocket)
     # no permanent replied key, so a later edit can be addressed again
@@ -1696,7 +1750,7 @@ async def test_backend_error_leaves_watermark_unchanged(tmp_xdg):
     from dotharness.pr_review import state
 
     edit = datetime(2026, 1, 1, tzinfo=UTC)
-    await _run_single(_SIGNAL_COMMENT, tmp_xdg, backend_error=True, handled_version=edit, rocket_at=edit)
+    await _run_single(_SIGNAL_COMMENT, tmp_xdg, backend_error=True, signal=_sig(edit, edit))
     assert state.get_comment_watermark("acme-frontend", 1, "issue:issue-comment-123") is None
 
 
