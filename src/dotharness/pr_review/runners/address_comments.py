@@ -25,9 +25,11 @@ from dotharness.pr_review.runners.address_comments_prompt import (  # noqa: F401
     COMMENT_BODY_GUARDRAIL_TEMPLATE,
     COMMENT_BODY_LABEL,
     COMMENT_BODY_MAX_LENGTH,
+    KNOWLEDGE_DOC_LABEL,
     _fence_user_content,
     _inline_comment_lines,
     _issue_comment_lines,
+    _knowledge_doc_lines,
     _sanitize_comment_body,
 )
 from dotharness.pr_review.runners.common import (
@@ -51,6 +53,7 @@ from dotharness.pr_review.runners.common import (
     repo_identity_check,
     run_cmd,
 )
+from dotharness.vibe_heal.ai_tools.external_docs import extract_urls, is_vibe_types_doc_url, resolve_vibe_types_doc
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +135,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         opencode_dir=opencode_dir,
         plugin_prefix=plugin_prefix,
         repo_slug=config.repo_slug,
+        vibe_types_repo=config.vibe_types_repo,
     )
     # Prune against *all* open PRs (not the author/assignee-filtered list), and skip on fetch failure,
     # so a PR that temporarily drops out of `prs` doesn't lose its replied keys.
@@ -185,6 +189,7 @@ class _ProcessPrContext:
     opencode_dir: str | None = None
     plugin_prefix: str | None = None
     repo_slug: str | None = None
+    vibe_types_repo: Path | None = None
     # Snapshots the pending-feedback gate already read, by PR number, so selection does not read reactions again.
     signal_snapshots: dict[int, "_SignalSnapshot"] = field(default_factory=dict)
 
@@ -314,7 +319,7 @@ async def _address_comments_loop(
             ctx.repo_ref,
             head_sha,
             ctx.opencode_dir,
-            _ReplyTracking(ctx.our_login, ctx.repo_slug),
+            _ReplyTracking(ctx.our_login, ctx.repo_slug, ctx.vibe_types_repo),
             signal=signal,
         )
         if rewritten:
@@ -702,10 +707,13 @@ async def _check_reply_observed(
 
 @dataclass(frozen=True)
 class _ReplyTracking:
-    """Our login (for the reply-observed check) and the repo slug (for recording handled comments)."""
+    """Our login (for the reply-observed check), the repo slug (for recording handled comments) and the
+    vibe-types checkout (for resolving knowledge files cited in a comment)."""
 
     our_login: str | None = None
     repo_slug: str | None = None
+    # Local vibe-types checkout the knowledge-doc resolver reads from (None: the resolver's default checkout).
+    vibe_types_repo: Path | None = None
 
 
 async def _address_single_comment(
@@ -741,7 +749,12 @@ async def _address_single_comment(
         ctype,
         author,
     )
-    comment_instructions = _build_comment_instructions(instructions_template, comment, pr_number, repo)
+    knowledge_doc = await _resolve_knowledge_doc(
+        comment, pr_number, tracking.vibe_types_repo if tracking else None, env
+    )
+    comment_instructions = _build_comment_instructions(
+        instructions_template, comment, pr_number, repo, knowledge_doc=knowledge_doc
+    )
     post_sha = pre_sha
     rewritten = False
     # Captured before the backend runs (not lazily, on-demand) because it marks the start
@@ -831,14 +844,35 @@ async def _push_branch(number: int, branch: str, wdir: str, env: dict, comment_c
     return False
 
 
-def _build_comment_instructions(template: str, comment: dict, pr_number: int, repo: str) -> str:
+def _first_vibe_types_url(text: str) -> str:
+    return next((u for u in extract_urls(text) if is_vibe_types_doc_url(u)), "?")
+
+
+async def _resolve_knowledge_doc(comment: dict, pr_number: int, repo_path: Path | None, env: dict) -> str | None:
+    """Content of the first vibe-types knowledge file cited in the comment body, or None. Never raises."""
+    try:
+        return await resolve_vibe_types_doc(comment["body"], repo_path=repo_path, env=env)
+    except Exception:
+        logger.warning(
+            "PR #%d: comment %s: could not resolve vibe-types doc %s",
+            pr_number,
+            comment.get("id", "?"),
+            _first_vibe_types_url(comment.get("body", "")),
+            exc_info=True,
+        )
+        return None
+
+
+def _build_comment_instructions(
+    template: str, comment: dict, pr_number: int, repo: str, *, knowledge_doc: str | None = None
+) -> str:
     ctype = comment["type"]
     lines: list[str] = [f"Type: {ctype}"]
     body = _sanitize_comment_body(comment["body"])
     nonce = secrets.token_hex(8)
 
     if ctype == "inline":
-        lines += _inline_comment_lines(comment, body, nonce)
+        lines += _inline_comment_lines(comment, body, nonce, knowledge_doc)
     elif ctype == "review":
         lines += [
             f"Comment ID: {comment['id']}",
@@ -849,8 +883,12 @@ def _build_comment_instructions(template: str, comment: dict, pr_number: int, re
             COMMENT_BODY_LABEL,
             *_fence_user_content(body, nonce),
         ]
+        if knowledge_doc is not None:
+            lines += _knowledge_doc_lines(knowledge_doc, nonce)
     else:  # issue
         lines += _issue_comment_lines(comment, body, nonce)
+        if knowledge_doc is not None:
+            lines += _knowledge_doc_lines(knowledge_doc, nonce)
 
     detail = "\n".join(lines)
     return f"{template}\n\n---\n\n## Comment to address\n\n{detail}\n\nPR number: {pr_number}\nRepo: {repo}\n"
