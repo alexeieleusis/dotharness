@@ -25,6 +25,12 @@ repo's.
 
 ## Full schema
 
+### Top-level keys
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `vibe_types_repo` | path | `<repo>/vendor/vibe-types` | Local checkout of `jpablo/vibe-types`. The shared knowledge-file resolver reads cited vibe-types files from it (`git show`, working tree) before any HTTP fetch, and `focused-review` uses it too. `~` is expanded. The key must appear before the first `[table]` header. When the default checkout cannot be located (installed package), the default is `~/.harness/vendor/vibe-types`. See [D-10](#d-10-vibe_types_repo-default-and-graceful-degradation). |
+
 ### `[harness]`
 
 | Field | Type | Default | Description |
@@ -117,7 +123,7 @@ review or pre-commit step.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | boolean | `false` | Turns on the `focused-review` command, including its resolve and minimise behaviour for false-positive comments (see below). It is independent of `vibe_heal.enabled`. |
-| `vibe_types_repo` | path | `"~/.harness/vendor/vibe-types"` | Local git checkout of `jpablo/vibe-types`, used to resolve knowledge-file content (via `git show <commit>:<path>`) for SonarQube comments that cite it. `~` is expanded. There is no packaged fallback. Clone the repository to this path or set the key. |
+| `vibe_types_repo` | path | (see top-level key) | Deprecated here. Use the top-level `vibe_types_repo`. When the top-level key is absent, this value is still accepted and supplies it. When both are present, the top-level key wins. |
 
 Enabling `focused_review.enabled` now also enables the resolve and minimise
 behaviour. When the backend judges a target comment a false positive, the harness first posts a reply that states the finding is a false positive and ends with the `[focused-review-bot]` marker. It then resolves the review thread (`resolveReviewThread`). It then minimises the root comment (`minimizeComment`, classifier `RESOLVED`). No new config field exists for this behaviour,
@@ -303,11 +309,18 @@ Three settings depend on where files live once dotharness is installed as a pack
 therefore have dotharness installed. `pr_review validate` only checks that the path exists, not that dotharness is
 importable, so a wrong interpreter is found when `review-prs` runs, not at validation time.
 
-### D-10: `vibe_types_repo` has no packaged fallback
+### D-10: `vibe_types_repo` default and graceful degradation
 
-`[focused_review] vibe_types_repo` defaults to `~/.harness/vendor/vibe-types`. It is an external vendor checkout and
-cannot ship with the package, so there is no fallback: if the path is missing, clone it there or point the setting
-elsewhere.
+The top-level `vibe_types_repo` defaults to `<repo>/vendor/vibe-types`, the vendored checkout found by walking up from
+the installed source to the first directory containing `.git`. When that directory cannot be located (an installed
+package), the default is `~/.harness/vendor/vibe-types`, so existing deployments keep working. The old location
+`[focused_review] vibe_types_repo` is deprecated but still read when the top-level key is absent.
+
+If the checkout is an empty submodule directory (no `.git` of its own), the git and working-tree steps are skipped and
+the resolver falls back to HTTP for the pinned URL. If the checkout is missing, the file is missing, a git command
+fails, or the HTTP fetch fails, the resolver returns nothing and logs a warning naming the comment and URL. The comment is
+then processed as it would be without a knowledge file, and the PR run is never aborted. (`focused-review` skips such a
+comment, as before.) Resolved content is capped at 50,000 bytes.
 
 ### D-7: `knowledge_dir` has a packaged fallback
 
@@ -332,6 +345,8 @@ out of the fallback.
 ```toml
 # dotharness configuration — DO NOT COMMIT this file
 # Add .harness.toml to your global gitignore
+
+# vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
 
 [harness]
 backend = "opencode"               # "opencode", "claude" or "pi"
@@ -371,7 +386,6 @@ enabled = false
 
 [focused_review]
 enabled = false
-# vibe_types_repo = "~/.harness/vendor/vibe-types"
 
 [address_comments]
 # enabled = true

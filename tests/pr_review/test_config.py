@@ -4,7 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from dotharness.pr_review.config import CiFixConfig, ConfigError, HarnessSection, MergeConfig, PreCommand, load_config
+from dotharness.pr_review.config import (
+    CiFixConfig,
+    ConfigError,
+    HarnessSection,
+    MergeConfig,
+    PreCommand,
+    default_vibe_types_repo,
+    load_config,
+)
 from dotharness.pr_review.lock import working_dir_lock_key
 
 
@@ -281,8 +289,8 @@ def test_lock_key_delegates_to_working_dir_lock_key(minimal_toml):
 def test_focused_review_defaults(minimal_toml):
     cfg = load_config(minimal_toml)
     assert cfg.focused_review.enabled is False
-    assert str(cfg.focused_review.vibe_types_repo).endswith(".harness/vendor/vibe-types")
-    assert not str(cfg.focused_review.vibe_types_repo).startswith("~")
+    assert cfg.vibe_types_repo == default_vibe_types_repo()
+    assert cfg.vibe_types_repo.parts[-2:] == ("vendor", "vibe-types")
 
 
 def test_focused_review_parsed(tmp_path):
@@ -299,8 +307,34 @@ vibe_types_repo = "~/custom/vibe-types"
 """)
     cfg = load_config(p)
     assert cfg.focused_review.enabled is True
-    assert not str(cfg.focused_review.vibe_types_repo).startswith("~")
-    assert str(cfg.focused_review.vibe_types_repo).endswith("custom/vibe-types")
+    assert not str(cfg.vibe_types_repo).startswith("~")
+    assert str(cfg.vibe_types_repo).endswith("custom/vibe-types")
+
+
+def test_vibe_types_repo_top_level_parsed_and_wins_over_legacy(tmp_path):
+    p = tmp_path / ".harness.toml"
+    p.write_text("""
+vibe_types_repo = "~/top/vibe-types"
+
+[harness]
+[repo]
+name = "a/b"
+working_dir = "/tmp"
+
+[focused_review]
+vibe_types_repo = "~/legacy/vibe-types"
+""")
+    cfg = load_config(p)
+    assert not str(cfg.vibe_types_repo).startswith("~")
+    assert str(cfg.vibe_types_repo).endswith("top/vibe-types")
+
+
+def test_vibe_types_repo_default_falls_back_to_home_when_checkout_unlocatable(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr("dotharness.vibe_heal.ai_tools.external_docs._default_checkout", lambda: None)
+    assert load_config(_write_min(tmp_path)).vibe_types_repo == home / ".harness" / "vendor" / "vibe-types"
 
 
 def test_address_comments_defaults(minimal_toml):
@@ -641,13 +675,9 @@ def test_explicit_knowledge_dir_is_never_replaced_by_the_fallback(tmp_path, monk
     assert not cfg.harness.knowledge_dir.exists()
 
 
-def test_vibe_types_repo_default_has_no_packaged_fallback(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    cfg = load_config(_write_min(tmp_path))
-    assert cfg.focused_review.vibe_types_repo == home / ".harness" / "vendor" / "vibe-types"
-    assert not cfg.focused_review.vibe_types_repo.exists()
+def test_vibe_types_repo_default_is_resolver_default(tmp_path, monkeypatch):
+    monkeypatch.setattr("dotharness.vibe_heal.ai_tools.external_docs._default_checkout", lambda: tmp_path / "vt")
+    assert load_config(_write_min(tmp_path)).vibe_types_repo == tmp_path / "vt"
 
 
 async def test_fetch_pr_comments_uses_per_call_output_file_not_shared_cache(tmp_path, monkeypatch):
