@@ -22,7 +22,7 @@ from dotharness.pr_review.runners.focused_review import (
     FOCUSED_REVIEW_MARKER,
     _build_prompt,
     _matching_comments,
-    _resolve_knowledge_file,
+    _process_matches,
 )
 from tests.pr_review.runners.approve_support import T
 from tests.pr_review.runners.runner_support import REPO, make_change_request, make_scaffold
@@ -58,6 +58,17 @@ def test_ignores_url_with_trailing_sentence_punctuation():
     assert len(result) == 1
     _comment, _commit, path = result[0]
     assert path == "plugin/skills/typescript/catalog/T02-union-intersection.md"
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    ["`{u}`", "<{u}>", "**{u}**", "{u}#some-heading", "{u}?plain=1", "[doc]({u})", "> See: `{u}`"],
+)
+def test_matches_url_with_wrappers_or_fragments(wrap):
+    comments = [{"type": "inline", "author": _USER, "body": f"{wrap.format(u=_URL)} {_MARK}", "replies": []}]
+    result = _matching_comments(comments, _USER)
+    assert len(result) == 1
+    assert result[0][2] == "plugin/skills/typescript/catalog/T02-union-intersection.md"
 
 
 def test_ignores_non_inline_comments():
@@ -130,53 +141,31 @@ def test_recreated_comment_matched_next_to_old_resolved_comment():
     assert [c["id"] for c, _commit, _path in result] == [2]
 
 
-async def test_resolve_knowledge_file_commit_hit_first_try():
-    with patch("dotharness.pr_review.runners.focused_review.run_cmd") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0, stdout=b"content")
-        result = await _resolve_knowledge_file(Path("/vt"), "abc123", "catalog/T02.md", {})
-    assert result == "content"
-    assert mock_run.call_count == 1
+async def test_process_matches_uses_shared_resolver_with_config_repo_and_env(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.vibe_types_repo = tmp_path / "vt"
+    comment = _target(path="a.ts", line=3)
+    backend = MagicMock()
+    backend.run = AsyncMock()
+    env = {"K": "v"}
+    with patch(
+        "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc", new=AsyncMock(return_value="doc")
+    ) as mock_resolve:
+        await _process_matches([(comment, "abc1234", "catalog/T02.md")], cfg, "tmpl", backend, 7, str(tmp_path), env)
+    url = "https://raw.githubusercontent.com/jpablo/vibe-types/abc1234/catalog/T02.md"
+    mock_resolve.assert_awaited_once_with(url, repo_path=tmp_path / "vt", env=env)
+    assert backend.run.await_args is not None
+    assert "doc" in backend.run.await_args.args[0]
 
 
-async def test_resolve_knowledge_file_fetch_then_retry_hit():
-    responses = [
-        MagicMock(returncode=1, stdout=b""),
-        MagicMock(returncode=0, stdout=b""),
-        MagicMock(returncode=0, stdout=b"content"),
-    ]
-    with patch("dotharness.pr_review.runners.focused_review.run_cmd", side_effect=responses) as mock_run:
-        result = await _resolve_knowledge_file(Path("/vt"), "abc123", "catalog/T02.md", {})
-    assert result == "content"
-    assert mock_run.call_count == 3
-    calls = mock_run.call_args_list
-    assert calls[1].args[0] == ["git", "fetch", "origin", "abc123"]
-
-
-async def test_resolve_knowledge_file_falls_back_to_main():
-    responses = [
-        MagicMock(returncode=1, stdout=b""),
-        MagicMock(returncode=0, stdout=b""),
-        MagicMock(returncode=1, stdout=b""),
-        MagicMock(returncode=0, stdout=b""),
-        MagicMock(returncode=0, stdout=b"main content"),
-    ]
-    with patch("dotharness.pr_review.runners.focused_review.run_cmd", side_effect=responses) as mock_run:
-        result = await _resolve_knowledge_file(Path("/vt"), "abc123", "catalog/T02.md", {})
-    assert result == "main content"
-    assert mock_run.call_count == 5
-    calls = mock_run.call_args_list
-    assert calls[0].args[0] == ["git", "show", "abc123:catalog/T02.md"]
-    assert calls[1].args[0] == ["git", "fetch", "origin", "abc123"]
-    assert calls[2].args[0] == ["git", "show", "abc123:catalog/T02.md"]
-    assert calls[3].args[0] == ["git", "fetch", "origin", "main"]
-    assert calls[4].args[0] == ["git", "show", "origin/main:catalog/T02.md"]
-
-
-async def test_resolve_knowledge_file_returns_none_when_all_fail():
-    with patch("dotharness.pr_review.runners.focused_review.run_cmd") as mock_run:
-        mock_run.return_value = MagicMock(returncode=1, stdout=b"")
-        result = await _resolve_knowledge_file(Path("/vt"), "abc123", "catalog/T02.md", {})
-    assert result is None
+async def test_process_matches_skips_comment_when_resolver_returns_none(tmp_path):
+    backend = MagicMock()
+    backend.run = AsyncMock()
+    with patch("dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc", new=AsyncMock(return_value=None)):
+        await _process_matches(
+            [(_target(path="a.ts", line=3), "abc1234", "a.md")], _cfg(tmp_path), "t", backend, 7, str(tmp_path), {}
+        )
+    backend.run.assert_not_awaited()
 
 
 def test_build_prompt_includes_all_sections():
@@ -262,7 +251,8 @@ def _cfg(tmp_path, enabled=True):
         ),
         repo=RepoConfig("acme/frontend", tmp_path),
         vibe_heal=VibehealConfig(),
-        focused_review=FocusedReviewConfig(enabled=enabled, vibe_types_repo=tmp_path / "vt"),
+        focused_review=FocusedReviewConfig(enabled=enabled),
+        vibe_types_repo=tmp_path / "vt",
     )
 
 
@@ -307,7 +297,11 @@ async def test_matching_comment_invokes_backend(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore"),
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)
@@ -335,7 +329,11 @@ async def test_re_requests_review_when_previously_requested(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore"),
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)
@@ -360,7 +358,11 @@ async def test_does_not_re_request_review_if_not_previously_requested(tmp_xdg, t
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore"),
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True),
     ):
         await focused_review._run_locked(cfg)
@@ -450,7 +452,11 @@ async def test_unresolvable_knowledge_file_skips_comment_but_continues(tmp_xdg, 
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore") as mock_restore,
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value=None),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)
@@ -473,7 +479,11 @@ async def test_restores_working_dir_even_on_backend_failure(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore") as mock_restore,
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -503,7 +513,11 @@ async def test_fatal_git_error_continues_to_remaining_prs(tmp_xdg, tmp_path):
         ) as mock_checkout,
         patch("dotharness.pr_review.runners.focused_review.git_restore") as mock_restore,
         patch("dotharness.pr_review.runners.focused_review.git_clean_working_dir") as mock_clean,
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)
@@ -532,7 +546,11 @@ async def test_non_fatal_error_continues_to_next_pr(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore"),
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)
@@ -578,7 +596,11 @@ async def _run_with_threads(tmp_path, comments, threads):
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout") as mock_checkout,
         patch("dotharness.pr_review.runners.focused_review.git_restore"),
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)
@@ -609,7 +631,11 @@ async def test_thread_fetch_failure_does_not_stop_other_prs(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.focused_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.focused_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.focused_review.git_restore"),
-        patch("dotharness.pr_review.runners.focused_review._resolve_knowledge_file", return_value="knowledge text"),
+        patch(
+            "dotharness.pr_review.runners.focused_review.resolve_vibe_types_doc",
+            new_callable=AsyncMock,
+            return_value="knowledge text",
+        ),
         patch("dotharness.pr_review.runners.focused_review.Backend", autospec=True) as mock_be,
     ):
         await focused_review._run_locked(cfg)

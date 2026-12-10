@@ -4,9 +4,9 @@ import subprocess
 import time
 
 from dotharness.code_host import ChangeRequest, CodeHost, CodeHostError, RepositoryRef
+from dotharness.lock import acquire_lock
 from dotharness.pr_review import state
 from dotharness.pr_review.config import HarnessConfig
-from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners import prune_projects
 from dotharness.pr_review.runners.common import (
     TIMEOUT_GIT,

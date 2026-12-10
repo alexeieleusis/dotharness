@@ -50,9 +50,9 @@ from dotharness.code_host import (
     RepositoryRef,
     UnsupportedCapabilityError,
 )
+from dotharness.lock import acquire_lock
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
-from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.ci_checks import (
     REASON_CONFLICTING,
     REASON_DRAFT,

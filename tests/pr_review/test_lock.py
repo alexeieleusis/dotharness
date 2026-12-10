@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from dotharness.pr_review import lock
-from dotharness.pr_review.lock import acquire_lock, working_dir_lock_key
+from dotharness import lock
+from dotharness.lock import acquire_lock, working_dir_lock_key
 
 # fork: spawn/forkserver children cannot import this module (importlib mode); the lock is POSIX-only anyway.
 _FORK = get_context("fork")

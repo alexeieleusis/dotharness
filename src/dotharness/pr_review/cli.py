@@ -34,6 +34,8 @@ TEMPLATE = """\
 # dotharness configuration — DO NOT COMMIT this file
 # Add .harness.toml to your global gitignore
 
+# vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
+
 [harness]
 backend = "opencode"               # "opencode" or "claude"
 # host_token_cmd = "..."            # command printing the host token; absent means the host's default
@@ -66,7 +68,6 @@ enabled = false
 
 [focused_review]
 enabled = false
-# vibe_types_repo = "~/.harness/vendor/vibe-types"
 
 [address_comments]
 # enabled = true

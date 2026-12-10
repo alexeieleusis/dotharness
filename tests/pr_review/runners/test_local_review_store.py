@@ -65,7 +65,7 @@ async def test_isolation_store_imports_without_backend_lock_or_orchestrators() -
         f"import importlib, sys, types\n"
         f"pkg = types.ModuleType('{PKG}'); pkg.__path__ = [{pkg_dir!r}]; sys.modules['{PKG}'] = pkg\n"
         f"importlib.import_module('{PKG}.store')\n"
-        f"bad = [m for m in ('dotharness.pr_review.backend', 'dotharness.pr_review.lock', '{PKG}.review', '{PKG}.address') if m in sys.modules]\n"
+        f"bad = [m for m in ('dotharness.pr_review.backend', 'dotharness.lock', '{PKG}.review', '{PKG}.address') if m in sys.modules]\n"
         "print(bad)\n"
         "sys.exit(1 if bad else 0)"
     )

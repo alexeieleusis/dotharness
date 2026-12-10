@@ -7,8 +7,8 @@ from typing import Any
 
 from dotharness import backends
 from dotharness.fileio import TOMLDecodeError, load_toml
+from dotharness.lock import working_dir_lock_key
 from dotharness.paths import default_knowledge_dir, fallback_repo_slug, repo_slug_from_name
-from dotharness.pr_review.lock import working_dir_lock_key
 
 
 class ConfigError(ValueError):
@@ -51,10 +51,16 @@ class VibehealConfig:
     prune_projects_timeout: int = 120
 
 
+def default_vibe_types_repo() -> Path:
+    """<repo>/vendor/vibe-types when locatable, else ~/.harness/vendor/vibe-types (installed package)."""
+    from dotharness.vibe_heal.ai_tools.external_docs import default_vibe_types_checkout
+
+    return default_vibe_types_checkout() or Path("~/.harness/vendor/vibe-types").expanduser()
+
+
 @dataclass
 class FocusedReviewConfig:
     enabled: bool = False
-    vibe_types_repo: Path = field(default_factory=lambda: Path("~/.harness/vendor/vibe-types").expanduser())
 
 
 @dataclass
@@ -147,6 +153,7 @@ class HarnessConfig:
     auto_approve: AutoApproveConfig = field(default_factory=AutoApproveConfig)
     ci_fix: CiFixConfig = field(default_factory=CiFixConfig)
     merge: MergeConfig = field(default_factory=MergeConfig)
+    vibe_types_repo: Path = field(default_factory=default_vibe_types_repo)
 
     @property
     def repo_slug(self) -> str:
@@ -417,8 +424,13 @@ def _parse_vibe_heal(vh: dict) -> VibehealConfig:
 def _parse_focused_review(fr: dict) -> FocusedReviewConfig:
     return FocusedReviewConfig(
         enabled=fr.get("enabled", False),
-        vibe_types_repo=Path(fr.get("vibe_types_repo", "~/.harness/vendor/vibe-types")).expanduser(),
     )
+
+
+def _parse_vibe_types_repo(data: dict) -> Path:
+    """Top-level ``vibe_types_repo``; the deprecated ``[focused_review] vibe_types_repo`` is the fallback."""
+    raw = data.get("vibe_types_repo", data.get("focused_review", {}).get("vibe_types_repo"))
+    return Path(raw).expanduser() if raw else default_vibe_types_repo()
 
 
 def _parse_address_comments(ac: dict) -> AddressCommentsConfig:
@@ -482,4 +494,5 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         auto_approve=auto_approve,
         ci_fix=ci_fix,
         merge=merge,
+        vibe_types_repo=_parse_vibe_types_repo(data),
     )
