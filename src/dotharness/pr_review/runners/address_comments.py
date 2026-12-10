@@ -335,10 +335,8 @@ async def _address_comments_loop(
             ctx.repo_ref,
             head_sha,
             ctx.opencode_dir,
-            ctx.our_login,
-            ctx.repo_slug,
-            handled_version=signal.updated_at if signal else None,
-            rocket_at=signal.rocket_at if signal else None,
+            _ReplyTracking(ctx.our_login, ctx.repo_slug),
+            signal=signal,
         )
         if rewritten:
             # Earlier comments in this iteration were already recorded as handled (and the backend may have
@@ -723,6 +721,14 @@ async def _check_reply_observed(
     return observed
 
 
+@dataclass(frozen=True)
+class _ReplyTracking:
+    """Our login (for the reply-observed check) and the repo slug (for recording handled comments)."""
+
+    our_login: str | None = None
+    repo_slug: str | None = None
+
+
 async def _address_single_comment(
     comment: dict,
     pr_number: int,
@@ -735,10 +741,8 @@ async def _address_single_comment(
     repo_ref: RepositoryRef,
     pre_sha: str | None,
     opencode_dir: str | None = None,
-    our_login: str | None = None,
-    repo_slug: str | None = None,
-    handled_version: datetime | None = None,
-    rocket_at: datetime | None = None,
+    tracking: _ReplyTracking | None = None,
+    signal: _SignalledComment | None = None,
 ) -> tuple[str | None, bool]:
     """Run the backend for `comment`, then return the resulting HEAD sha (or `pre_sha`
     unchanged if HEAD didn't move / couldn't be read) so the caller can pass it as the
@@ -746,6 +750,8 @@ async def _address_single_comment(
     branch history (moved HEAD to a commit that isn't a descendant of `pre_sha`) — the
     caller must not push in that case, since it could silently discard or corrupt
     commits already on origin."""
+    our_login = tracking.our_login if tracking else None
+    repo_slug = tracking.repo_slug if tracking else None
     cid = comment.get("id", "?")
     ctype = comment.get("type", "?")
     author = comment.get("author", "?")
@@ -794,8 +800,8 @@ async def _address_single_comment(
     # later edit stays newer) advances its watermark and round count in one write instead of the permanent
     # replied key, which would suppress every later round.
     if clean_run and (made_commit or observed) and repo_slug and ctype in _NON_THREADED_TYPES:
-        if handled_version is not None and rocket_at is not None:
-            state.record_handled_comment(repo_slug, pr_number, _reply_key(comment), handled_version, rocket_at)
+        if signal is not None:
+            state.record_handled_comment(repo_slug, pr_number, _reply_key(comment), signal.updated_at, signal.rocket_at)
         else:
             state.record_replied_comment(repo_slug, pr_number, _reply_key(comment))
     return post_sha, rewritten
