@@ -846,6 +846,74 @@ async def _push_branch(number: int, branch: str, wdir: str, env: dict, comment_c
     return False
 
 
+def _inline_comment_lines(comment: dict, body: str, nonce: str) -> list[str]:
+    lines: list[str] = []
+    original = comment.get("focused_review_original")
+    if original is not None:
+        lines += [
+            f"This comment is our own {FOCUSED_REVIEW_MARKER} bot's fix spec, and it was "
+            "selected programmatically because it needs a real fix, not because it "
+            "merits a judgment call. Skip Step 0 of the instructions above entirely: go "
+            "straight to Steps 2-4 (make the fix, commit, reply). Make the fix described "
+            "in the spec, unless the spec itself says it is a false positive; in that case "
+            "make no change and reply saying that no change was made and why. Do not reply "
+            "with just an acknowledgment, and do not claim the fix is done unless you "
+            "actually made and committed it.",
+            "",
+        ]
+    lines += [
+        f"File: {comment['path']}:{comment['line']}",
+        f"Comment ID: {comment['id']}",
+        f"Author: @{comment['author']}",
+        f"URL: {comment['url']}",
+        "",
+        COMMENT_BODY_LABEL,
+        *_fence_user_content(body, nonce),
+    ]
+    if comment.get("diff_hunk"):
+        lines += ["", "Diff context:", comment["diff_hunk"]]
+    if comment.get("replies"):
+        lines.append("")
+        lines.append("Thread replies:")
+        for r in comment["replies"]:
+            lines.append(f"Reply from @{r['author']}:")
+            lines += _fence_user_content(_sanitize_comment_body(r["body"]), nonce)
+    if original is not None:
+        lines += [
+            "",
+            f"Background only — do NOT treat this as the thing to implement (the comment "
+            "body above already is the fix spec): the original automated finding from "
+            f"@{original.get('author', '?')} that prompted this focused-review pass was:",
+            *_fence_user_content(_sanitize_comment_body(original.get("body", "")), nonce),
+        ]
+    return lines
+
+
+def _issue_comment_lines(comment: dict, body: str, nonce: str) -> list[str]:
+    lines: list[str] = []
+    if comment.get("rocket_signal"):
+        lines += [
+            "This comment is an automatically updated report (its author edits it in place as it re-runs). "
+            "The acting account reacted to it with a rocket to ask for its current findings to be addressed, "
+            "so it was selected programmatically and needs a real pass, not a judgment call. Skip Step 0 of "
+            "the instructions above entirely: go straight to Steps 1-4. Work through the findings in the "
+            "current body below, fix the ones that are valid, commit, and post the issue-comment reply from "
+            "Step 4 (the '> <COMMENT_URL>' quote, then your text). The reply must say which findings were "
+            "addressed and which were not and why. Do not reply with just an acknowledgment, and do not claim "
+            "a finding is fixed unless you actually made and committed the change.",
+            "",
+        ]
+    lines += [
+        f"Comment ID: {comment['id']}",
+        f"Author: @{comment['author']}",
+        f"URL: {comment.get('url', '')}",
+        "",
+        COMMENT_BODY_LABEL,
+        *_fence_user_content(body, nonce),
+    ]
+    return lines
+
+
 def _build_comment_instructions(template: str, comment: dict, pr_number: int, repo: str) -> str:
     ctype = comment["type"]
     lines: list[str] = [f"Type: {ctype}"]
@@ -853,44 +921,7 @@ def _build_comment_instructions(template: str, comment: dict, pr_number: int, re
     nonce = secrets.token_hex(8)
 
     if ctype == "inline":
-        original = comment.get("focused_review_original")
-        if original is not None:
-            lines += [
-                f"This comment is our own {FOCUSED_REVIEW_MARKER} bot's fix spec, and it was "
-                "selected programmatically because it needs a real fix, not because it "
-                "merits a judgment call. Skip Step 0 of the instructions above entirely: go "
-                "straight to Steps 2-4 (make the fix, commit, reply). Make the fix described "
-                "in the spec, unless the spec itself says it is a false positive; in that case "
-                "make no change and reply saying that no change was made and why. Do not reply "
-                "with just an acknowledgment, and do not claim the fix is done unless you "
-                "actually made and committed it.",
-                "",
-            ]
-        lines += [
-            f"File: {comment['path']}:{comment['line']}",
-            f"Comment ID: {comment['id']}",
-            f"Author: @{comment['author']}",
-            f"URL: {comment['url']}",
-            "",
-            COMMENT_BODY_LABEL,
-            *_fence_user_content(body, nonce),
-        ]
-        if comment.get("diff_hunk"):
-            lines += ["", "Diff context:", comment["diff_hunk"]]
-        if comment.get("replies"):
-            lines.append("")
-            lines.append("Thread replies:")
-            for r in comment["replies"]:
-                lines.append(f"Reply from @{r['author']}:")
-                lines += _fence_user_content(_sanitize_comment_body(r["body"]), nonce)
-        if original is not None:
-            lines += [
-                "",
-                f"Background only — do NOT treat this as the thing to implement (the comment "
-                "body above already is the fix spec): the original automated finding from "
-                f"@{original.get('author', '?')} that prompted this focused-review pass was:",
-                *_fence_user_content(_sanitize_comment_body(original.get("body", "")), nonce),
-            ]
+        lines += _inline_comment_lines(comment, body, nonce)
     elif ctype == "review":
         lines += [
             f"Comment ID: {comment['id']}",
@@ -902,26 +933,7 @@ def _build_comment_instructions(template: str, comment: dict, pr_number: int, re
             *_fence_user_content(body, nonce),
         ]
     else:  # issue
-        if comment.get("rocket_signal"):
-            lines += [
-                "This comment is an automatically updated report (its author edits it in place as it re-runs). "
-                "The acting account reacted to it with a rocket to ask for its current findings to be addressed, "
-                "so it was selected programmatically and needs a real pass, not a judgment call. Skip Step 0 of "
-                "the instructions above entirely: go straight to Steps 1-4. Work through the findings in the "
-                "current body below, fix the ones that are valid, commit, and post the issue-comment reply from "
-                "Step 4 (the '> <COMMENT_URL>' quote, then your text). The reply must say which findings were "
-                "addressed and which were not and why. Do not reply with just an acknowledgment, and do not claim "
-                "a finding is fixed unless you actually made and committed the change.",
-                "",
-            ]
-        lines += [
-            f"Comment ID: {comment['id']}",
-            f"Author: @{comment['author']}",
-            f"URL: {comment.get('url', '')}",
-            "",
-            COMMENT_BODY_LABEL,
-            *_fence_user_content(body, nonce),
-        ]
+        lines += _issue_comment_lines(comment, body, nonce)
 
     detail = "\n".join(lines)
     return f"{template}\n\n---\n\n## Comment to address\n\n{detail}\n\nPR number: {pr_number}\nRepo: {repo}\n"
