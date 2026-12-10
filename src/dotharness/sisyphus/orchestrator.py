@@ -23,15 +23,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
-from dotharness.backends import names as backend_names
-from dotharness.backends.phases import format_phase, resolve_phase
+from dotharness.backends.phases import format_phase
 from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.build_complete_rules import missing_handoff_clause
 from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
-from dotharness.sisyphus.config import PHASES_SECTION, SisyphusConfig, valid_phases
+from dotharness.sisyphus.config import SisyphusConfig
 from dotharness.sisyphus.digest import (
     DigestReport,
     DoneEntry,
@@ -853,14 +852,11 @@ class _Run:
         phases = self.config.agent.phases
         if not phases:
             return
-        own = "backend" in phases.get(phase, {})
-        if own_backend_only and not own:
+        if own_backend_only and not self.config.agent.has_own_backend(phase):
             return
-        if not own and self.config.agent.backend is None:
+        resolution = self.config.agent.resolve(phase)
+        if resolution is None:
             return
-        resolution = resolve_phase(
-            phases, phase, self.config.agent.backend, backend_names()[0], valid_phases, PHASES_SECTION
-        )
         if own_backend_only:
             resolution = replace(resolution, model=None)  # vibe_heal is given a backend only, never a model
         self.rec.set_phase(key, format_phase(resolution))
@@ -1072,13 +1068,10 @@ class _Run:
 
     def vibe_heal_ai_tool(self, phase: str) -> str | None:
         """The backend name for ``--ai-tool`` when ``phase`` has its own ``backend`` in ``[agent.phases]``, else None."""
-        phases = self.config.agent.phases
-        if "backend" not in phases.get(phase, {}):
+        if not self.config.agent.has_own_backend(phase):
             return None
-        resolution = resolve_phase(
-            phases, phase, self.config.agent.backend, backend_names()[0], valid_phases, PHASES_SECTION
-        )
-        return resolution.backend.value
+        resolution = self.config.agent.resolve(phase)
+        return None if resolution is None else resolution.backend.value
 
     async def prework_health_pass(self, files: Sequence[str]) -> None:
         """``vibe_heal dedupe`` then ``vibe_heal fix`` for each file, one at a time; a non-zero exit stops at C5.

@@ -29,9 +29,7 @@ from typing import Annotated, Any
 
 import typer
 
-from dotharness import backends
 from dotharness.ai_backend import launch
-from dotharness.backends.phases import resolve_phase
 from dotharness.cli_common import fail
 from dotharness.code_host import Capability, CodeHost, ConfigurationError
 from dotharness.code_host.declarations import REMOVE_LABEL
@@ -62,12 +60,10 @@ from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay i
 )
 from dotharness.sisyphus.cli_status_rules import _auto_resume_how, _format_need_lines
 from dotharness.sisyphus.config import (
-    PHASES_SECTION,
     ConfigError,
     SisyphusConfig,
     WorkItemSource,
     load_config,
-    valid_phases,
 )
 from dotharness.sisyphus.config import uses_host_items as _uses_host_items
 from dotharness.sisyphus.digest import (
@@ -291,12 +287,9 @@ def _make_runner_factory(config: SisyphusConfig, repo_dir: Path) -> RunnerFactor
     """
 
     def factory(phase: str) -> AgentRunner:
-        entry = config.agent.phases.get(phase, {})
-        if not config.agent.backend and "backend" not in entry:
+        resolution = config.agent.resolve(phase)
+        if resolution is None:
             return _no_backend
-        resolution = resolve_phase(
-            config.agent.phases, phase, config.agent.backend, backends.names()[0], valid_phases, PHASES_SECTION
-        )
         return make_agent_runner(
             resolution.backend.value,
             repo_dir,
@@ -618,15 +611,12 @@ async def _present_step(config: SisyphusConfig, services: Services, state: _RunS
     records = _stopped_records(state)
     if not records:
         return
-    resolution = resolve_phase(
-        config.agent.phases, "presentation", config.agent.backend, backends.names()[0], valid_phases, PHASES_SECTION
-    )
     # an unset tool-level backend stays unset (present_stops then reports it) unless the phase names its own
-    unset = not config.agent.backend and "backend" not in config.agent.phases.get("presentation", {})
+    resolution = config.agent.resolve("presentation")
     result = await present_stops(
         records,
-        backend=None if unset else resolution.backend.value,
-        model=resolution.model,
+        backend=None if resolution is None else resolution.backend.value,
+        model=None if resolution is None else resolution.model,
         launcher=services.present_launcher,
         timeout_minutes=config.limits.presentation_timeout_minutes,
     )

@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Any
 
 from dotharness import backends
-from dotharness.backends.phases import resolve_phase
+from dotharness.backends.phases import PhaseResolution, resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.paths import fallback_repo_slug, repo_slug_from_name
 from dotharness.sisyphus import stack
@@ -131,6 +131,20 @@ class AgentConfig:
     backend: str | None = None
     # Phase key -> mapping with optional `backend` and `model`; read-only.
     phases: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: MappingProxyType({}))
+
+    def has_own_backend(self, phase: str) -> bool:
+        """Whether ``[agent.phases.<phase>]`` names a ``backend`` of its own."""
+        return "backend" in self.phases.get(phase, {})
+
+    def resolve(self, phase: str) -> PhaseResolution | None:
+        """Resolve ``phase``, or ``None`` when no backend is known (unset tool backend, no own ``backend``).
+
+        Sisyphus has no tool default (D-307-2): an unset ``[agent] backend`` stays unset unless the phase names its own.
+        """
+        if not self.backend and not self.has_own_backend(phase):
+            return None
+        # the default is never used here: a backend is known; any registered name satisfies the signature
+        return resolve_phase(self.phases, phase, self.backend, backends.names()[0], valid_phases, PHASES_SECTION)
 
 
 @dataclass(frozen=True)
