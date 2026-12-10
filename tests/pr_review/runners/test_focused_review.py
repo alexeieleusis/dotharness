@@ -154,6 +154,7 @@ async def test_process_matches_uses_shared_resolver_with_config_repo_and_env(tmp
         await _process_matches([(comment, "abc1234", "catalog/T02.md")], cfg, "tmpl", backend, 7, str(tmp_path), env)
     url = "https://raw.githubusercontent.com/jpablo/vibe-types/abc1234/catalog/T02.md"
     mock_resolve.assert_awaited_once_with(url, repo_path=tmp_path / "vt", env=env)
+    assert backend.run.await_args is not None
     assert "doc" in backend.run.await_args.args[0]
 
 
