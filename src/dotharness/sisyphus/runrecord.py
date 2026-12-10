@@ -1,7 +1,7 @@
 """Per-item run record: small JSON state that lets an unattended run resume.
 
 Standard library only; deliberately independent of the config loader and of every
-other Sisyphus or spec-prism-flow module. Stage and checkpoint names are opaque strings owned by the
+other Sisyphus or spec-prism-flow module (bar its pure sibling ``runrecord_rules``). Stage and checkpoint names are opaque strings owned by the
 caller. One record file lives under the caller-supplied workspace directory for
 each item reference; references that differ only in ASCII case share one record. Writes are atomic (temp file in the same directory, then
 rename). There is no file locking. Retry counters are never reset on load or by any automatic path; the only
@@ -13,7 +13,6 @@ additive optional field: the effective base branch the item was started against,
 # ruff: noqa: TRY003
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from collections.abc import Generator, Iterable
@@ -24,49 +23,23 @@ from typing import Any
 
 from dotharness.fileio import atomic_write_json
 from dotharness.paths import DATA_DIR_TILDE
+from dotharness.sisyphus.runrecord_rules import (
+    RECORD_SUFFIX,
+    STAGE_COMPLETE,
+    STAGE_IN_PROGRESS,
+    STAGE_STATUSES,
+    encode_item,
+    validate_record_data,
+)
+from dotharness.sisyphus.runrecord_rules import fold_item as fold_item
 
 DEFAULT_STATE_DIR = f"{DATA_DIR_TILDE}/sisyphus"
 
-STAGE_IN_PROGRESS = "in_progress"
-STAGE_COMPLETE = "complete"
 GATE_FAILED_KEY = "gate-failed"  # additive: 1 once a gate command failed, so status and reruns still see it
-STAGE_STATUSES = (STAGE_IN_PROGRESS, STAGE_COMPLETE)
-
-RECORD_SUFFIX = ".json"
-_MAX_ENCODED = 120
-_LITERAL = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
-_ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 class RunRecordError(Exception):
     """Raised for a corrupt, truncated or otherwise unusable run record."""
-
-
-def fold_item(item: str) -> str:
-    """ASCII-only case fold of an item reference (public helper name: ``fold_item``).
-
-    Maps only ``A-Z`` to ``a-z``; every other code point is unchanged (no ``str.lower()``/``casefold()``,
-    so non-ASCII letters such as ``é``/``É`` stay distinct). Pure and deterministic.
-    """
-    return item.translate(_ASCII_FOLD)
-
-
-def encode_item(item: str) -> str:
-    """Encode an item reference as a filesystem-safe, case-insensitive-safe stem.
-
-    ASCII upper case is folded to lower case first (see :func:`fold_item`), so ``ENG-1`` and ``eng-1``
-    share a stem. Injective modulo ASCII case: bytes in ``[a-z0-9-]`` stay literal, every other UTF-8 byte
-    (including ``_``, non-ASCII, ``/`` and ``.``) becomes ``_XX`` lower hex.
-    References whose encoding would be long get a truncated prefix plus the full
-    SHA-256 of the folded reference, which keeps names within filesystem limits.
-    """
-    if not isinstance(item, str) or not item:
-        raise ValueError("item reference must be a non-empty string")
-    raw = fold_item(item).encode("utf-8")
-    encoded = "".join(chr(b) if chr(b) in _LITERAL and b < 128 else f"_{b:02x}" for b in raw)
-    if len(encoded) <= _MAX_ENCODED:
-        return encoded
-    return f"{encoded[: _MAX_ENCODED - 70]}__{hashlib.sha256(raw).hexdigest()}"
 
 
 def record_path(workspace_dir: str | os.PathLike[str], item: str) -> Path:
@@ -122,7 +95,7 @@ class RunRecord:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise RunRecordError(f"run record {path} is unreadable or corrupt: {exc}") from exc
-        problem = _validate(data, item)
+        problem = validate_record_data(data, item)
         if problem:
             raise RunRecordError(f"run record {path} is invalid: {problem}")
         return cls(
@@ -215,49 +188,3 @@ class RunRecord:
         })
         self.save()
         return changed
-
-
-def _valid_resets(resets: Any) -> bool:
-    return isinstance(resets, list) and all(
-        isinstance(e, dict)
-        and isinstance(e.get("at"), str)
-        and (e.get("stage") is None or isinstance(e.get("stage"), str))
-        and isinstance(e.get("keys"), dict)
-        for e in resets
-    )
-
-
-def _validate(data: Any, item: str) -> str | None:
-    if not isinstance(data, dict):
-        return "top level is not a JSON object"
-    for key in ("item", "stage", "stage_status", "checkpoint", "started_at", "updated_at", "retries"):
-        if key not in data:
-            return f"missing field {key!r}"
-    stored = data["item"]
-    if not isinstance(stored, str) or fold_item(stored) != fold_item(item):
-        return f"item reference {stored!r} does not match {item!r}"
-    problem = _validate_scalars(data)
-    if problem:
-        return problem
-    retries = data["retries"]
-    if not isinstance(retries, dict) or not all(
-        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0 for k, v in retries.items()
-    ):
-        return "field 'retries' must map strings to non-negative integers"
-    if "resets" in data and not _valid_resets(data["resets"]):
-        return "field 'resets' must be a list of reset events"
-    if "base_branch" in data and (not isinstance(data["base_branch"], str) or not data["base_branch"]):
-        return "field 'base_branch' must be a non-empty string"
-    return None
-
-
-def _validate_scalars(data: dict[str, Any]) -> str | None:
-    for key in ("stage", "checkpoint"):
-        if data[key] is not None and not isinstance(data[key], str):
-            return f"field {key!r} must be a string or null"
-    if data["stage_status"] is not None and data["stage_status"] not in STAGE_STATUSES:
-        return "field 'stage_status' has an unknown value"
-    for key in ("started_at", "updated_at"):
-        if not isinstance(data[key], str):
-            return f"field {key!r} must be a string"
-    return None
