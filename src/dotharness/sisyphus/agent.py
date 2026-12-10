@@ -16,6 +16,7 @@ from dotharness.ai_backend import BackendOptions, RunResult, launch
 from dotharness.backends import BackendName
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.phases import with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.sisyphus.config import ConfigError
 
@@ -41,6 +42,8 @@ def make_agent_runner(
     run: Launcher = launch,
     *,
     timeout_minutes: float,
+    phase: str | None = None,
+    model: str | None = None,
 ) -> AgentRunner:
     """Agent runner for the configured backend, run in ``cwd`` (the dedicated clone).
 
@@ -48,19 +51,22 @@ def make_agent_runner(
     the push guard); ``opencode`` runs ``opencode run <prompt>`` with no extra options; ``pi`` runs ``pi --print --no-session``. ``run`` is the injectable
     launcher (default ``launch``; tests pass a fake with the same signature). A run past ``timeout_minutes``,
     a backend that cannot start or a non-zero exit raises :class:`AgentError`, so a hung agent stops at a checkpoint
-    and the clone lock is released. Errors raised by the shared layer itself (``ValueError``, ``TypeError``) propagate.
+    and the clone lock is released. With ``phase`` the :class:`AgentError` text also names the phase; ``model`` is
+    applied to the profile options through ``with_model`` (options without a model field are left as they are).
+    Errors raised by the shared layer itself (``ValueError``, ``TypeError``) propagate.
     """
     if backend not in backends.names():
         raise ConfigError(f"[agent] backend must be set to {backends.describe_names()} to run an agent")
-    options = AGENT_PROFILES[BackendName(backend)]()
+    options = with_model(AGENT_PROFILES[BackendName(backend)](), model)
+    who = f"the {backend} backend" if phase is None else f"phase {phase} (the {backend} backend)"
 
     async def runner(prompt: str) -> None:
         result = await run(backend, prompt, cwd=cwd, timeout=timeout_minutes * 60, backend_options=options)
         if result.timed_out:
-            raise AgentError(f"the {backend} backend timed out after {timeout_minutes} minutes")
+            raise AgentError(f"{who} timed out after {timeout_minutes} minutes")
         if result.not_found:
-            raise AgentError(f"cannot start the {backend} backend: {result.stderr}")
+            raise AgentError(f"cannot start {who}: {result.stderr}")
         if result.returncode != 0:
-            raise AgentError(f"the {backend} backend exited with status {result.returncode}")
+            raise AgentError(f"{who} exited with status {result.returncode}")
 
     return runner
