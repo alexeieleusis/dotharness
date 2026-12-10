@@ -153,8 +153,56 @@ This is a documented deviation from the design goal G1. A read timeout raises `C
 | Key | Type | Default |
 |---|---|---|
 | `backend` | string, `claude`, `opencode` or `pi` | none |
+| `phases` | table of phase entries, one `[agent.phases.<key>]` table per phase | none |
 
 `pi` runs `pi --print --no-session` (no permission system, so it can run any tool). The registered names are the single source of the accepted values; see "Adding a backend" in `docs/contributing.md`.
+
+#### `[agent.phases]`
+
+Optional. Each table under `[agent.phases]` overrides the backend, and optionally the model, for one phase.
+
+The valid phase keys are:
+
+- `intake`
+- `plan`
+- `prework`
+- `build`
+- `refactor`
+- `presentation`
+- `prework_vibe_heal`
+- `refactor_vibe_heal`
+
+An unknown phase key is a config error that lists the valid keys, for example
+`[agent.phases]: unknown phase 'x'; valid phases: ...`.
+
+A phase entry takes these keys. Any other key is a config error.
+
+| Key | Type | Default |
+|---|---|---|
+| `backend` | string, `claude`, `opencode` or `pi` | the `[agent] backend` value |
+| `model` | non-empty string | none (the backend default) |
+
+An unknown backend name, and an empty or non-string `model`, are config errors.
+
+- Fallback order: the phase entry `backend`, then `[agent] backend`. Sisyphus has no tool default.
+- A phase whose backend cannot run fails with an error that names the phase, the backend and the cause. It does not fall
+  back to `[agent] backend`.
+- `prework_vibe_heal` and `refactor_vibe_heal` take only `backend`. A `model` there is ignored with a warning.
+
+```toml
+[agent]
+backend = "claude"
+
+[agent.phases.plan]
+backend = "opencode"
+model = "<model>"
+
+[agent.phases.build]
+backend = "pi"
+
+[agent.phases.prework_vibe_heal]
+backend = "claude"
+```
 
 ### `[limits]`
 
