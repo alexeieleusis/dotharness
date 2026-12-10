@@ -27,6 +27,10 @@ class Fake:
         self.dirty = ""
         self.diff = ""
         self.commits = 0
+        self.rebased: dict[
+            str, str
+        ] = {}  # recorded id -> merge-base of origin/<base> and HEAD, for ids that are no longer ancestors
+        self.ancestor_rc: int | None = None  # forces the --is-ancestor return code when set
         self.gate_rc = 0
         self.calls: list[tuple[str, ...]] = []
 
@@ -39,6 +43,11 @@ class Fake:
             return CommandResult(0, f"{self.head}\n", "")
         if a[1:] == ("rev-parse", "--abbrev-ref", "HEAD"):
             return CommandResult(0, f"{self.branch}\n", "")
+        if a[1] == "merge-base":
+            if a[2] == "--is-ancestor":
+                rc = self.ancestor_rc if self.ancestor_rc is not None else (1 if a[3] in self.rebased else 0)
+                return CommandResult(rc, "", "fatal: bad object" if rc > 1 else "")
+            return CommandResult(0, f"{next(iter(self.rebased.values()))}\n", "")  # merge-base origin/<base> HEAD
         if a[1] == "status":
             return CommandResult(0, self.dirty, "")
         if a[1] == "diff":
@@ -379,3 +388,124 @@ async def test_modified_ratios_reach_input_entry(env: Env) -> None:
     assert entry["files"] == ["a.py", "b.py"]
     assert entry["modified"] == [{"path": "b.py", "ratio": 0.75}]
     assert env.agent_calls[0]["extra_values"]["modified_files"] == "b.py (75%)"
+
+
+async def _resume_after_rebase(env: Env) -> None:
+    """A recorded group whose ``head_before`` ("h0") is no longer an ancestor of HEAD; the merge-base is "m0"."""
+    env.groups = [G("generic")]
+    await env.run.record_group_entry(env.groups[0])
+    env.run.refactor_handoff_path("generic").write_text("- Edits to existing files: none\n", encoding="utf-8")
+    env.fake.head = "h9"
+    env.fake.commits = 1
+    env.fake.rebased = {"h0": "m0"}
+
+
+async def test_rebase_without_agent_edits_uses_merge_base(env: Env) -> None:
+    await _resume_after_rebase(env)
+    await env.run.stage_refactor()
+    assert env.retries() == 0
+    assert ("git", "diff", "--no-renames", "--name-status", "-z", "m0..HEAD") in env.fake.calls
+    assert ("git", "rev-list", "--count", "m0..HEAD") in env.fake.calls
+    assert not any("h0..HEAD" in c for c in env.fake.calls)
+
+
+async def test_rebase_still_reports_agent_out_of_scope_edit(env: Env) -> None:
+    await _resume_after_rebase(env)
+    env.fake.diff = "M\0other.py\0"
+    stop = await _stop(env)
+    assert stop.checkpoint == Checkpoint.C5
+    assert "out-of-scope edits: M other.py" in stop.detail
+    assert env.retries() == 1
+
+
+async def test_no_rebase_uses_recorded_id_without_note(env: Env) -> None:
+    await _resume_after_rebase(env)
+    env.fake.rebased = {}
+    await env.run.stage_refactor()
+    assert ("git", "rev-list", "--count", "h0..HEAD") in env.fake.calls
+    assert not any(c[1:2] == ("merge-base",) and "--is-ancestor" not in c for c in env.fake.calls)
+    assert not any("merge-base" in n for n in env.run.notes)
+
+
+async def test_unexpected_is_ancestor_code_raises(env: Env) -> None:
+    await _resume_after_rebase(env)
+    env.fake.ancestor_rc = 128
+    with pytest.raises(OrchestratorError, match=r"h0.*bad object"):
+        await env.run.stage_refactor()
+
+
+async def test_substitution_notes_both_ids_and_keeps_input_file(env: Env) -> None:
+    await _resume_after_rebase(env)
+    await env.run.stage_refactor()
+    assert any("h0" in n and "m0" in n for n in env.run.notes)
+    assert env.run.read_refactor_input()[0]["head_before"] == "h0"
+
+
+async def test_empty_merge_base_raises(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _resume_after_rebase(env)
+    env.fake.rebased = {"h0": ""}
+    with pytest.raises(OrchestratorError, match="merge-base"):
+        await env.run.stage_refactor()
+
+
+async def test_refactor_groups_measure_from_merge_base_after_rebase(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    await _resume_after_rebase(env)
+    tips: list[str] = []
+
+    async def name_status(tip: str = "HEAD") -> list[tuple[str, str]]:
+        tips.append(tip)
+        return []
+
+    monkeypatch.setattr(env.run, "_name_status", name_status)
+    await orchestrator._Run.refactor_groups(env.run)  # Env stubs the bound method
+    assert tips == ["m0"]
+
+
+async def test_effective_head_before_excludes_upstream_commits_after_rebase_onto_newer_base(tmp_path: Path) -> None:
+    """Real git: main moves A -> B, the branch (A -> h0) is rebased to B -> h0'; the range must not hold B."""
+    import subprocess
+    from types import SimpleNamespace
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],  # noqa: S607
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "a.txt").write_text("a")
+    git("add", "a.txt")
+    git("commit", "-qm", "A")
+    git("checkout", "-qb", "feature")
+    (tmp_path / "f.txt").write_text("f")
+    git("add", "f.txt")
+    git("commit", "-qm", "h0")
+    h0 = git("rev-parse", "HEAD")
+    git("checkout", "-q", "main")
+    (tmp_path / "docs.md").write_text("x")
+    git("add", "docs.md")
+    git("commit", "-qm", "B")
+    new_base = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", new_base)
+    git("checkout", "-q", "feature")
+    git("rebase", "-q", "main")
+
+    async def run_git(*args: str, ok: bool = True) -> CommandResult:
+        p = subprocess.run(
+            ["git", *args],  # noqa: S607
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return CommandResult(p.returncode, p.stdout, p.stderr)
+
+    notes: list[str] = []
+    stub = SimpleNamespace(git=run_git, note=notes.append)
+    substitute = await orchestrator._Run.effective_head_before(stub, h0, "main")  # ty: ignore[invalid-argument-type]
+    assert substitute == new_base
+    assert git("diff", "--name-only", f"{substitute}..HEAD") == "f.txt"
+    assert any(h0 in n and new_base in n for n in notes)

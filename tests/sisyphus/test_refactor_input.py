@@ -151,6 +151,8 @@ class GitShell:
         if a[1] == "diff" and "--numstat" in a:
             out = self.numstat.get(a[-1])
             return CommandResult(1, "", "bad") if out is None else CommandResult(0, out, "")
+        if a[1:3] == ("merge-base", "--is-ancestor"):
+            return CommandResult(0, "", "")
         if a[1] == "show":
             blob = self.blobs.get(a[2].split(":", 1)[1])
             return CommandResult(128, "", "missing") if blob is None else CommandResult(0, blob, "")
