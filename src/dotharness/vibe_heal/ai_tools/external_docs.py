@@ -204,6 +204,21 @@ def _git_checkout_root(repo_path: Path | None) -> Path | None:
     return root
 
 
+async def _acquire_cancel_safe(lock) -> None:
+    """Enter lock in a worker thread; if cancelled mid-wait, release it once the thread acquires it."""
+    task = asyncio.ensure_future(asyncio.to_thread(lock.__enter__))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+
+        def _release(t: asyncio.Future) -> None:
+            if not t.cancelled() and t.exception() is None:
+                lock.__exit__(None, None, None)
+
+        task.add_done_callback(_release)
+        raise
+
+
 async def _git_show_attempts(
     root: Path, rel_path: str, attempts: list[tuple[str | None, str]], env: dict | None
 ) -> str | None:
@@ -214,8 +229,10 @@ async def _git_show_attempts(
     git_env = env if env is not None else {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     lock = acquire_lock(working_dir_lock_key("vibe-types", root), blocking=True)
     # Block in a worker thread so the event loop stays free for same-loop holders to release.
-    await asyncio.to_thread(lock.__enter__)
+    acquired = False
     try:
+        await _acquire_cancel_safe(lock)
+        acquired = True
         for fetch_ref, show_ref in attempts:
             if fetch_ref:
                 await run_cmd(
@@ -233,7 +250,8 @@ async def _git_show_attempts(
     except Exception as e:
         logger.debug("git access to vibe-types checkout %s failed: %s", root, e)
     finally:
-        lock.__exit__(None, None, None)
+        if acquired:
+            lock.__exit__(None, None, None)
     return None
 
 
