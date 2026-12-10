@@ -15,11 +15,11 @@ from dotharness.code_host import (
     UnsupportedCapabilityError,
 )
 from dotharness.code_host.prompts import render_prompt
+from dotharness.lock import acquire_lock
 from dotharness.pr_review import state
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import discover_convention_docs, load_convention_text
-from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     TEST_LAYER_FAILED,
     FatalGitError,

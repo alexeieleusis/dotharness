@@ -16,10 +16,10 @@ from dotharness.code_host import (
     UnsupportedCapabilityError,
 )
 from dotharness.code_host.prompts import render_prompt
+from dotharness.lock import acquire_lock
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import base_ref_resolves, discover_convention_docs, load_convention_text
-from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     FatalGitError,
     IdentifiedGitFailure,

@@ -7,8 +7,8 @@ from typing import Any
 
 from dotharness import backends
 from dotharness.fileio import TOMLDecodeError, load_toml
+from dotharness.lock import working_dir_lock_key
 from dotharness.paths import default_knowledge_dir, fallback_repo_slug, repo_slug_from_name
-from dotharness.pr_review.lock import working_dir_lock_key
 
 
 class ConfigError(ValueError):

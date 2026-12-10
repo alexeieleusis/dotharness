@@ -1,6 +1,6 @@
 """Finding blocks: parsing, id stamping and the `AddressFinding` carrier.
 
-Standard library only: this module must import without `dotharness.pr_review.backend`, `dotharness.pr_review.lock`
+Standard library only: this module must import without `dotharness.pr_review.backend`, `dotharness.lock`
 or any orchestrator.
 """
 

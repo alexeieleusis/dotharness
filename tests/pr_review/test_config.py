@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from dotharness.lock import working_dir_lock_key
 from dotharness.pr_review.config import (
     CiFixConfig,
     ConfigError,
@@ -13,7 +14,6 @@ from dotharness.pr_review.config import (
     default_vibe_types_repo,
     load_config,
 )
-from dotharness.pr_review.lock import working_dir_lock_key
 
 
 def test_load_minimal(minimal_toml):

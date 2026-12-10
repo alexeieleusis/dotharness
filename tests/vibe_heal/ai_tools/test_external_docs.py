@@ -9,6 +9,7 @@ import httpx
 import pytest
 import respx
 
+from dotharness.subprocess_runner import RunResult
 from dotharness.vibe_heal.ai_tools.external_docs import (
     _MAX_DOC_BYTES,
     _is_safe_url,
@@ -282,9 +283,12 @@ class TestFetchUrlContent:
         respx.get(raw_url).mock(return_value=httpx.Response(200, text="# fallback content"))
 
         blob_url = "https://github.com/jpablo/vibe-types/blob/main/plugin/skills/typescript/catalog/T01-algebraic-data-types.md"
-        with patch(
-            "dotharness.vibe_heal.ai_tools.external_docs._vibe_types_local_path",
-            return_value=Path("/nonexistent/path/T01.md"),
+        with (
+            patch(
+                "dotharness.vibe_heal.ai_tools.external_docs._vibe_types_local_path",
+                return_value=Path("/nonexistent/path/T01.md"),
+            ),
+            patch(_DEFAULT_CHECKOUT, return_value=None),
         ):
             content = await fetch_url_content(blob_url)
 
@@ -401,7 +405,7 @@ def _raw(sha: str, path: str = "doc.md") -> str:
 
 @pytest.fixture(autouse=True)
 def _isolated_locks(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("dotharness.pr_review.lock.XDG_RUNTIME", tmp_path_factory.mktemp("xdg"))
+    monkeypatch.setattr("dotharness.lock.XDG_RUNTIME", tmp_path_factory.mktemp("xdg"))
 
 
 class TestResolveVibeTypesDoc:
@@ -443,12 +447,12 @@ class TestResolveVibeTypesDoc:
         missing = "b" * 40
         calls: list[list[str]] = []
 
-        async def fake_run_cmd(cmd, cwd, env, timeout, check=True, shell=False):
+        async def fake_run_cmd(cmd, *, cwd=None, env=None, timeout=0, **_):
             calls.append(list(cmd))
-            return subprocess.CompletedProcess(cmd, 1, b"", b"")
+            return RunResult(returncode=1, stdout="", stderr="")
 
         route = respx.get(_raw(missing)).mock(return_value=httpx.Response(404))
-        with patch("dotharness.pr_review.runners.common.run_cmd", fake_run_cmd):
+        with patch("dotharness.vibe_heal.ai_tools.external_docs.run", fake_run_cmd):
             content = await resolve_vibe_types_doc(_raw(missing), repo_path=repo)
         # git show sha, git fetch sha, git show sha, HTTP, working tree (main), git show origin/main
         assert [c[1] for c in calls] == ["show", "fetch", "show", "show"]
@@ -508,7 +512,7 @@ class TestResolveVibeTypesDoc:
         respx.get("https://raw.githubusercontent.com/jpablo/vibe-types/main/doc.md").mock(
             return_value=httpx.Response(404)
         )
-        with patch("dotharness.pr_review.runners.common.run_cmd") as run_cmd:
+        with patch("dotharness.vibe_heal.ai_tools.external_docs.run") as run_cmd:
             assert await resolve_vibe_types_doc(_raw(_SHA), repo_path=empty) is None
         run_cmd.assert_not_called()
 
@@ -519,7 +523,7 @@ class TestResolveVibeTypesDoc:
         repo, sha = _make_checkout(tmp_path)
         (tmp_path / "secret.md").write_text("secret")
         route = respx.route().mock(return_value=httpx.Response(200, text="net"))
-        with patch("dotharness.pr_review.runners.common.run_cmd") as run_cmd:
+        with patch("dotharness.vibe_heal.ai_tools.external_docs.run") as run_cmd:
             content = await resolve_vibe_types_doc(_raw(sha, path), repo_path=repo)
         assert content is None
         assert not route.called
@@ -528,7 +532,7 @@ class TestResolveVibeTypesDoc:
     @pytest.mark.asyncio
     async def test_non_md_path_not_passed_to_git(self, tmp_path: Path) -> None:
         repo, sha = _make_checkout(tmp_path)
-        with patch("dotharness.pr_review.runners.common.run_cmd") as run_cmd, respx.mock:
+        with patch("dotharness.vibe_heal.ai_tools.external_docs.run") as run_cmd, respx.mock:
             respx.route().mock(return_value=httpx.Response(404))
             assert await resolve_vibe_types_doc(_raw(sha, "doc.txt"), repo_path=repo) is None
         run_cmd.assert_not_called()
@@ -556,7 +560,7 @@ class TestResolveVibeTypesDoc:
     @pytest.mark.asyncio
     async def test_git_failure_never_raises(self, tmp_path: Path) -> None:
         repo, sha = _make_checkout(tmp_path)
-        with patch("dotharness.pr_review.runners.common.run_cmd", side_effect=OSError("boom")), respx.mock:
+        with patch("dotharness.vibe_heal.ai_tools.external_docs.run", side_effect=OSError("boom")), respx.mock:
             respx.route().mock(return_value=httpx.Response(404))
             # git and HTTP fail; only the main-form working-tree read can still succeed
             assert await resolve_vibe_types_doc(_raw(sha), repo_path=repo) == "# working tree content"

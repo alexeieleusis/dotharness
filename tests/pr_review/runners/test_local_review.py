@@ -581,7 +581,7 @@ def test_findings_and_store_do_not_import_backend_lock_or_orchestrators(name: st
         f"import importlib, sys, types\n"
         f"pkg = types.ModuleType('{PKG}'); pkg.__path__ = [{pkg_dir!r}]; sys.modules['{PKG}'] = pkg\n"
         f"importlib.import_module('{PKG}.{name}')\n"
-        "bad = [m for m in ('dotharness.pr_review.backend', 'dotharness.pr_review.lock', 'dotharness.pr_review.runners.review_prs', "
+        "bad = [m for m in ('dotharness.pr_review.backend', 'dotharness.lock', 'dotharness.pr_review.runners.review_prs', "
         "'dotharness.pr_review.runners.self_review', 'dotharness.pr_review.runners.address_comments', 'dotharness.pr_review.runners.focused_review', "
         f"'{PKG}.review', '{PKG}.address', '{PKG}.git', '{PKG}.prompts') if m in sys.modules]\n"
         f"assert '{PKG}.{name}' in sys.modules\n"

@@ -1,4 +1,4 @@
-"""Fetch documentation from URLs found in external rule issue messages."""
+"""Resolve and fetch documentation: external rule issue URLs and vibe-types knowledge files (git/working tree/HTTP)."""
 
 import asyncio
 import ipaddress
@@ -10,6 +10,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
+
+from dotharness.lock import acquire_lock, working_dir_lock_key
+from dotharness.subprocess_runner import RunResult, run
 
 logger = logging.getLogger(__name__)
 
@@ -219,13 +222,17 @@ async def _acquire_cancel_safe(lock) -> None:
         raise
 
 
+_TIMEOUT_GIT_FETCH = 60
+
+
+async def _git(args: list[str], root: Path, env: dict, timeout: int) -> RunResult:
+    return await run(["git", *args], cwd=str(root), env=env, timeout=timeout)
+
+
 async def _git_show_attempts(
     root: Path, rel_path: str, attempts: list[tuple[str | None, str]], env: dict | None
 ) -> str | None:
     """Under the shared vibe-types lock, try each (fetch_ref, show_ref) pair with git fetch/show in root."""
-    from dotharness.pr_review.lock import acquire_lock, working_dir_lock_key
-    from dotharness.pr_review.runners.common import TIMEOUT_GIT, run_cmd
-
     git_env = env if env is not None else {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     lock = acquire_lock(working_dir_lock_key("vibe-types", root), blocking=True)
     # Block in a worker thread so the event loop stays free for same-loop holders to release.
@@ -235,18 +242,10 @@ async def _git_show_attempts(
         acquired = True
         for fetch_ref, show_ref in attempts:
             if fetch_ref:
-                await run_cmd(
-                    ["git", "fetch", "origin", fetch_ref], cwd=str(root), env=git_env, timeout=TIMEOUT_GIT, check=False
-                )
-            result = await run_cmd(
-                ["git", "show", f"{show_ref}:{rel_path}"],
-                cwd=str(root),
-                env=git_env,
-                timeout=_TIMEOUT_GIT_SHOW,
-                check=False,
-            )
-            if result.returncode == 0:
-                return result.stdout[:_MAX_DOC_BYTES].decode("utf-8", errors="replace")
+                await _git(["fetch", "origin", fetch_ref], root, git_env, _TIMEOUT_GIT_FETCH)
+            result = await _git(["show", f"{show_ref}:{rel_path}"], root, git_env, _TIMEOUT_GIT_SHOW)
+            if result.returncode == 0 and not result.timed_out:
+                return result.stdout.encode()[:_MAX_DOC_BYTES].decode("utf-8", errors="replace")
     except Exception as e:
         logger.debug("git access to vibe-types checkout %s failed: %s", root, e)
     finally:

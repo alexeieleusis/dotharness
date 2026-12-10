@@ -8,7 +8,7 @@ def tmp_xdg(tmp_path, monkeypatch):
     xdg.mkdir()
     monkeypatch.setattr("dotharness.ai_backend.TMP_DIR", xdg / "tmp")
     monkeypatch.setattr("dotharness.pr_review.state.XDG_DATA", xdg)
-    monkeypatch.setattr("dotharness.pr_review.lock.XDG_RUNTIME", xdg)
+    monkeypatch.setattr("dotharness.lock.XDG_RUNTIME", xdg)
     monkeypatch.setattr("dotharness.pr_review.cli.XDG_LOGS", tmp_path / "logs")
     return xdg
 

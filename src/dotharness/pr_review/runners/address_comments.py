@@ -16,10 +16,10 @@ from dotharness.code_host import (
     UnsupportedCapabilityError,
 )
 from dotharness.code_host.prompts import render_prompt
+from dotharness.lock import acquire_lock
 from dotharness.pr_review import state
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
-from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.address_comments_prompt import (  # noqa: F401  (re-exported: tests and callers use these names here)
     COMMENT_BODY_GUARDRAIL_END_TEMPLATE,
     COMMENT_BODY_GUARDRAIL_TEMPLATE,

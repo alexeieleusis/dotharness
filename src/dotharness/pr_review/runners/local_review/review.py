@@ -12,11 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotharness.code_host.prompts import render_prompt
+from dotharness.lock import acquire_lock
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import load_convention_text
-from dotharness.pr_review.lock import acquire_lock
 from dotharness.pr_review.runners.common import (
     build_agent_base_env,
     build_file_review_section,
