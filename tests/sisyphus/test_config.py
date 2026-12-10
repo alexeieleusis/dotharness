@@ -722,7 +722,7 @@ def test_phases_load(tmp_path: Path) -> None:
     agent = load_config(write(tmp_path, text)).agent
     assert agent.phases == {"build": {"backend": "opencode", "model": "m1"}, "plan": {"model": "m2"}, "intake": {}}
     with pytest.raises(TypeError):
-        agent.phases["x"] = {}  # type: ignore[index]
+        agent.phases["x"] = {}  # ty: ignore[invalid-assignment]
 
 
 def test_phases_without_tool_backend_load(tmp_path: Path) -> None:
