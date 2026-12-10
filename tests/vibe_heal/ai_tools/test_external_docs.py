@@ -372,7 +372,7 @@ class TestFetchUrlContent:
 
 
 _SHA = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
-_DEFAULT_CHECKOUT = "dotharness.vibe_heal.ai_tools.external_docs._default_checkout"
+_DEFAULT_CHECKOUT = "dotharness.vibe_heal.ai_tools.external_docs.default_vibe_types_checkout"
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -568,7 +568,7 @@ class TestResolveVibeTypesDoc:
             assert await resolve_vibe_types_doc(_raw(sha), repo_path=repo) is None
 
     @pytest.mark.asyncio
-    async def test_default_checkout_used_when_repo_path_none(self, tmp_path: Path) -> None:
+    async def testdefault_vibe_types_checkout_used_when_repo_path_none(self, tmp_path: Path) -> None:
         repo, sha = _make_checkout(tmp_path)
         with patch(_DEFAULT_CHECKOUT, return_value=repo):
             assert await resolve_vibe_types_doc(_raw(sha)) == "# pinned content"

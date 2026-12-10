@@ -333,7 +333,7 @@ def test_vibe_types_repo_default_falls_back_to_home_when_checkout_unlocatable(tm
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr("dotharness.vibe_heal.ai_tools.external_docs._default_checkout", lambda: None)
+    monkeypatch.setattr("dotharness.vibe_heal.ai_tools.external_docs.default_vibe_types_checkout", lambda: None)
     assert load_config(_write_min(tmp_path)).vibe_types_repo == home / ".harness" / "vendor" / "vibe-types"
 
 
@@ -676,7 +676,9 @@ def test_explicit_knowledge_dir_is_never_replaced_by_the_fallback(tmp_path, monk
 
 
 def test_vibe_types_repo_default_is_resolver_default(tmp_path, monkeypatch):
-    monkeypatch.setattr("dotharness.vibe_heal.ai_tools.external_docs._default_checkout", lambda: tmp_path / "vt")
+    monkeypatch.setattr(
+        "dotharness.vibe_heal.ai_tools.external_docs.default_vibe_types_checkout", lambda: tmp_path / "vt"
+    )
     assert load_config(_write_min(tmp_path)).vibe_types_repo == tmp_path / "vt"
 
 

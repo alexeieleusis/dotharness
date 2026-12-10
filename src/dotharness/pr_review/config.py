@@ -53,9 +53,9 @@ class VibehealConfig:
 
 def default_vibe_types_repo() -> Path:
     """<repo>/vendor/vibe-types when locatable, else ~/.harness/vendor/vibe-types (installed package)."""
-    from dotharness.vibe_heal.ai_tools.external_docs import _default_checkout
+    from dotharness.vibe_heal.ai_tools.external_docs import default_vibe_types_checkout
 
-    return _default_checkout() or Path("~/.harness/vendor/vibe-types").expanduser()
+    return default_vibe_types_checkout() or Path("~/.harness/vendor/vibe-types").expanduser()
 
 
 @dataclass

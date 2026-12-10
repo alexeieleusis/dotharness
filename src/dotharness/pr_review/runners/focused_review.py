@@ -29,7 +29,11 @@ from dotharness.pr_review.runners.common import (
     preserve_reviewer_request,
     repo_identity_check,
 )
-from dotharness.vibe_heal.ai_tools.external_docs import SHA_PINNED_RAW_RE, extract_urls, resolve_vibe_types_doc
+from dotharness.vibe_heal.ai_tools.external_docs import (
+    extract_urls,
+    parse_pinned_vibe_types_url,
+    resolve_vibe_types_doc,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,14 +163,14 @@ async def _process_matches(
             logger.exception("PR #%d comment %s: backend error", number, comment.get("id", "?"))
 
 
-def _first_pinned_md_url(body: str) -> re.Match | None:
-    """First SHA-pinned vibe-types ``.md`` raw URL in body, as a match (group 1 sha, group 2 path)."""
+def _first_pinned_md_url(body: str) -> tuple[str, str] | None:
+    """First SHA-pinned vibe-types ``.md`` raw URL in body, as (sha, path)."""
     for url in extract_urls(body):
         # Tolerate markdown/HTML wrappers, fragments and query strings around the URL.
         url = re.split(r"[#?`<>*]", url, maxsplit=1)[0].rstrip("_.,);:'\"")
-        m = SHA_PINNED_RAW_RE.match(url)
-        if m and m.group(2).endswith(".md"):
-            return m
+        pinned = parse_pinned_vibe_types_url(url)
+        if pinned and pinned[1].endswith(".md"):
+            return pinned
     return None
 
 
@@ -191,7 +195,7 @@ def _matching_comments(comments: list[dict], current_user: str) -> list[tuple[di
             continue
         if find_reply_with_marker(c) is not None:
             continue
-        matches.append((c, m.group(1), m.group(2)))
+        matches.append((c, m[0], m[1]))
     return matches
 
 

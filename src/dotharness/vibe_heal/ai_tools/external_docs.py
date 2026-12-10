@@ -69,7 +69,15 @@ _RAW_PREFIXES = (
     "https://raw.githubusercontent.com/jpablo/vibe-types/main/",
 )
 # The single shared pattern for SHA-pinned vibe-types raw URLs (used by vibe_heal, address_comments, focused_review).
-SHA_PINNED_RAW_RE = re.compile(r"^https://raw\.githubusercontent\.com/jpablo/vibe-types/([0-9a-fA-F]{7,40})/(.+)$")
+_SHA_PINNED_RAW_RE = re.compile(r"^https://raw\.githubusercontent\.com/jpablo/vibe-types/([0-9a-fA-F]{7,40})/(.+)$")
+
+
+def parse_pinned_vibe_types_url(url: str) -> tuple[str, str] | None:
+    """Return (sha, path) for a SHA-pinned vibe-types raw URL, or None if url is not one."""
+    m = _SHA_PINNED_RAW_RE.match(url)
+    return (m.group(1), m.group(2)) if m else None
+
+
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _TIMEOUT_GIT_SHOW = 30
 
@@ -95,7 +103,7 @@ def _clean_rel_path(rel: str) -> str | None:
     return rel
 
 
-def _default_checkout() -> Path | None:
+def default_vibe_types_checkout() -> Path | None:
     """Return <repo>/vendor/vibe-types, found by walking up from this file to the first dir containing .git."""
     for parent in Path(__file__).resolve().parents:
         if (parent / ".git").exists():
@@ -105,7 +113,7 @@ def _default_checkout() -> Path | None:
 
 def _resolve_candidate(rel_path: Path, repo_path: Path | None = None) -> Path | None:
     """Resolve rel_path against the vibe-types checkout, or None if not safe."""
-    root = repo_path.resolve() if repo_path is not None else _default_checkout()
+    root = repo_path.resolve() if repo_path is not None else default_vibe_types_checkout()
     if root is None:
         return None
     candidate = (root / rel_path).resolve()
@@ -201,7 +209,7 @@ def _git_checkout_root(repo_path: Path | None) -> Path | None:
 
     The .git check keeps an uninitialised (empty) submodule directory from making git operate on the parent repo.
     """
-    root = repo_path.resolve() if repo_path is not None else _default_checkout()
+    root = repo_path.resolve() if repo_path is not None else default_vibe_types_checkout()
     if root is None or not (root / ".git").exists():
         return None
     return root
@@ -290,10 +298,10 @@ async def _fetch_main_form(url: str, repo_path: Path | None, env: dict | None) -
 
 async def _fetch_vibe_types_url(url: str, repo_path: Path | None = None, env: dict | None = None) -> str | None:
     """Resolve one vibe-types URL per the G3 order (pinned: git show, fetch+show, HTTP, then main form)."""
-    sha_match = SHA_PINNED_RAW_RE.match(url)
-    if sha_match is None:
+    pinned = parse_pinned_vibe_types_url(url)
+    if pinned is None:
         return await _fetch_main_form(url, repo_path, env)
-    sha, rel = sha_match.group(1), sha_match.group(2)
+    sha, rel = pinned
     if _clean_rel_path(rel) is None:
         return None
     content = await _git_show_checked(repo_path, rel, sha, "pinned", env)
@@ -359,7 +367,7 @@ async def fetch_external_rule_docs(message: str, *, exclude_vibe_types: bool = F
 
 def is_vibe_types_doc_url(url: str) -> bool:
     """Return True if url points at a vibe-types knowledge file (blob/main/SHA-pinned raw form)."""
-    return _extract_rel_path(url) is not None or bool(SHA_PINNED_RAW_RE.match(url))
+    return _extract_rel_path(url) is not None or parse_pinned_vibe_types_url(url) is not None
 
 
 async def fetch_vibe_types_knowledge_docs(message: str) -> list[str]:
