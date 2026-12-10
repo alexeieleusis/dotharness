@@ -66,7 +66,7 @@ _RAW_PREFIXES = (
     "https://raw.githubusercontent.com/jpablo/vibe-types/main/",
 )
 # The single shared pattern for SHA-pinned vibe-types raw URLs (used by vibe_heal, address_comments, focused_review).
-_SHA_PINNED_RAW_RE = re.compile(r"^https://raw\.githubusercontent\.com/jpablo/vibe-types/([0-9a-fA-F]{7,40})/(.+)$")
+SHA_PINNED_RAW_RE = re.compile(r"^https://raw\.githubusercontent\.com/jpablo/vibe-types/([0-9a-fA-F]{7,40})/(.+)$")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _TIMEOUT_GIT_SHOW = 30
 
@@ -273,7 +273,7 @@ async def _fetch_main_form(url: str, repo_path: Path | None, env: dict | None) -
 
 async def _fetch_vibe_types_url(url: str, repo_path: Path | None = None, env: dict | None = None) -> str | None:
     """Resolve one vibe-types URL per the G3 order (pinned: git show, fetch+show, HTTP, then main form)."""
-    sha_match = _SHA_PINNED_RAW_RE.match(url)
+    sha_match = SHA_PINNED_RAW_RE.match(url)
     if sha_match is None:
         return await _fetch_main_form(url, repo_path, env)
     sha, rel = sha_match.group(1), sha_match.group(2)
@@ -342,7 +342,7 @@ async def fetch_external_rule_docs(message: str, *, exclude_vibe_types: bool = F
 
 def is_vibe_types_doc_url(url: str) -> bool:
     """Return True if url points at a vibe-types knowledge file (blob/main/SHA-pinned raw form)."""
-    return _extract_rel_path(url) is not None or bool(_SHA_PINNED_RAW_RE.match(url))
+    return _extract_rel_path(url) is not None or bool(SHA_PINNED_RAW_RE.match(url))
 
 
 async def fetch_vibe_types_knowledge_docs(message: str) -> list[str]:

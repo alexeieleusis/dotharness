@@ -60,6 +60,17 @@ def test_ignores_url_with_trailing_sentence_punctuation():
     assert path == "plugin/skills/typescript/catalog/T02-union-intersection.md"
 
 
+@pytest.mark.parametrize(
+    "wrap",
+    ["`{u}`", "<{u}>", "**{u}**", "{u}#some-heading", "{u}?plain=1", "[doc]({u})", "> See: `{u}`"],
+)
+def test_matches_url_with_wrappers_or_fragments(wrap):
+    comments = [{"type": "inline", "author": _USER, "body": f"{wrap.format(u=_URL)} {_MARK}", "replies": []}]
+    result = _matching_comments(comments, _USER)
+    assert len(result) == 1
+    assert result[0][2] == "plugin/skills/typescript/catalog/T02-union-intersection.md"
+
+
 def test_ignores_non_inline_comments():
     comments = [{"type": "review", "body": _URL, "replies": []}]
     assert _matching_comments(comments, _USER) == []

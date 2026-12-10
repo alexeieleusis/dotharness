@@ -29,7 +29,7 @@ from dotharness.pr_review.runners.common import (
     preserve_reviewer_request,
     repo_identity_check,
 )
-from dotharness.vibe_heal.ai_tools.external_docs import _SHA_PINNED_RAW_RE, extract_urls, resolve_vibe_types_doc
+from dotharness.vibe_heal.ai_tools.external_docs import SHA_PINNED_RAW_RE, extract_urls, resolve_vibe_types_doc
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,9 @@ async def _process_matches(
 def _first_pinned_md_url(body: str) -> re.Match | None:
     """First SHA-pinned vibe-types ``.md`` raw URL in body, as a match (group 1 sha, group 2 path)."""
     for url in extract_urls(body):
-        m = _SHA_PINNED_RAW_RE.match(url)
+        # Tolerate markdown/HTML wrappers, fragments and query strings around the URL.
+        url = re.split(r"[#?`<>*]", url, maxsplit=1)[0].rstrip("_.,);:'\"")
+        m = SHA_PINNED_RAW_RE.match(url)
         if m and m.group(2).endswith(".md"):
             return m
     return None
