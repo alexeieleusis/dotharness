@@ -9,10 +9,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tomllib
+from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any
 
-from dotharness.sisyphus import plan, prbody
+import pytest
+
+from dotharness.sisyphus import cli, plan, prbody
+from dotharness.sisyphus.config import AgentConfig
+from dotharness.sisyphus.orchestrator import run_item
 from tests.sisyphus.conftest import forbidden_imports
+from tests.sisyphus.test_orchestrator import TODAY, World
 
 SRC = Path(__file__).parents[2] / "src" / "dotharness" / "sisyphus"
 
@@ -78,3 +87,57 @@ def test_graph_json_nodes_win_over_glob(tmp_path: Path) -> None:
 
 def test_sisyphus_modules_never_import_spec_prism_flow() -> None:
     assert not any(forbidden_imports(p.read_text()) for p in SRC.glob("*.py"))
+
+
+def _all_keys(data: Any) -> set[str]:
+    if not isinstance(data, dict):
+        return set()
+    return set(data) | {k for v in data.values() for k in _all_keys(v)}
+
+
+async def test_plan_and_build_use_own_phase_keys_and_per_item_config_has_no_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(tmp_path)
+    made: list[tuple[str, str, str | None]] = []  # (phase, backend, model) per runner built
+    item_configs: dict[str, dict] = {}  # phase -> per-item TOML as the agent run saw it
+
+    def fake_make(backend: str, cwd: Path, *, phase: str | None = None, model: str | None = None, **_kw: Any) -> Any:
+        made.append((str(phase), backend, model))
+
+        async def runner(prompt: str) -> None:
+            for f in (tmp_path / "ws").rglob(".spec-prism-flow.toml"):
+                item_configs[str(phase)] = tomllib.loads(f.read_text())
+            await world.agent(prompt)
+
+        return runner
+
+    monkeypatch.setattr(cli, "make_agent_runner", fake_make)
+    phases = {"plan": {"backend": "claude", "model": "opus"}, "build": {"backend": "opencode"}}
+    config = replace(world.config(), agent=AgentConfig(backend="pi", phases=MappingProxyType(phases)))
+
+    async def single(_prompt: str) -> None:
+        pytest.fail("the single runner must not be used when a factory is present")
+
+    result = await run_item(
+        world.item,
+        config,
+        world.options(),
+        agent_runner=single,
+        runner_factory=cli._make_runner_factory(config, world.repo),
+        fetch_ticket=world.fetch_ticket,
+        subprocess_runner=world.shell,
+        pr_client=world,
+        label_remover=world,
+        clock=world.clock,
+        today=TODAY,
+    )
+    assert result is not None
+    by_phase = {phase: (backend, model) for phase, backend, model in made}
+    assert by_phase["plan"] == ("claude", "opus")
+    assert by_phase["build"] == ("opencode", None)
+    for phase in ("plan", "build"):
+        written = item_configs[phase]
+        assert "backend" not in _all_keys(written)
+        assert written["plan"]["workspace_dir"].startswith(str(tmp_path / "ws"))
+        assert written["plan"]["phase_dir"] == str(world.phases)
