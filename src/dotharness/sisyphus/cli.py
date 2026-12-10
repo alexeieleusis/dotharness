@@ -20,12 +20,13 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import shutil
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 
@@ -40,6 +41,7 @@ from dotharness.code_host.errors import (
     TokenCommandError,
 )
 from dotharness.code_host.factory import HostSelection, create_code_host
+from dotharness.sisyphus import doctor
 from dotharness.sisyphus.agent import Launcher, make_agent_runner
 from dotharness.sisyphus.archive import archive_item, check_archive_dir, resolve_archive_dir
 from dotharness.sisyphus.cleanup import PrInfo
@@ -72,7 +74,7 @@ from dotharness.sisyphus.digest import (
 )
 from dotharness.sisyphus.hostticket import HostTicketError, HostTicketFetcher, make_ticket_fetcher, normalise_host_ref
 from dotharness.sisyphus.intake import AgentRunner, run_intake
-from dotharness.sisyphus.lock import LockHeld, clone_lock
+from dotharness.sisyphus.lock import LockHeld, clone_lock, lock_is_held
 from dotharness.sisyphus.orchestrator import (
     PR_NUMBER_KEY,
     OrchestratorOptions,
@@ -125,6 +127,7 @@ from dotharness.sisyphus.stoprecord import (
     write_stop_record,
     write_stop_text,
 )
+from dotharness.sisyphus.subproc import CommandFailed
 
 # ------------------------------------------------------------- real services
 
@@ -220,6 +223,11 @@ class Services:
     present_launcher: Launcher = launch
     # Fetches a host-backed work item's rendered ticket text for intake; `None` for linear/file trackers and no code host.
     fetch_ticket: HostTicketFetcher | None = None
+    # `doctor` only: executable lookup and environment, injectable so checks never read the real machine in tests.
+    which: Callable[[str], str | None] = shutil.which
+    env: Mapping[str, str] = field(default_factory=lambda: os.environ)
+    # `doctor` only: builds the code host (and runs `token_cmd`) once; `None` means doctor has no host to probe.
+    host_factory: Callable[[SisyphusConfig, Path], CodeHost] | None = None
 
 
 ServicesFactory = Callable[[SisyphusConfig], Services]
@@ -282,6 +290,22 @@ def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     if tracker is None:  # config load rejects this combination; guard against hand-built configs
         raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
     return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
+
+
+def doctor_host(config: SisyphusConfig, repo_dir: Path) -> CodeHost:
+    """The host for `doctor`: ``create_host`` plus the WorkItems capability gate that ``run`` applies at startup."""
+    host, _token = create_host(config, repo_dir)
+    _require_work_items(host, config.source.work_item)
+    return host
+
+
+def doctor_services() -> Services:
+    """Services for `doctor`: no host is built here, so a failing `token_cmd` is a check result, not a startup abort."""
+    return Services(
+        tracker=FileTracker(),  # unused by doctor; never a Linear tracker, which would demand LINEAR_API_KEY
+        agent_runner=_no_backend,
+        host_factory=doctor_host,
+    )
 
 
 def default_services(config: SisyphusConfig) -> Services:
@@ -645,12 +669,28 @@ async def _phase_and_digest(
     return error, _write_digest(config, services, state) if state.has_content else None
 
 
+def _doctor_hint(config_path: str | Path) -> str:
+    """The one-line pointer to ``doctor`` printed after an error that comes from a failed subprocess."""
+    return f"hint: run 'sisyphus doctor --config {config_path}' to check your setup"
+
+
+def _fail_with_hint(error: Exception, config_path: str | Path | None) -> NoReturn:
+    """``fail(str(error))``; a ``CommandFailed`` error is followed by the doctor hint on stderr (once)."""
+    try:
+        fail(str(error))
+    except typer.Exit:
+        if config_path is not None and isinstance(error, CommandFailed):
+            typer.echo(_doctor_hint(config_path), err=True)
+        raise
+
+
 async def _run_locked(
     config: SisyphusConfig,
     services: Services,
     state: _RunState,
     phase: Callable[[], Awaitable[None]],
     prepare: Callable[[], None] | None = None,
+    hint_config: str | Path | None = None,
 ) -> None:
     """Shared skeleton of ``run`` and ``resume``: one lock, ``prepare`` (errors propagate), ``phase``, digest, exit code.
 
@@ -668,7 +708,7 @@ async def _run_locked(
     if isinstance(error, typer.Exit):
         raise error
     if error is not None:
-        fail(str(error))
+        _fail_with_hint(error, hint_config)
     if digest_error is not None:
         raise typer.Exit(1)
 
@@ -703,7 +743,36 @@ def run_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption 
         await _run_phase(picked, config, services, base, state, config_path)
 
     # One non-blocking lock for the whole invocation: pick, every item, digest.
-    asyncio.run(_run_locked(config, services, state, phase))
+    asyncio.run(_run_locked(config, services, state, phase, hint_config=config_path))
+
+
+@app.command("doctor")
+def doctor_command(ctx: typer.Context, config_path: ConfigOption, base: BaseOption = None) -> None:
+    """Read-only preflight: run the registered checks and print one line each plus a summary. Exit 1 on any FAIL."""
+    factory: ServicesFactory | None = ctx.obj
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        # The only early end: a single FAIL line, no summary (D-A), no other check, no lock probe.
+        failed = doctor.Check(
+            "Config",
+            "Config loads",
+            "fail",
+            str(exc),
+            f"fix the section and key named above in {config_path}",
+        )
+        typer.echo(doctor.format_line(failed))
+        raise typer.Exit(1) from None
+    _require(config, "repo_dir")
+    assert config.project.repo_dir  # noqa: S101
+    services = _services(factory, config) if factory is not None else doctor_services()
+    # Inspect the lock without acquiring it: never creates the lock file, and a concurrent `run` is never refused.
+    if lock_is_held(config.project.repo_dir, services.lock_dir):
+        fail("doctor: another run holds the clone lock, no checks run")
+    check_ctx = doctor.CheckContext(config=config, config_path=Path(config_path), services=services, base=base)
+    checks = doctor.run_checks(doctor.bind_context(check_ctx))
+    typer.echo(doctor.format_report(checks))
+    raise typer.Exit(doctor.exit_code(checks))
 
 
 @app.command("intake")
@@ -728,7 +797,7 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     except LockHeld:
         return
     except Exception as exc:
-        fail(str(exc))
+        _fail_with_hint(exc, config_path)
     rec_path = record_path(Path(config.project.workspace_dir).expanduser(), work_item_ref)
     if result.blocked:
         texts = tuple(f"{d.number}. {d.text}" for d in result.open_decisions)

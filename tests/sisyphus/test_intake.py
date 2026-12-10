@@ -782,3 +782,23 @@ async def test_host_ticket_inside_clone_does_not_trip_boundary(
     result = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
     assert not result.skipped
     assert host_ticket_path(cfg, "#7").is_file()
+
+
+def test_brief_path_placeholder_constants() -> None:
+    from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
+    from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
+
+    assert set(BRIEF_PATH_PLACEHOLDERS) == {"<item-id>", "<workspace_dir>"}
+    assert WORKSPACE_DIR_PLACEHOLDER == "<workspace_dir>"
+    assert WORKSPACE_DIR_PLACEHOLDER in BRIEF_PATH_PLACEHOLDERS
+
+
+def test_resolve_brief_path_tokens_and_error_text_unchanged() -> None:
+    cfg = SisyphusConfig(project=ProjectConfig(brief_path_template="<workspace_dir>/<item-id>.md", workspace_dir="/ws"))
+    assert resolve_brief_path(cfg, "ENG-1") == Path("/ws/eng-1.md")
+    bad = SisyphusConfig(project=ProjectConfig(brief_path_template="<workspace_dir>/b.md"))
+    with pytest.raises(
+        intake.IntakeError,
+        match=re.escape("brief_path_template uses <workspace_dir> but [project].workspace_dir is not set"),
+    ):
+        resolve_brief_path(bad, "X")

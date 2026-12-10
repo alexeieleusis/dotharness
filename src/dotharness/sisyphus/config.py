@@ -29,6 +29,8 @@ HOST_KINDS = ("host", "github")
 _NON_TABLE_KINDS = ("linear", "github", "file")
 DEFAULT_PICK_LABEL = "sisyphus"
 _HOST_SECTION = "source.host"
+# Single definition of the `<workspace_dir>` path-template token, shared by the brief and digest resolvers.
+WORKSPACE_DIR_PLACEHOLDER = "<workspace_dir>"
 
 
 class ConfigError(Exception):
