@@ -145,7 +145,7 @@ Risks of `focused_review.enabled`:
 | `enabled` | boolean | `true` | Turns the `address-comments` command on. Set to `false` to disable this push-capable runner. |
 | `trusted_commenters` | `"*"` or list of strings | `"*"` | Restricts which comment authors `address-comments` will act on at all. `"*"` (default) considers everyone. |
 | `push_every_commits` | integer (>= 0) | `0` | Push after every N commits made in one PR pass. `0` turns the commit counter off. |
-| `push_every_minutes` | integer (>= 0) | `60` | Push when at least N minutes have passed since the pass started or the last push and at least one commit is ahead. `0` turns the timer off. |
+| `push_every_minutes` | integer (>= 0) | `60` | Push when the oldest unpushed commit has been ahead of the remote for at least N minutes (measured from when the runner first notices it after a comment finishes, or from the pass start if commits were already ahead). `0` turns the timer off. |
 | `push_wait_for_ci` | boolean | `false` | Defer cadence pushes while CI is running. |
 | `push_on_cancel` | boolean | `false` | Push local commits when the run is cancelled. |
 
