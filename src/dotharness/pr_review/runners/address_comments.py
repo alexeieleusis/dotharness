@@ -1059,7 +1059,7 @@ async def _evaluate_signal(
     dict_comment = {
         "type": "issue",
         "id": script_id,
-        "author": comment.author.login if comment.author else "",
+        "author": author,
         "body": comment.body,
         "url": comment.url or "",
         "rocket_signal": True,
@@ -1076,9 +1076,10 @@ async def _signal_snapshot(
     trusted_commenters: str | list[str] = "*",
     comments: Sequence[Comment] | None = None,
 ) -> _SignalSnapshot:
-    """Read the PR's comments (unless the caller already has them) and reactions once and decide which signalled comments are due. Empty (and no
-    reactions call) when our login or the repo slug is unknown (without a slug no watermark or round count can
-    be recorded, so the round cap would never trip) or no candidate comment is newer than its handled version."""
+    """Read the PR's comments (unless the caller already has them) and reactions once and decide which
+    signalled comments are due. Empty (and no reactions call) when our login or the repo slug is unknown
+    (without a slug no watermark or round count can be recorded, so the round cap would never trip) or no
+    candidate comment is newer than its handled version."""
     if not our_login or not repo_slug:
         return _SignalSnapshot()
     if comments is None:
