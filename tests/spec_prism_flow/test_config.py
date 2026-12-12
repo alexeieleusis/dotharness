@@ -125,6 +125,75 @@ def test_invalid_prose_review_backend_raises(tmp_path):
         load_config(p)
 
 
+def _pr(tmp_path, body):
+    return load_config(_write(tmp_path, MINIMAL_TOML + "\n" + body)).prose_review
+
+
+def test_prose_review_model_defaults_to_none(tmp_path):
+    pr = _pr(tmp_path, "[prose_review]\nenabled = true\n")
+
+    assert pr.model is None
+    assert pr.backend == "claude"
+
+
+def test_prose_review_flat_model_read(tmp_path):
+    assert _pr(tmp_path, '[prose_review]\nmodel = "m1"\n').model == "m1"
+
+
+def test_prose_review_phase_model_read(tmp_path):
+    pr = _pr(tmp_path, '[prose_review.phases.prose_review]\nmodel = "m2"\n')
+
+    assert pr.model == "m2"
+    assert pr.backend == "claude"
+
+
+def test_prose_review_phase_backend_overrides_flat(tmp_path):
+    pr = _pr(tmp_path, '[prose_review]\nbackend = "opencode"\n[prose_review.phases.prose_review]\nbackend = "pi"\n')
+
+    assert pr.backend == "pi"
+
+
+def test_prose_review_flat_model_kept_with_phase_backend(tmp_path):
+    body = '[prose_review]\nmodel = "m1"\n[prose_review.phases.prose_review]\nbackend = "opencode"\n'
+    pr = _pr(tmp_path, body)
+
+    assert pr.backend == "opencode"
+    assert pr.model == "m1"
+
+
+def test_prose_review_phase_model_overrides_flat(tmp_path):
+    pr = _pr(tmp_path, '[prose_review]\nmodel = "m1"\n[prose_review.phases.prose_review]\nmodel = "m2"\n')
+
+    assert pr.model == "m2"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '[prose_review.phases.bogus]\nmodel = "m"\n',
+        '[prose_review.phases.prose_review]\ncolour = "red"\n',
+        '[prose_review.phases.prose_review]\nbackend = "bogus"\n',
+        '[prose_review]\nmodel = ""\n',
+        "[prose_review]\nmodel = 3\n",
+        '[prose_review.phases.prose_review]\nmodel = ""\n',
+        "[prose_review.phases.prose_review]\nmodel = 3\n",
+        '[prose_review]\nphases = "x"\n',
+        '[prose_review]\nenabled = false\n[prose_review.phases.prose_review]\nbackend = "bogus"\n',
+        '[prose_review]\nenabled = false\nbackend = "bogus"\n',
+    ],
+)
+def test_prose_review_invalid_raises(tmp_path, body):
+    with pytest.raises(ConfigError):
+        _pr(tmp_path, body)
+
+
+def test_prose_review_unknown_flat_key_ignored(tmp_path):
+    pr = _pr(tmp_path, "[prose_review]\nenabled = true\nwhatever = 1\n")
+
+    assert pr.enabled is True
+    assert pr.model is None
+
+
 @pytest.fixture
 def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "home"

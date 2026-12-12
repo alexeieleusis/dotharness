@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotharness import backends
+from dotharness.backends.phases import resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.paths import default_knowledge_dir
 
@@ -42,6 +43,7 @@ class PlanConfig:
 class ProseReviewConfig:
     enabled: bool = False
     backend: str = DEFAULT_AGENT_BACKEND
+    model: str | None = None
 
 
 @dataclass
@@ -86,9 +88,23 @@ def _parse_harness(data: dict) -> HarnessSection:
 
 def _parse_prose_review(data: dict) -> ProseReviewConfig:
     pr = data.get("prose_review", {})
+    parse_backend(pr.get("backend", DEFAULT_AGENT_BACKEND), "prose_review.backend")
+    flat_model = pr.get("model")
+    if "model" in pr and (not isinstance(flat_model, str) or not flat_model.strip()):
+        raise ConfigError("prose_review.model must be a non-empty string")  # noqa: TRY003
+    phases = pr.get("phases", {})
+    if not isinstance(phases, dict):
+        raise ConfigError(f"[prose_review.phases] must be a table, got {type(phases).__name__}")  # noqa: TRY003
+    try:
+        resolution = resolve_phase(
+            phases, "prose_review", pr.get("backend"), DEFAULT_AGENT_BACKEND, ("prose_review",), "prose_review.phases"
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     return ProseReviewConfig(
         enabled=pr.get("enabled", False),
-        backend=parse_backend(pr.get("backend", DEFAULT_AGENT_BACKEND), "prose_review.backend"),
+        backend=resolution.backend.value,
+        model=resolution.model if resolution.model is not None else flat_model,
     )
 
 
