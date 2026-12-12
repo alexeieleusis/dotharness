@@ -42,14 +42,6 @@ logger = logging.getLogger(__name__)
 
 UNNAMED_CHECK = "<unnamed>"
 _MAX_STACK_DEPTH = 10
-
-
-def text(data: bytes | str | None) -> str:
-    if isinstance(data, bytes):
-        return data.decode("utf-8", errors="replace")
-    return data or ""
-
-
 PASSING_STATUSES = frozenset({CheckStatus.PASS, CheckStatus.SKIPPING})
 CI_BLOCKED = "ci-blocked"
 REASON_NOT_OPEN = "not-open"
@@ -61,6 +53,12 @@ _MAX_NAMED_CHECKS = 10
 _REQUIRED_SITE = Site.REQUIRED_CHECKS
 
 _T = TypeVar("_T")
+
+
+def text(data: bytes | str | None) -> str:
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data or ""
 
 
 class HostCheckRead(NamedTuple):
