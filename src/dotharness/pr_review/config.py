@@ -67,6 +67,10 @@ class FocusedReviewConfig:
 class AddressCommentsConfig:
     enabled: bool = True
     trusted_commenters: str | list[str] = "*"
+    push_every_commits: int = 0
+    push_every_minutes: int = 60
+    push_wait_for_ci: bool = False
+    push_on_cancel: bool = False
 
 
 @dataclass
@@ -295,10 +299,15 @@ def _parse_strict_section(
     bool_keys: tuple[str, ...],
     int_keys: tuple[str, ...],
     defaults: object,
+    min_value: int = 1,
+    extra_keys: tuple[str, ...] = (),
 ) -> dict:
-    """Validate a section that rejects unknown keys and non-positive integers."""
+    """Validate a section that rejects unknown keys and integers below ``min_value``.
+
+    ``extra_keys`` are accepted as known but are not validated here (the caller parses them).
+    """
     for key in section:
-        if key not in (*bool_keys, *int_keys):
+        if key not in (*bool_keys, *int_keys, *extra_keys):
             raise ConfigError(f"{name}.{key} is not a recognized key")  # noqa: TRY003
     values: dict = {}
     for key in bool_keys:
@@ -309,8 +318,9 @@ def _parse_strict_section(
     for key in int_keys:
         value = section.get(key, getattr(defaults, key))
         # bool is an int subclass; reject it explicitly.
-        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-            raise ConfigError(f"{name}.{key} must be a positive integer, got {value!r}")  # noqa: TRY003
+        if isinstance(value, bool) or not isinstance(value, int) or value < min_value:
+            kind = "positive" if min_value >= 1 else "non-negative"
+            raise ConfigError(f"{name}.{key} must be a {kind} integer, got {value!r}")  # noqa: TRY003
         values[key] = value
     return values
 
@@ -440,8 +450,16 @@ def _parse_address_comments(ac: dict) -> AddressCommentsConfig:
     else:
         trusted_commenters = list(raw_tc)
     return AddressCommentsConfig(
-        enabled=ac.get("enabled", True),
         trusted_commenters=trusted_commenters,
+        **_parse_strict_section(
+            "address_comments",
+            ac,
+            bool_keys=("enabled", "push_wait_for_ci", "push_on_cancel"),
+            int_keys=("push_every_commits", "push_every_minutes"),
+            defaults=AddressCommentsConfig(),
+            min_value=0,
+            extra_keys=("trusted_commenters",),
+        ),
     )
 
 

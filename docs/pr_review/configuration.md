@@ -144,6 +144,18 @@ Risks of `focused_review.enabled`:
 |---|---|---|---|
 | `enabled` | boolean | `true` | Turns the `address-comments` command on. Set to `false` to disable this push-capable runner. |
 | `trusted_commenters` | `"*"` or list of strings | `"*"` | Restricts which comment authors `address-comments` will act on at all. `"*"` (default) considers everyone. |
+| `push_every_commits` | integer (>= 0) | `0` | Push after every N commits made in one PR pass. `0` turns the commit counter off. |
+| `push_every_minutes` | integer (>= 0) | `60` | Push when at least N minutes have passed since the pass started or the last push and at least one commit is ahead. `0` turns the timer off. |
+| `push_wait_for_ci` | boolean | `false` | Defer cadence pushes while CI is running. |
+| `push_on_cancel` | boolean | `false` | Push local commits when the run is cancelled. |
+
+The `[address_comments]` table rejects unknown keys: a typo or stale key now fails config load with
+`address_comments.<key> is not a recognized key`. `enabled`, `push_wait_for_ci` and `push_on_cancel` must be booleans,
+and `push_every_commits` and `push_every_minutes` must be non-negative integers (booleans and strings are rejected).
+
+Default change: with `push_every_minutes = 60`, a pass that runs longer than 60 minutes now pushes during the loop
+instead of only at the end. Set `push_every_commits = 0` and `push_every_minutes = 0` to restore the old one-push-per-pass
+behavior.
 
 An inline comment thread carrying a `focused-review`-bot reply (marked
 `[focused-review-bot]`) is addressed without any reaction or other human
@@ -390,6 +402,10 @@ enabled = false
 [address_comments]
 # enabled = true
 # trusted_commenters = "*"
+# push_every_commits = 0
+# push_every_minutes = 60
+# push_wait_for_ci = false
+# push_on_cancel = false
 
 [auto_approve]
 # enabled = false

@@ -123,6 +123,10 @@ async def _run_locked(config: HarnessConfig) -> None:
         plugin_prefix=plugin_prefix,
         repo_slug=config.repo_slug,
         vibe_types_repo=config.vibe_types_repo,
+        push_every_commits=config.address_comments.push_every_commits,
+        push_every_minutes=config.address_comments.push_every_minutes,
+        push_wait_for_ci=config.address_comments.push_wait_for_ci,
+        push_on_cancel=config.address_comments.push_on_cancel,
     )
     # Prune against *all* open PRs (not the author/assignee-filtered list), and skip on fetch failure,
     # so a PR that temporarily drops out of `prs` doesn't lose its replied keys.
@@ -177,6 +181,10 @@ class _ProcessPrContext:
     plugin_prefix: str | None = None
     repo_slug: str | None = None
     vibe_types_repo: Path | None = None
+    push_every_commits: int = 0
+    push_every_minutes: int = 60
+    push_wait_for_ci: bool = False
+    push_on_cancel: bool = False
     # Snapshots the pending-feedback gate already read, by PR number, so selection does not read reactions again.
     signal_snapshots: dict[int, "_SignalSnapshot"] = field(default_factory=dict)
 
