@@ -315,22 +315,43 @@ class _CadenceDue:
     ahead: int
 
 
-async def _measure_ahead(branch: str, ctx: _ProcessPrContext) -> int | None:
-    """Commits in `git log origin/<branch>..HEAD` (the measure `_push_branch` uses); None if the git call fails."""
+async def _ahead_commits(branch: str, wdir: str, env: dict, *, swallow_errors: bool = False) -> tuple[str, bool] | None:
+    """The `git log --oneline origin/<branch>..HEAD` result, shared by `_push_branch` and `_measure_ahead`:
+    the decoded stdout (commits ahead of origin, empty when nothing is ahead) and whether the git log failed
+    (`git log` itself failed, so the ahead state is unknown). Never returns None unless `swallow_errors`:
+    a call that raises only returns None there, so the cadence check cannot abort the pass (cancellation
+    is not an Exception and still propagates)."""
     try:
         result = await run_cmd(
             ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
-            cwd=ctx.wdir,
-            env=ctx.env,
+            cwd=wdir,
+            env=env,
             timeout=TIMEOUT_GIT,
             check=False,
         )
-    except Exception:  # a cadence measurement must never abort the pass (cancellation is not an Exception)
+    except Exception:
+        if not swallow_errors:
+            raise
         logger.debug("git log for the push-cadence check could not run; treating as not due", exc_info=True)
         return None
     if result.returncode != 0:
+        return "", True
+    return result.stdout.decode("utf-8", errors="replace"), False
+
+
+def _ahead_count(commits: str) -> int:
+    return len(commits.strip().splitlines())
+
+
+async def _measure_ahead(branch: str, ctx: _ProcessPrContext) -> int | None:
+    """Commits ahead of `origin/<branch>` (the measure `_push_branch` uses); None if the git call fails."""
+    measured = await _ahead_commits(branch, ctx.wdir, ctx.env, swallow_errors=True)
+    if measured is None:
         return None
-    return len(result.stdout.decode("utf-8", errors="replace").strip().splitlines())
+    commits, log_failed = measured
+    if log_failed:
+        return None
+    return _ahead_count(commits)
 
 
 def _cadence_enabled(ctx: _ProcessPrContext) -> bool:
@@ -941,25 +962,21 @@ async def _push_branch(number: int, branch: str, wdir: str, env: dict, comment_c
     shows nothing ahead; if that `git log` fails the push is still attempted. Returns True
     for skip and success, False for a failed push (one attempt, no retry). `comment_count`
     is only used for the "pushed" log line."""
-    log_result = await run_cmd(
-        ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
-        cwd=wdir,
-        env=env,
-        timeout=TIMEOUT_GIT,
-        check=False,
-    )
+    measured = await _ahead_commits(branch, wdir, env)
     commit_count = 0
-    if log_result.returncode == 0:
-        commits = log_result.stdout.decode("utf-8", errors="replace").strip()
-        if not commits:
-            return True
-        commit_count = len(commits.splitlines())
-        logger.info(
-            "PR #%d: about to push branch %s; commits ahead of origin:\n%s",
-            number,
-            branch,
-            commits,
-        )
+    commits = ""
+    if measured is not None:
+        commits, log_failed = measured
+        if not log_failed:
+            commit_count = _ahead_count(commits)
+            if not commits.strip():
+                return True  # git log says nothing is ahead: skip the push
+            logger.info(
+                "PR #%d: about to push branch %s; commits ahead of origin:\n%s",
+                number,
+                branch,
+                commits,
+            )
     push_result = await run_cmd(
         ["git", "push", "origin", branch],
         cwd=wdir,
