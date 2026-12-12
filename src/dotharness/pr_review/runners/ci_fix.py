@@ -796,9 +796,7 @@ async def _leftover_conflict_markers(wdir: str, env: dict) -> list[str]:
     return changed
 
 
-async def _lookup_step(
-    check: Check, host: CodeHost, repo: RepositoryRef, wdir: str, env: dict
-) -> tuple[_Step | None, str]:
+async def _lookup_step(check: Check, host: CodeHost, repo: RepositoryRef, wdir: str) -> tuple[_Step | None, str]:
     """The runnable step of a failing check in the checked-out tree, or None and why it was not found."""
     try:
         log = await _read_failed_log(host, repo, check)
@@ -824,7 +822,7 @@ async def _verify_rebased(
     """
     first_reason = ""
     for index, check in enumerate(candidates):
-        step, reason = await _lookup_step(check, host, repo, wdir, env)
+        step, reason = await _lookup_step(check, host, repo, wdir)
         if step is None:
             if index == 0:
                 first_reason = reason
