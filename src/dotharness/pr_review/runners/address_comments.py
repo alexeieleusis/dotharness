@@ -84,7 +84,7 @@ async def run(config: HarnessConfig) -> None:
             prev_handler = signal.getsignal(signal.SIGTERM)
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
             installed = True
-        except (NotImplementedError, RuntimeError, ValueError):
+        except (RuntimeError, ValueError):
             pass
     try:
         with acquire_lock(config.lock_key):
