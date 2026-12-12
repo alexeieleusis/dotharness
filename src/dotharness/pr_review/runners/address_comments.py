@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import secrets
+import signal
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -72,8 +73,23 @@ MAX_ROUNDS_PER_ROCKET = 10
 
 
 async def run(config: HarnessConfig) -> None:
-    with acquire_lock(config.lock_key):
-        await _run_locked(config)
+    # SIGTERM becomes asyncio cancellation of this task, like Ctrl-C; what cancellation does is up to
+    # `push_on_cancel` (see `_process_single_pr`). No-op where the loop cannot install signal handlers.
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    installed = False
+    if task is not None:
+        try:
+            loop.add_signal_handler(signal.SIGTERM, task.cancel)
+            installed = True
+        except NotImplementedError:
+            pass
+    try:
+        with acquire_lock(config.lock_key):
+            await _run_locked(config)
+    finally:
+        if installed:
+            loop.remove_signal_handler(signal.SIGTERM)
 
 
 async def _run_locked(config: HarnessConfig) -> None:
@@ -241,12 +257,20 @@ async def _address_pending_comments(number: int, branch: str, ctx: _ProcessPrCon
     logger.info("PR #%d: found %d comment(s) to address", number, len(comments))
     head_sha = await get_head_sha(ctx.wdir, ctx.env)
     progress = _LoopProgress()
-    # Push policy, in one place: a cancelled run never pushes (the shielded git_restore in _process_single_pr
-    # preserves local commits under a recovery ref); a run whose history was rewritten never pushes either;
-    # any other outcome, including an unexpected error mid-loop, pushes whatever was committed so far.
+    # Push policy, in one place: a cancelled run pushes only when `push_on_cancel` is set (otherwise the shielded
+    # git_restore in _process_single_pr preserves local commits under a recovery ref); a run whose history was
+    # rewritten never pushes; any other outcome, including an unexpected error mid-loop, pushes whatever was
+    # committed so far. The cancel push and the final push are never deferred for CI.
     try:
         await _address_comments_loop(comments, number, branch, ctx, signals, head_sha, progress)
     except asyncio.CancelledError:
+        if ctx.push_on_cancel and not progress.rewritten:
+            # Plain (not shielded): bounded by TIMEOUT_GIT per git call; a second cancel aborts it. A failure
+            # must never suppress the CancelledError.
+            try:
+                await _push_branch(number, branch, ctx.wdir, ctx.env, comment_count=progress.addressed)
+            except Exception as ex:
+                logger.warning("PR #%d: push on cancel failed (%s)", number, type(ex).__name__)
         raise
     except BaseException:
         await _push_branch(number, branch, ctx.wdir, ctx.env, comment_count=progress.addressed)

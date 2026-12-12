@@ -87,7 +87,9 @@ def _state(*unresolved, minimized=()):
     return ThreadState(frozenset(str(x) for x in unresolved), frozenset(str(x) for x in minimized))
 
 
-def _cfg(tmp_path, *, enabled=True, push_every_commits=0, push_every_minutes=60, push_wait_for_ci=False):
+def _cfg(
+    tmp_path, *, enabled=True, push_every_commits=0, push_every_minutes=60, push_wait_for_ci=False, push_on_cancel=False
+):
     from dotharness.pr_review.config import (
         AddressCommentsConfig,
         HarnessConfig,
@@ -107,6 +109,7 @@ def _cfg(tmp_path, *, enabled=True, push_every_commits=0, push_every_minutes=60,
             push_every_commits=push_every_commits,
             push_every_minutes=push_every_minutes,
             push_wait_for_ci=push_wait_for_ci,
+            push_on_cancel=push_on_cancel,
         ),
     )
 
@@ -544,7 +547,9 @@ async def test_stops_processing_comments_after_history_rewrite(tmp_xdg, tmp_path
     mock_restore.assert_called()
 
 
-async def _run_loop_with(tmp_path, *, backend_side_effect, run_cmd_fake, comments=None, **cfg_kwargs):
+async def _run_loop_with(
+    tmp_path, *, backend_side_effect, run_cmd_fake, comments=None, restore_side_effect=None, **cfg_kwargs
+):
     """Run `_run_locked` over one PR; returns (mock_run, exception raised or None)."""
     cfg = _cfg(tmp_path, **cfg_kwargs)
     (tmp_path / "k" / "pr-review").mkdir(parents=True)
@@ -560,7 +565,7 @@ async def _run_loop_with(tmp_path, *, backend_side_effect, run_cmd_fake, comment
         patch("dotharness.pr_review.runners.address_comments.fetch_pr_comments", return_value=comments),
         patch("dotharness.pr_review.runners.address_comments.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
-        patch("dotharness.pr_review.runners.address_comments.git_restore"),
+        patch("dotharness.pr_review.runners.address_comments.git_restore", side_effect=restore_side_effect),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
         patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
@@ -642,6 +647,128 @@ async def test_cancellation_in_loop_runs_no_push(tmp_xdg, tmp_path):
         mock_run, raised = await _run_loop_with(tmp_path, backend_side_effect=None, run_cmd_fake=_ahead_run_cmd())
     assert isinstance(raised, asyncio.CancelledError)
     assert _push_calls(mock_run) == []
+
+
+async def _cancelled_run(tmp_path, run_cmd_fake, *, push_on_cancel=True, rewritten=False, restore=None):
+    """Run one PR whose comment loop is cancelled; returns (mock_run, exception raised)."""
+
+    async def fake_loop(comments, number, branch, ctx, signals, head_sha, progress):
+        progress.rewritten = rewritten
+        raise asyncio.CancelledError
+
+    with patch("dotharness.pr_review.runners.address_comments._address_comments_loop", side_effect=fake_loop):
+        return await _run_loop_with(
+            tmp_path,
+            backend_side_effect=None,
+            run_cmd_fake=run_cmd_fake,
+            restore_side_effect=restore,
+            push_on_cancel=push_on_cancel,
+        )
+
+
+async def test_cancel_push_on_pushes_then_reraises(tmp_xdg, tmp_path):
+    mock_run, raised = await _cancelled_run(tmp_path, _ahead_run_cmd())
+    assert isinstance(raised, asyncio.CancelledError)
+    assert len(_push_calls(mock_run)) == 1
+    assert _push_calls(mock_run)[0].args[0][-2:] == ["origin", "my-branch"]
+
+
+async def test_cancel_push_off_makes_no_push(tmp_xdg, tmp_path):
+    mock_run, raised = await _cancelled_run(tmp_path, _ahead_run_cmd(), push_on_cancel=False)
+    assert isinstance(raised, asyncio.CancelledError)
+    assert _push_calls(mock_run) == []
+
+
+async def test_cancel_push_happens_before_git_restore(tmp_xdg, tmp_path):
+    events = []
+
+    async def fake_restore(*args, **kwargs):
+        events.append("restore")
+
+    ahead = _ahead_run_cmd()
+
+    def rec(cmd, **kwargs):
+        if "push" in cmd:
+            events.append("push")
+        return ahead(cmd, **kwargs)
+
+    _, raised = await _cancelled_run(tmp_path, rec, restore=fake_restore)
+    assert isinstance(raised, asyncio.CancelledError)
+    assert events[:2] == ["push", "restore"]  # the later restore is the run-level one
+
+
+async def test_cancel_push_failure_nonzero_rc_warns_and_still_cancels(tmp_xdg, tmp_path, caplog):
+    with caplog.at_level("WARNING"):
+        mock_run, raised = await _cancelled_run(tmp_path, _ahead_run_cmd(push_rc=1))
+    assert isinstance(raised, asyncio.CancelledError)
+    assert len(_push_calls(mock_run)) == 1
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+
+
+async def test_cancel_push_failure_exception_warns_and_still_cancels(tmp_xdg, tmp_path, caplog):
+    ahead = _ahead_run_cmd()
+
+    def boom(cmd, **kwargs):
+        if "push" in cmd:
+            msg = "boom"
+            raise RuntimeError(msg)
+        return ahead(cmd, **kwargs)
+
+    with caplog.at_level("WARNING"):
+        _, raised = await _cancelled_run(tmp_path, boom)
+    assert isinstance(raised, asyncio.CancelledError)
+    assert "push on cancel failed (RuntimeError)" in caplog.text
+
+
+async def test_no_cancel_push_after_rewrite(tmp_xdg, tmp_path):
+    mock_run, raised = await _cancelled_run(tmp_path, _ahead_run_cmd(), rewritten=True)
+    assert isinstance(raised, asyncio.CancelledError)
+    assert _push_calls(mock_run) == []
+
+
+async def test_run_installs_and_removes_sigterm_handler_and_releases_lock(tmp_xdg):
+    import signal
+
+    seen = {}
+
+    async def fake_locked(config):
+        seen["locked"] = True
+        raise asyncio.CancelledError
+
+    loop = asyncio.get_running_loop()
+    cfg = MagicMock(lock_key="cancel-test")
+    with (
+        patch.object(address_comments, "_run_locked", side_effect=fake_locked),
+        patch.object(loop, "add_signal_handler") as add,
+        patch.object(loop, "remove_signal_handler") as rem,
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await address_comments.run(cfg)
+    add.assert_called_once()
+    assert add.call_args.args[0] == signal.SIGTERM
+    rem.assert_called_once_with(signal.SIGTERM)
+    # lock released on cancellation: acquiring again succeeds
+    from dotharness.lock import acquire_lock
+
+    with acquire_lock("cancel-test"):
+        pass
+
+
+async def test_run_without_signal_handler_support_is_noop(tmp_xdg):
+    loop = asyncio.get_running_loop()
+    ran = []
+
+    async def fake_locked(config):
+        ran.append(1)
+
+    with (
+        patch.object(address_comments, "_run_locked", side_effect=fake_locked),
+        patch.object(loop, "add_signal_handler", side_effect=NotImplementedError),
+        patch.object(loop, "remove_signal_handler") as rem,
+    ):
+        await address_comments.run(MagicMock(lock_key="cancel-test2"))
+    assert ran == [1]
+    rem.assert_not_called()
 
 
 async def test_no_commit_made_means_no_git_push_at_loop_level(tmp_xdg, tmp_path):
