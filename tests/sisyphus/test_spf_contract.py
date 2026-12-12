@@ -14,12 +14,16 @@ from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from dotharness.sisyphus import cli, plan, prbody
 from dotharness.sisyphus.config import AgentConfig
 from dotharness.sisyphus.orchestrator import run_item
+from dotharness.spec_prism_flow import prose_review
+from dotharness.spec_prism_flow.config import load_config
+from dotharness.subprocess_runner import RunResult
 from tests.sisyphus.conftest import forbidden_imports
 from tests.sisyphus.test_orchestrator import TODAY, World
 
@@ -141,3 +145,59 @@ async def test_plan_and_build_use_own_phase_keys_and_per_item_config_has_no_back
         assert "backend" not in _all_keys(written)
         assert written["plan"]["workspace_dir"].startswith(str(tmp_path / "ws"))
         assert written["plan"]["phase_dir"] == str(world.phases)
+
+
+async def test_per_item_config_keeps_prose_review_backend_independent_of_sisyphus_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = World(tmp_path)
+    (world.repo / ".spec-prism-flow.toml").write_text(
+        '[plan]\nworkspace_dir = "x"\n\n[prose_review]\nenabled = true\nbackend = "opencode"\n'
+    )
+    made: list[tuple[str, str, str | None]] = []  # (phase, backend, model) per runner built
+
+    def fake_make(backend: str, cwd: Path, *, phase: str | None = None, model: str | None = None, **_kw: Any) -> Any:
+        made.append((str(phase), backend, model))
+        return world.agent
+
+    monkeypatch.setattr(cli, "make_agent_runner", fake_make)
+    config = replace(world.config(), agent=AgentConfig(backend="claude"))
+
+    async def single(_prompt: str) -> None:
+        pytest.fail("the single runner must not be used when a factory is present")
+
+    result = await run_item(
+        world.item,
+        config,
+        world.options(),
+        agent_runner=single,
+        runner_factory=cli._make_runner_factory(config, world.repo),
+        fetch_ticket=world.fetch_ticket,
+        subprocess_runner=world.shell,
+        pr_client=world,
+        label_remover=world,
+        clock=world.clock,
+        today=TODAY,
+    )
+    assert result is not None
+    per_item = next((tmp_path / "ws").rglob(".spec-prism-flow.toml"))
+    written = tomllib.loads(per_item.read_text())
+    assert written["prose_review"]["backend"] == "opencode"  # (a)
+    assert written["prose_review"]["enabled"] is True
+    cfg = load_config(per_item)  # (b)
+    assert cfg.prose_review.backend == "opencode"
+
+    launch = AsyncMock(return_value=RunResult(returncode=0, stdout="", stderr=""))  # (c)
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("# skill\n")
+    target = tmp_path / "requirements.md"
+    target.write_text("content")
+    monkeypatch.setattr(prose_review, "launch", launch)
+    monkeypatch.setattr(prose_review, "git_toplevel", AsyncMock(return_value=tmp_path))
+    monkeypatch.setattr(prose_review, "_skill_path", lambda: skill)
+    await prose_review.review_document(cfg.prose_review, target)
+    launch.assert_called_once()
+    assert launch.call_args.args[0] == "opencode"
+
+    assert made
+    assert {backend for _phase, backend, _model in made} == {"claude"}  # (d)
