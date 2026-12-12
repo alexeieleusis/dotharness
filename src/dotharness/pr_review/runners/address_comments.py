@@ -60,19 +60,6 @@ logger = logging.getLogger(__name__)
 # Kept under the old private name: existing tests patch address_comments._is_ancestor.
 _is_ancestor = is_ancestor
 
-GRAPHQL_QUERY = """
-query($owner:String!,$repo:String!,$number:Int!,$cursor:String){
-  repository(owner:$owner,name:$repo){
-    pullRequest(number:$number){
-      reviewThreads(first:100,after:$cursor){
-        pageInfo{endCursor hasNextPage}
-        nodes{isResolved}
-      }
-    }
-  }
-}
-""".strip()
-
 # Comment types with no reply linkage in the GitHub API: a reply is just a new issue comment,
 # so "already answered" can only be known from our own persisted record (see dotharness.pr_review.state).
 _NON_THREADED_TYPES = ("issue", "review")
