@@ -715,30 +715,16 @@ async def _resolve_stopped_rebase(
     base_ref = f"origin/{pr.base_reference}"
     backend = await _new_backend(config, host, repo)
     opencode_dir = str(config.repo.opencode_dir) if config.repo.opencode_dir else None
-    continue_env = {**env, "GIT_EDITOR": "true"}  # --continue must not open an editor for the commit message
     stopped = 0
-    recorded = False
     while True:
         stopped += 1
         files = await _git_paths(wdir, env, ["diff", "--name-only", "--diff-filter=U"])
-        try:
-            await backend.run(
-                _build_rebase_instructions(rebase_prompt, base_ref, stopped_sha, files),
-                cwd=wdir,
-                opencode_dir=opencode_dir,
-                context=f"PR #{number} ci-fix rebase",
-            )
-        except BaseException as exc:
-            if not recorded:
-                _record_attempt(config.repo_slug, number)
-            if not isinstance(exc, Exception):
-                raise  # cancellation: git_restore aborts the stopped rebase
-            await git_abort_rebase(wdir, env)
-            _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, f"backend failed: {exc}")
+        instructions = _build_rebase_instructions(rebase_prompt, base_ref, stopped_sha, files)
+        context = f"PR #{number} ci-fix rebase"
+        if not await _run_rebase_backend(
+            backend, config, number, wdir, env, instructions, opencode_dir, context, first=stopped == 1
+        ):
             return None
-        if not recorded:
-            _record_attempt(config.repo_slug, number)
-            recorded = True
         leftover = await _leftover_conflict_markers(wdir, env)
         if leftover:
             await git_abort_rebase(wdir, env)
@@ -749,19 +735,61 @@ async def _resolve_stopped_rebase(
                 f"conflict markers left in: {', '.join(leftover[:10])}",
             )
             return None
-        result = await run_cmd(
-            ["git", "rebase", "--continue"], cwd=wdir, env=continue_env, timeout=TIMEOUT_GIT, check=False
-        )
-        if result.returncode == 0:
+        finished, next_sha = await _continue_rebase(number, wdir, env, stopped_sha)
+        if finished:
             return stopped
-        next_sha = await _rebase_head(wdir, env)
-        if next_sha is None or next_sha == stopped_sha:
-            await git_abort_rebase(wdir, env)
-            reason = _text(result.stderr).strip().splitlines()
-            detail = "git rebase --continue did not advance" + (f": {reason[-1][:200]}" if reason else "")
-            _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, detail)
+        if next_sha is None:
             return None
         stopped_sha = next_sha
+
+
+async def _run_rebase_backend(
+    backend: Backend,
+    config: HarnessConfig,
+    number: int,
+    wdir: str,
+    env: dict,
+    instructions: str,
+    opencode_dir: str | None,
+    context: str,
+    *,
+    first: bool,
+) -> bool:
+    """One backend run on a stopped commit; False means it failed and the rebase was aborted (digest written).
+
+    The attempt is recorded once, on the first run, whether it succeeds or raises.
+    """
+    try:
+        await backend.run(instructions, cwd=wdir, opencode_dir=opencode_dir, context=context)
+    except BaseException as exc:
+        if first:
+            _record_attempt(config.repo_slug, number)
+        if not isinstance(exc, Exception):
+            raise  # cancellation: git_restore aborts the stopped rebase
+        await git_abort_rebase(wdir, env)
+        _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, f"backend failed: {exc}")
+        return False
+    if first:
+        _record_attempt(config.repo_slug, number)
+    return True
+
+
+async def _continue_rebase(number: int, wdir: str, env: dict, stopped_sha: str) -> tuple[bool, str | None]:
+    """``git rebase --continue``; returns (finished, next stopped sha). (False, None) means it gave up and aborted."""
+    continue_env = {**env, "GIT_EDITOR": "true"}  # --continue must not open an editor for the commit message
+    result = await run_cmd(
+        ["git", "rebase", "--continue"], cwd=wdir, env=continue_env, timeout=TIMEOUT_GIT, check=False
+    )
+    if result.returncode == 0:
+        return True, None
+    next_sha = await _rebase_head(wdir, env)
+    if next_sha is None or next_sha == stopped_sha:
+        await git_abort_rebase(wdir, env)
+        reason = _text(result.stderr).strip().splitlines()
+        detail = "git rebase --continue did not advance" + (f": {reason[-1][:200]}" if reason else "")
+        _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, detail)
+        return False, None
+    return False, next_sha
 
 
 # A real conflict marker: ``<<<<<<<`` / ``>>>>>>>`` at line start (alone or followed by a label). A bare ``=======`` is
