@@ -74,6 +74,8 @@ from dotharness.pr_review.runners.self_review import build_design_pass_prompt, r
 
 logger = logging.getLogger(__name__)
 
+_PR_ERROR_LOG = "PR #%d: error"
+
 
 class ReviewRequestedError(RuntimeError):
     """The cycle skipped at least one PR because of a git failure (exit status 1)."""
@@ -136,7 +138,7 @@ async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
             if not isinstance(exc, IdentifiedGitFailure):
                 break
         except Exception:
-            logger.exception("PR #%d: error", pr_number)
+            logger.exception(_PR_ERROR_LOG, pr_number)
     return failed
 
 
@@ -320,7 +322,7 @@ async def _process_pr(
     except FatalGitError as exc:
         await reraise_git_failure_if_clean(exc, wdir, env, original_sha)
     except Exception:
-        logger.exception("PR #%d: error", pr_number)
+        logger.exception(_PR_ERROR_LOG, pr_number)
     finally:
         await git_restore(original_sha, pr.head_reference, wdir, env)
 
@@ -396,7 +398,7 @@ async def _run_isolated_passes(
     except FatalGitError:
         raise
     except Exception:
-        logger.exception("PR #%d: error", pr_number)
+        logger.exception(_PR_ERROR_LOG, pr_number)
     if config.convention_docs.enabled:
         try:
             await _run_conventions_review(
