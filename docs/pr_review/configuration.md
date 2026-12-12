@@ -150,8 +150,11 @@ Risks of `focused_review.enabled`:
 | `push_on_cancel` | boolean | `false` | Push local commits when the run is cancelled. |
 
 The `[address_comments]` table rejects unknown keys: a typo or stale key now fails config load with
-`address_comments.<key> is not a recognized key`. `enabled`, `push_wait_for_ci` and `push_on_cancel` must be booleans,
-and `push_every_commits` and `push_every_minutes` must be non-negative integers (booleans and strings are rejected).
+`address_comments.<key> is not a recognized key`. This is intentional, and it changes behavior for existing
+configs: before this change the table ignored unknown keys and did not type-check `enabled`, so a config with a
+stale or mistyped key now fails at load. Fix the config by removing the unknown key (or renaming it to a
+documented one). `enabled`, `push_wait_for_ci` and `push_on_cancel` must be booleans, and `push_every_commits`
+and `push_every_minutes` must be non-negative integers (booleans and strings are rejected).
 
 Default change: with `push_every_minutes = 60`, a pass that runs longer than 60 minutes now pushes during the loop
 instead of only at the end. Set `push_every_commits = 0` and `push_every_minutes = 0` to restore the old one-push-per-pass
