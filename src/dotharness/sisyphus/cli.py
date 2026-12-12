@@ -58,7 +58,13 @@ from dotharness.sisyphus.cli_rules import (  # noqa: F401  (BASE_SOURCE_* stay i
     _summarise,
     _token_config_error,
 )
-from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
+from dotharness.sisyphus.cli_status_rules import _auto_resume_how, _format_need_lines
+from dotharness.sisyphus.config import (
+    ConfigError,
+    SisyphusConfig,
+    WorkItemSource,
+    load_config,
+)
 from dotharness.sisyphus.config import uses_host_items as _uses_host_items
 from dotharness.sisyphus.digest import (
     DigestReport,
@@ -111,7 +117,7 @@ from dotharness.sisyphus.resume import (
 )
 from dotharness.sisyphus.runrecord import STAGE_IN_PROGRESS, RunRecord, record_path
 from dotharness.sisyphus.settled import is_settled
-from dotharness.sisyphus.stages import INTAKE_STAGE
+from dotharness.sisyphus.stages import INTAKE_STAGE, STAGE_ORDER
 from dotharness.sisyphus.stoprecord import (
     CLEARS_BY,
     StopRecord,
@@ -220,9 +226,15 @@ class Services:
     present_launcher: Launcher = launch
     # Fetches a host-backed work item's rendered ticket text for intake; `None` for linear/file trackers and no code host.
     fetch_ticket: HostTicketFetcher | None = None
+    # Per-phase runner factory: phase name -> runner. When set it serves every agent phase; when `None` the single
+    # `agent_runner` does (injected single runners in tests keep meaning "used for every phase").
+    runner_factory: RunnerFactory | None = None
 
 
 ServicesFactory = Callable[[SisyphusConfig], Services]
+
+
+RunnerFactory = Callable[[str], AgentRunner]
 
 
 async def _no_backend(_prompt: str) -> None:
@@ -267,6 +279,28 @@ def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
     return _no_backend
 
 
+def _make_runner_factory(config: SisyphusConfig, repo_dir: Path) -> RunnerFactory:
+    """Runner factory: resolves a phase with ``resolve_phase`` and builds that phase's runner (no fallback, D-4).
+
+    ``[agent] backend`` stays required: when it is unset and the phase names no backend of its own, the runner raises
+    the same ``[agent] backend is not set`` error as ``_make_runner``.
+    """
+
+    def factory(phase: str) -> AgentRunner:
+        resolution = config.agent.resolve(phase)
+        if resolution is None:
+            return _no_backend
+        return make_agent_runner(
+            resolution.backend.value,
+            repo_dir,
+            timeout_minutes=config.limits.max_run_minutes,
+            phase=phase,
+            model=resolution.model,
+        )
+
+    return factory
+
+
 def _non_host_tracker(work_item: WorkItemSource | None) -> TrackerClient | None:
     """The Linear or file tracker for ``work_item``, or ``None`` when the items are host-backed (or unconfigured)."""
     if work_item is not None and work_item.kind == "linear":
@@ -281,7 +315,11 @@ def _host_free_services(config: SisyphusConfig, repo_dir: Path) -> Services:
     tracker = _non_host_tracker(config.source.work_item)
     if tracker is None:  # config load rejects this combination; guard against hand-built configs
         raise ConfigError('[project] code_host = false needs [source.work_item] kind = "linear" or "file"')
-    return Services(tracker=tracker, agent_runner=_make_runner(config, repo_dir))
+    return Services(
+        tracker=tracker,
+        agent_runner=_make_runner(config, repo_dir),
+        runner_factory=_make_runner_factory(config, repo_dir),
+    )
 
 
 def default_services(config: SisyphusConfig) -> Services:
@@ -314,6 +352,7 @@ def default_services(config: SisyphusConfig) -> Services:
         lookup=HostPullRequestLookup(repo),
         pr_client=HostPullRequestClient(repo),
         agent_runner=runner,
+        runner_factory=_make_runner_factory(config, repo_dir),
         repo_info=repo_info,
         pr_state=pr_state,
         label_remover=label_remover,
@@ -503,6 +542,7 @@ async def _run_one(
             config,
             options,
             agent_runner=services.agent_runner,
+            runner_factory=services.runner_factory,
             subprocess_runner=services.subprocess_runner,
             pr_client=services.pr_client,
             label_remover=services.label_remover,
@@ -571,9 +611,12 @@ async def _present_step(config: SisyphusConfig, services: Services, state: _RunS
     records = _stopped_records(state)
     if not records:
         return
+    # an unset tool-level backend stays unset (present_stops then reports it) unless the phase names its own
+    resolution = config.agent.resolve("presentation")
     result = await present_stops(
         records,
-        backend=config.agent.backend,
+        backend=None if resolution is None else resolution.backend.value,
+        model=None if resolution is None else resolution.model,
         launcher=services.present_launcher,
         timeout_minutes=config.limits.presentation_timeout_minutes,
     )
@@ -583,7 +626,8 @@ async def _present_step(config: SisyphusConfig, services: Services, state: _RunS
             write_stop_text(paths[item], text)
         except OSError as exc:
             typer.echo(f"warning: cannot write stop text for {item}: {exc}", err=True)
-    line = _present_failure(result)
+    # a failed call already printed its own stderr line in present_stops; only a guard rejection is reported here
+    line = None if result.failure else _present_failure(result)
     if line:
         typer.echo(line, err=True)
 
@@ -718,12 +762,11 @@ def intake_command(ctx: typer.Context, work_item_ref: RefArgument, config_path: 
     if not config.agent.backend and factory is None:
         fail("config error: [agent] backend is not set")
     try:
+        intake_runner = services.runner_factory(INTAKE_STAGE) if services.runner_factory else services.agent_runner
         with clone_lock(config.project.repo_dir, services.lock_dir):
             record = RunRecord.open(Path(config.project.workspace_dir).expanduser(), work_item_ref)
             result = asyncio.run(
-                run_intake(
-                    work_item_ref, config, services.agent_runner, record=record, fetch_ticket=services.fetch_ticket
-                )
+                run_intake(work_item_ref, config, intake_runner, record=record, fetch_ticket=services.fetch_ticket)
             )
     except LockHeld:
         return
@@ -950,20 +993,10 @@ def _need_lines(
     rec: RunRecord, stop: Any, need: NeedsYou, config: SisyphusConfig, config_path: str | Path
 ) -> list[str]:
     """Question, action, resume command and auto-resume mode for an item that is waiting on someone."""
-    lines = [f"  question: {need.question}"]
-    lines.extend(indent_block(need.text, 4))
-    if need.action:
-        lines.append(f"  action: {need.action}")
-    lines.append(f"  resume: {need.resume or _resume_command(config_path, rec.item)}")
-    how = "explicit"
-    if rec.checkpoint is not None:
-        how = stop.clears_by if stop else CLEARS_BY.get(rec.checkpoint, "explicit")
-    done = ""
-    if how != "explicit":
-        is_cleared = cleared(rec, stop, config, datetime.now(UTC))
-        done = f" (cleared now: {'yes' if is_cleared else 'no'})"
-    lines.append(f"  auto-resume: {how}{done}")
-    return lines
+    how = _auto_resume_how(rec.checkpoint, stop)
+    is_cleared = how != "explicit" and cleared(rec, stop, config, datetime.now(UTC))
+    resume = need.resume or _resume_command(config_path, rec.item)
+    return _format_need_lines(need, resume, how, is_cleared)
 
 
 def _status_block(rec: RunRecord, awaiting: str, config: SisyphusConfig, config_path: str | Path) -> list[str]:
@@ -982,10 +1015,18 @@ def _status_block(rec: RunRecord, awaiting: str, config: SisyphusConfig, config_
         lines.insert(1, "  state: abandoned")
         lines.append(f"  abandoned_at: {stop.stopped_at}")
         lines.append(f"  re-enable: {stop.resume_command}")
+    lines.extend(f"  {text}" for _, text in sorted(rec.phases.items(), key=lambda kv: _phase_position(kv[0])))
     lines.extend(f"  {describe_reset(rec.item, e)}" for e in rec.resets)
     if need is not None:
         lines.extend(_need_lines(rec, stop, need, config, config_path))
     return lines
+
+
+def _phase_position(key: str) -> tuple[int, int]:
+    """Status order of a record phase key: ``STAGE_ORDER``, a ``<stage>_vibe_heal`` key right after its stage."""
+    parent = key.removesuffix("_vibe_heal")
+    index = STAGE_ORDER.index(parent) if parent in STAGE_ORDER else len(STAGE_ORDER)
+    return (index, int(parent != key))
 
 
 async def _pr_closed(rec: RunRecord, stop: Any, pr_state: Callable[[int], Awaitable[str]]) -> bool:

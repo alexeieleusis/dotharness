@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -7,12 +8,15 @@ import pytest
 from dotharness.sisyphus import config as config_mod
 from dotharness.sisyphus.config import (
     DEFAULT_CONFIG_FILE,
+    PHASES_SECTION,
+    AgentConfig,
     ConfigError,
     PreworkConfig,
     ProjectConfig,
     RefactorConfig,
     SisyphusConfig,
     load_config,
+    valid_phases,
 )
 
 MIN = "[project]\n"
@@ -685,3 +689,79 @@ def test_project_disclaimer_must_be_a_boolean(tmp_path: Path, value: str) -> Non
 def test_project_still_rejects_unknown_keys_and_lists_disclaimer(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match=r"unknown key 'bogus' in \[project\].*disclaimer"):
         load_config(write(tmp_path, "[project]\nbogus = 1\n"))
+
+
+def test_valid_phases_and_section() -> None:
+    assert valid_phases == (
+        "intake",
+        "plan",
+        "prework",
+        "build",
+        "refactor",
+        "presentation",
+        "prework_vibe_heal",
+        "refactor_vibe_heal",
+    )
+    assert PHASES_SECTION == "agent.phases"
+
+
+def test_no_phases_equals_default_agent(tmp_path: Path) -> None:
+    assert load_config(write(tmp_path, MIN)).agent == AgentConfig()
+    assert load_config(write(tmp_path, MIN + "[agent]\n")).agent == AgentConfig()
+    assert load_config(write(tmp_path, MIN + "[agent.phases]\n")).agent == AgentConfig()
+    assert AgentConfig(backend="claude").phases == {}
+
+
+def test_phases_load(tmp_path: Path) -> None:
+    text = MIN + (
+        '[agent]\nbackend = "claude"\n'
+        '[agent.phases.build]\nbackend = "opencode"\nmodel = "m1"\n'
+        '[agent.phases.plan]\nmodel = "m2"\n'
+        "[agent.phases.intake]\n"
+    )
+    agent = load_config(write(tmp_path, text)).agent
+    assert agent.phases == {"build": {"backend": "opencode", "model": "m1"}, "plan": {"model": "m2"}, "intake": {}}
+    with pytest.raises(TypeError):
+        agent.phases["x"] = {}  # ty: ignore[invalid-assignment]
+
+
+def test_phases_without_tool_backend_load(tmp_path: Path) -> None:
+    cfg = load_config(write(tmp_path, MIN + '[agent.phases.build]\nbackend = "opencode"\n'))
+    assert cfg.agent.backend is None
+    assert cfg.agent.phases["build"]["backend"] == "opencode"
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ("[agent.phases.bogus]\n", r"unknown phase 'bogus'.*intake.*refactor_vibe_heal"),
+        ('[agent.phases.build]\nbackend = "nope"\n', r"unknown backend 'nope'"),
+        ("[agent.phases]\nbuild = 3\n", r"\[agent\.phases\.build\].*expected a table"),
+        ("[agent.phases.build]\nfoo = 1\n", r"unknown setting\(s\) 'foo'"),
+        ('[agent.phases.build]\nmodel = ""\n', r"model must not be empty"),
+        ("[agent.phases.build]\nmodel = 3\n", r"model must be a non-empty string"),
+        ("[agent]\nphases = 3\n", r"\[agent\.phases\] must be a table"),
+    ],
+)
+def test_phases_bad_input(tmp_path: Path, body: str, match: str) -> None:
+    with pytest.raises(ConfigError, match=match):
+        load_config(write(tmp_path, MIN + body))
+
+
+def test_agent_still_rejects_unknown_keys(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"unknown key 'bogus' in \[agent\] \(allowed: backend, phases\)"):
+        load_config(write(tmp_path, MIN + "[agent]\nbogus = 1\n"))
+
+
+@pytest.mark.parametrize("key", ["prework_vibe_heal", "refactor_vibe_heal"])
+def test_model_on_vibe_heal_phase_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture, key: str) -> None:
+    with caplog.at_level(logging.WARNING, logger="dotharness.sisyphus.config"):
+        cfg = load_config(write(tmp_path, MIN + f'[agent.phases.{key}]\nmodel = "m"\n'))
+    assert cfg.agent.phases[key] == {"model": "m"}
+    assert any(key in r.getMessage() for r in caplog.records)
+
+
+def test_model_on_other_phase_does_not_warn_in_sisyphus(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="dotharness.sisyphus.config"):
+        load_config(write(tmp_path, MIN + '[agent.phases.build]\nmodel = "m"\n'))
+    assert not caplog.records

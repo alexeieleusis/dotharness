@@ -18,15 +18,17 @@ import shlex
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, Protocol, runtime_checkable
 
+from dotharness.backends.phases import format_phase
 from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
+from dotharness.sisyphus.build_complete_rules import missing_handoff_clause
 from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
 from dotharness.sisyphus.config import SisyphusConfig
 from dotharness.sisyphus.digest import (
@@ -37,6 +39,7 @@ from dotharness.sisyphus.digest import (
     needs_from_stop,
     write_digest,
 )
+from dotharness.sisyphus.gate_plan_rules import gate_plan
 from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
 from dotharness.sisyphus.hostticket import HostTicketFetcher
@@ -175,8 +178,6 @@ _STOP_CHECKPOINTS = {
 
 
 _UNTRACKED_FILES_ALL = "--untracked-files=all"
-
-_MAX_UNMATCHED_HANDOFFS = 20  # names listed in the C5 "not matched to any leaf" clause
 
 
 class OrchestratorError(Exception):
@@ -374,11 +375,6 @@ def read_gate_entries(path: Path) -> list[GateEntry] | None:
         raise OrchestratorError(str(exc)) from exc
 
 
-def _gate_applies(entry: GateEntry, repo_dir: Path, directory: Path) -> bool:
-    """An entry without ``packages`` applies everywhere; otherwise only to a listed directory (equality)."""
-    return entry.packages is None or any((repo_dir / pkg).resolve() == directory.resolve() for pkg in entry.packages)
-
-
 # --------------------------------------------------------------- the run
 
 
@@ -394,6 +390,7 @@ class _Run:
         clock: Callable[[], float],
         label_remover: LabelRemover | None = None,
         fetch_ticket: HostTicketFetcher | None = None,
+        runner_factory: Callable[[str], AgentRunner] | None = None,
     ) -> None:
         if not config.project.repo_dir:
             raise OrchestratorError("[project].repo_dir is not set")
@@ -405,6 +402,8 @@ class _Run:
         self.config = config
         self.opt = options
         self.agent = agent_runner
+        self.runner_factory = runner_factory
+        self._phase_runners: dict[str, AgentRunner] = {}
         self.sh = subprocess_runner
         self.gh = pr_client  # None means the project declares no code host: every pull request step is skipped
         self.label_remover = label_remover
@@ -653,7 +652,9 @@ class _Run:
                 began = self.clock()
                 await handlers[stage]()
                 self.done_stages.append(stage)
-                self.timings.append(StageTiming(self.item, stage, self.clock() - began))
+                self.timings.append(
+                    StageTiming(self.item, stage, self.clock() - began, phase=self.rec.phases.get(stage))
+                )
         except _Stop as stop:
             self.rec.set_checkpoint(stop.checkpoint.value)
             self.stop = stop
@@ -842,6 +843,33 @@ class _Run:
             )
         await self.git("checkout", "--detach", ref, network=True)
 
+    def record_phase(self, key: str, phase: str, *, own_backend_only: bool = False) -> None:
+        """Store ``format_phase`` text under record key ``key`` when ``[agent.phases]`` is configured.
+
+        Nothing is stored without phases config, or when no backend is known (unset tool backend and no own
+        ``backend``), or, with ``own_backend_only``, when the phase has no ``backend`` of its own.
+        """
+        phases = self.config.agent.phases
+        if not phases:
+            return
+        if own_backend_only and not self.config.agent.has_own_backend(phase):
+            return
+        resolution = self.config.agent.resolve(phase)
+        if resolution is None:
+            return
+        if own_backend_only:
+            resolution = replace(resolution, model=None)  # vibe_heal is given a backend only, never a model
+        self.rec.set_phase(key, format_phase(resolution))
+
+    def runner_for(self, phase: str) -> AgentRunner:
+        """The runner for ``phase``: from the factory when one is set (built once per phase), else the single runner."""
+        self.record_phase(phase, phase)
+        if self.runner_factory is None:
+            return self.agent
+        if phase not in self._phase_runners:
+            self._phase_runners[phase] = self.runner_factory(phase)
+        return self._phase_runners[phase]
+
     async def stage_intake(self) -> None:
         reparse = (
             (self.prior_cp == Checkpoint.C1.value or self.parked)
@@ -852,7 +880,7 @@ class _Run:
             result = await run_intake(
                 self.item,
                 self.config,
-                self.agent,
+                self.runner_for(INTAKE_STAGE),
                 self.rec,
                 reparse_only=reparse,
                 prepare=self.prepare_intake_base,
@@ -923,7 +951,7 @@ class _Run:
         answer = read_answer(self.rec.path)
         if answer:
             prompt += f"\n\nThe user answered your earlier stop. Their answer:\n\n{answer}\n"
-        await self.agent(prompt)
+        await self.runner_for(stage)(prompt)
         if answer:
             consume_answer(self.rec.path, self.rec.item, answer)
         if stop_file.is_file():
@@ -1038,16 +1066,29 @@ class _Run:
             await self.prework_gate()
             await self.prework_publish(files)
 
+    def vibe_heal_ai_tool(self, phase: str) -> str | None:
+        """The backend name for ``--ai-tool`` when ``phase`` has its own ``backend`` in ``[agent.phases]``, else None."""
+        if not self.config.agent.has_own_backend(phase):
+            return None
+        resolution = self.config.agent.resolve(phase)
+        return None if resolution is None else resolution.backend.value
+
     async def prework_health_pass(self, files: Sequence[str]) -> None:
         """``vibe_heal dedupe`` then ``vibe_heal fix`` for each file, one at a time; a non-zero exit stops at C5.
 
         The env file the detection found is passed via ``vibe_heal_args``.
         """
+        self.record_phase("prework_vibe_heal", "prework_vibe_heal", own_backend_only=True)
         for index, path in enumerate(files):
             if index > 0:
                 self.check_time()
             for command in ("dedupe", "fix"):
-                res = await self.sh(vibe_heal_args([command, path], self.prework_vibeheal_env_file), self.repo)
+                res = await self.sh(
+                    vibe_heal_args(
+                        [command, path], self.prework_vibeheal_env_file, self.vibe_heal_ai_tool("prework_vibe_heal")
+                    ),
+                    self.repo,
+                )
                 if res.returncode != 0:
                     self.stop_vibe_heal_failed(PREWORK_RETRY_KEY, command, res, path)
 
@@ -1287,7 +1328,12 @@ class _Run:
         if groups_ran:
             self.check_time()
         cmd_head = await self.rev_parse_head()
-        args = vibe_heal_args(["cleanup-pr", "--base-branch", f"origin/{self.effective_base}"], detection.env_file)
+        self.record_phase("refactor_vibe_heal", "refactor_vibe_heal", own_backend_only=True)
+        args = vibe_heal_args(
+            ["cleanup-pr", "--base-branch", f"origin/{self.effective_base}"],
+            detection.env_file,
+            self.vibe_heal_ai_tool("refactor_vibe_heal"),
+        )
         res = await self.sh(args, self.repo)
         commits = await self.commits_since(cmd_head)  # fix commits only; the leftover commit below must not count
         await self.commit_leftover_edits("after")
@@ -1435,19 +1481,11 @@ class _Run:
 
         When the handoff directory exists, list the ``.md`` files that were not claimed by any leaf.
         """
-        clause = f"no handoff for leaves: {', '.join(missing)}"
         if not self.handoff_dir.is_dir():
-            return clause
+            return missing_handoff_clause(missing, None)
         claimed = {path for paths in found.values() for path in paths}
         unclaimed = sorted(p.name for p in self.handoff_dir.glob("*.md") if p.is_file() and p not in claimed)
-        if unclaimed:
-            shown = ", ".join(unclaimed[:_MAX_UNMATCHED_HANDOFFS])
-            extra = len(unclaimed) - _MAX_UNMATCHED_HANDOFFS
-            more = f" and {extra} more" if extra > 0 else ""
-            clause += f"; handoff files not matched to any leaf: {shown}{more}"
-        else:
-            clause += "; handoff directory has no unmatched .md files"
-        return clause
+        return missing_handoff_clause(missing, unclaimed)
 
     async def check_build_complete(self) -> None:
         """Stop at C5 unless every leaf has a handoff and the clone is clean.
@@ -1662,10 +1700,7 @@ class _Run:
         dirs = package_dirs(self.repo, [c for c in changed if c.strip()])
         if not dirs:
             return [], "no changed files to gate"
-        plan: list[tuple[Path, str]] = []
-        for directory in dirs:
-            plan.extend((directory, c) for c in commands or [])
-            plan.extend((directory, e.run) for e in entries or [] if _gate_applies(e, self.repo, directory))
+        plan = gate_plan(self.repo, dirs, commands, entries)
         if not plan:
             return [], "no [[build.gate]] entry applies to the touched package directories"
         return plan, None
@@ -1723,6 +1758,7 @@ async def run_item(
     write_digest_file: bool = True,
     lock_held: bool = False,
     fetch_ticket: HostTicketFetcher | None = None,
+    runner_factory: Callable[[str], AgentRunner] | None = None,
 ) -> RunResult:
     """Run one work item through the stages, stopping at the first checkpoint.
 
@@ -1739,7 +1775,16 @@ async def run_item(
         raise OrchestratorError("[project].repo_dir is not set")
     with nullcontext() if lock_held else clone_lock(config.project.repo_dir, options.lock_dir):
         run = _Run(
-            item, config, options, agent_runner, subprocess_runner, pr_client, clock, label_remover, fetch_ticket
+            item,
+            config,
+            options,
+            agent_runner,
+            subprocess_runner,
+            pr_client,
+            clock,
+            label_remover,
+            fetch_ticket,
+            runner_factory,
         )
         error: BaseException | None = None
         checkpoint: Checkpoint | None = None

@@ -139,6 +139,9 @@ PROMPT_VARIABLES_NO_DISCLAIMER: Mapping[str, str] = {
 _MAX_INLINE_COMMENTS = 50
 _MAX_REVIEW_BODY_CHARS = 60_000  # The host limit is about 65536. Keep headroom.
 _POST_TIMEOUT_SECONDS = 60
+_LANDED_CHECK_ATTEMPTS = 3
+_LANDED_CHECK_DELAY_SECONDS = 5.0
+_LANDED_CLOCK_SKEW_SECONDS = 120.0
 _SLOW_REPO_TIMEOUT_SECONDS = 3600.0  # sisyphus limit before Phase 2 (DEC-45)
 _TRUNCATION_NOTICE = "\n\n_...review body truncated to fit GitHub's size limit._"
 _NOT_INSTALLED = "gh CLI is not installed or not in PATH. Install it from https://cli.github.com/"
@@ -919,8 +922,9 @@ class _Discussion:
     ) -> ReviewPostResult:
         """Post the review. On a rejection post one top-level fallback comment.
 
-        Only a validation rejection (HTTP 422) is followed by a fallback. A timeout, 5xx, dropped connection,
-        authentication failure or unsupported capability is re-raised, because the write may have succeeded.
+        Only a validation rejection (HTTP 422) is followed by a fallback. A timeout, 5xx or dropped connection first
+        checks whether the review landed anyway (GitHub can 504 after creating it) and counts as posted if so;
+        otherwise, like an authentication failure or unsupported capability, it is re-raised.
 
         ``head_revision`` is accepted but unused: the ``Discussion`` protocol requires it, and the reference host
         posts the review against the pull request's current head.
@@ -941,14 +945,16 @@ class _Discussion:
                 for c in inline_comments[:_MAX_INLINE_COMMENTS]
             ],
         }
+        started = datetime.now(UTC)
         try:
-            await _post_json(cmd, payload, cwd=cwd, env=env)
+            await self._post_confirmed(cmd, payload, repo, number, started, cwd=cwd, env=env)
         except _RejectedError as inline_err:  # Only a rejection is safe to retry. Anything else may have posted.
             reason = str(inline_err)
             logger.warning("Inline review failed (%s) — falling back to top-level comment", reason)
             fallback = _truncate_body(body if fallback_body is None else fallback_body, disclaimer=self._disclaimer)
+            fallback_payload = {"event": "COMMENT", "body": fallback, "comments": []}
             try:
-                await _post_json(cmd, {"event": "COMMENT", "body": fallback, "comments": []}, cwd=cwd, env=env)
+                await self._post_confirmed(cmd, fallback_payload, repo, number, datetime.now(UTC), cwd=cwd, env=env)
             except CodeHostTimeoutError:
                 raise  # The fallback may have posted. Keep the type that says do not retry.
             except CodeHostError as e:
@@ -956,6 +962,51 @@ class _Discussion:
                 raise CodeHostError(msg) from e
             return ReviewPostResult(fell_back=True, review=None, comment=None, reason=reason)
         return ReviewPostResult(fell_back=False, review=None, comment=None)
+
+    async def _post_confirmed(
+        self,
+        cmd: list[str],
+        payload: dict[str, Any],
+        repo: RepositoryRef,
+        number: int,
+        started: datetime,
+        *,
+        cwd: Path | None,
+        env: dict[str, str] | None,
+    ) -> None:
+        """``_post_json``, but an ambiguous failure (timeout, 5xx) is first checked against the host.
+
+        GitHub can answer a large review POST with a 504 after it has created the review. Re-raising
+        then makes the caller retry on its next cycle and post a duplicate, so look for a review with
+        this exact body submitted since ``started``; if it is there, the post succeeded.
+        """
+        try:
+            await _post_json(cmd, payload, cwd=cwd, env=env)
+        except (_RejectedError, AuthenticationError):
+            raise  # Definitely not posted.
+        except CodeHostError as err:
+            if await self._review_landed(repo, number, str(payload["body"]), started):
+                logger.warning("Review POST failed (%s) but the review exists on the host; treating as posted", err)
+                return
+            raise
+
+    async def _review_landed(self, repo: RepositoryRef, number: int, body: str, started: datetime) -> bool:
+        """True when a review with exactly ``body`` was submitted at or after ``started`` (minus clock skew)."""
+        earliest = started.timestamp() - _LANDED_CLOCK_SKEW_SECONDS
+        for attempt in range(_LANDED_CHECK_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(_LANDED_CHECK_DELAY_SECONDS)  # The write may not be visible yet.
+            try:
+                rows = await self._gh.paged(
+                    f"repos/{repo.value}/pulls/{number}/reviews", "Discussion.post_review.verify"
+                )
+            except CodeHostError:
+                continue
+            for review in map(_review, rows):
+                stamp = review.submitted_at
+                if stamp is not None and stamp.timestamp() >= earliest and review.body.strip() == body.strip():
+                    return True
+        return False
 
     async def comments(self, repo: RepositoryRef, number: int) -> Sequence[Comment]:
         """Change-request-level comments, every page (``gh api repos/R/issues/N/comments``)."""
@@ -1333,6 +1384,7 @@ DECLARATION = HostDeclaration(
                 "Discussion.comment_reactions": None,
                 "Discussion.review_threads": None,
                 "ChangeRequests.reviews": None,
+                "Discussion.post_review.verify": None,
                 "ChangeRequests.commits": None,
                 "ChangeRequests.viewed_files": None,
                 "Checks.list_workflows": 100,

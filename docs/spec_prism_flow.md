@@ -5,7 +5,9 @@ tools in `dotharness`. It was migrated from what was formerly the standalone `sp
 plan side (`spec_prism_flow plan ...`) is migrated. The build side is not migrated. See the
 [migration ledger](migration-ledger.md) for module status.
 
-`plan` accepts the `[agent] backend` config key but does not use it. A malformed `build.commands`, or
+While the `spec_prism_flow` tool does not utilize the `[agent] backend` config key, Sisyphus employs it as a fallback for plan execution. In `sisyphus`, `plan` and `build` choose their
+backend from `[agent.phases.plan]` / `[agent.phases.build]`, falling back to `[agent] backend`, and not from
+`.spec-prism-flow.toml`. A malformed `build.commands`, or
 `review.enabled = true` without `harness_config`, no longer fails in `spec_prism_flow`.
 
 ## Pages
