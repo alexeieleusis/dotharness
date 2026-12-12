@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import secrets
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -259,6 +260,71 @@ class _LoopProgress:
 
     addressed: int = 0
     rewritten: bool = False
+    # `_monotonic()` value the push-cadence minutes condition counts from: anchored at the first unpushed
+    # commit (None while nothing is ahead). See `_cadence_due`.
+    time_mark: float | None = None
+
+    def reset_time_mark(self, now: float, still_ahead: bool) -> None:
+        """Re-anchor the time mark after a cadence push attempt: to `now` if commits are still ahead
+        (for example the push failed), else clear it."""
+        self.time_mark = now if still_ahead else None
+
+
+# Injectable clock for the push-cadence minutes condition; tests replace it to fake time.
+_monotonic = time.monotonic
+
+
+@dataclass(frozen=True)
+class _CadenceDue:
+    """A push is due: `condition` is "commits" or "minutes" (commits wins when both hold); `ahead` is the
+    commit count measured when the check ran."""
+
+    condition: str
+    ahead: int
+
+
+async def _measure_ahead(branch: str, ctx: _ProcessPrContext) -> int | None:
+    """Commits in `git log origin/<branch>..HEAD` (the measure `_push_branch` uses); None if the git call fails."""
+    try:
+        result = await run_cmd(
+            ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
+            cwd=ctx.wdir,
+            env=ctx.env,
+            timeout=TIMEOUT_GIT,
+            check=False,
+        )
+    except Exception:  # a cadence measurement must never abort the pass (cancellation is not an Exception)
+        logger.debug("git log for the push-cadence check could not run; treating as not due", exc_info=True)
+        return None
+    if result.returncode != 0:
+        return None
+    return len(result.stdout.decode("utf-8", errors="replace").strip().splitlines())
+
+
+def _cadence_enabled(ctx: _ProcessPrContext) -> bool:
+    return ctx.push_every_commits > 0 or ctx.push_every_minutes > 0
+
+
+async def _cadence_due(branch: str, ctx: _ProcessPrContext, progress: _LoopProgress) -> _CadenceDue | None:
+    """Mid-pass push cadence check; None when not due. With both keys 0, or after a rewrite, returns None
+    without any git call. Updates `progress.time_mark`: set on the first observed non-zero ahead count,
+    cleared when nothing is ahead, untouched when the ahead measurement fails."""
+    if progress.rewritten or not _cadence_enabled(ctx):
+        return None
+    ahead = await _measure_ahead(branch, ctx)
+    if ahead is None:
+        return None
+    now = _monotonic()
+    if ahead == 0:
+        progress.time_mark = None
+        return None
+    if progress.time_mark is None:
+        progress.time_mark = now
+    if ctx.push_every_commits > 0 and ahead >= ctx.push_every_commits:
+        return _CadenceDue("commits", ahead)
+    if ctx.push_every_minutes > 0 and now - progress.time_mark >= ctx.push_every_minutes * 60:
+        return _CadenceDue("minutes", ahead)
+    return None
 
 
 async def _should_skip_comment(comment: dict, number: int, ctx: _ProcessPrContext) -> bool:
@@ -296,6 +362,9 @@ async def _address_comments_loop(
     progress: _LoopProgress,
 ) -> None:
     """Address each comment in turn; stops early and sets `progress.rewritten` if a backend run rewrote history."""
+    if _cadence_enabled(ctx) and (await _measure_ahead(branch, ctx) or 0) > 0:
+        # Commits already ahead when the pass starts: the time mark is the pass start.
+        progress.time_mark = _monotonic()
     for comment in comments:
         if await _should_skip_comment(comment, number, ctx):
             continue
@@ -333,6 +402,10 @@ async def _address_comments_loop(
                 recovery_ref or "(recovery ref could not be written — see reflog)",
             )
             return
+        if await _cadence_due(branch, ctx, progress) is not None:
+            # A-2b: push here (child 3 may defer for CI between "due" and the push), log the due result, then
+            # call `progress.reset_time_mark(_monotonic(), still_ahead)` after the attempt.
+            pass
 
 
 async def _save_recovery_ref(branch: str, sha: str | None, wdir: str, env: dict) -> str | None:

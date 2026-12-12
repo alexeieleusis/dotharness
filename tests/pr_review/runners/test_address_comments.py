@@ -2337,3 +2337,182 @@ async def test_address_single_comment_no_url_does_no_git_or_network(monkeypatch)
         _KD_COMMENTS["issue"], 7, "tmpl", backend, "/w", "r", {}, *_hr(), "sha", None
     )
     boom.assert_not_called()
+
+
+# --- push cadence check (#338, A-2-1): `_cadence_due` and the time mark in `_LoopProgress` ---
+
+
+class _CadenceHarness:
+    """Drives `_address_comments_loop` with a fake clock and a fake git whose ahead list grows with each comment.
+
+    `steps` is one tuple per comment: (commits made, seconds elapsed while addressing it, rewritten).
+    `results` collects what `_cadence_due` returned after each non-skipped comment; `marks` the time mark then.
+    """
+
+    def __init__(self, steps, *, commits=0, minutes=0, ahead_at_start=0, log_rc=0, skip=()):
+        self.steps = list(steps)
+        self.ahead = ahead_at_start
+        self.now = 1000.0
+        self.log_rc = log_rc
+        self.skip = set(skip)
+        self.log_calls = 0
+        self.results = []
+        self.marks = []
+        self.progress = address_comments._LoopProgress()
+        self.ctx = address_comments._ProcessPrContext(
+            script_path=Path("s"),
+            instructions_template="t",
+            backend=MagicMock(),
+            our_login="me",
+            wdir="/w",
+            original_sha="o",
+            repo="r",
+            env={},
+            host=MagicMock(),
+            repo_ref=REPO,
+            trusted_commenters="",
+            push_every_commits=commits,
+            push_every_minutes=minutes,
+        )
+
+    def fake_run_cmd(self, cmd, **kwargs):
+        if "log" in cmd:
+            self.log_calls += 1
+            out = b"".join(b"c%d msg\n" % i for i in range(self.ahead))
+            return MagicMock(returncode=self.log_rc, stdout=out, stderr=b"")
+        return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+    async def run(self):
+        steps = iter(self.steps)
+        real_due = address_comments._cadence_due
+
+        async def single(*args, **kwargs):
+            made, elapsed, rewritten = next(steps)
+            self.ahead += made
+            self.now += elapsed
+            return "sha", rewritten
+
+        async def spy_due(*args, **kwargs):
+            result = await real_due(*args, **kwargs)
+            self.results.append(result)
+            self.marks.append(self.progress.time_mark)
+            return result
+
+        async def skip(comment, number, ctx):
+            return comment["id"] in self.skip
+
+        n = len(self.steps) + len(self.skip)
+        comments = [{"id": i, "type": "inline"} for i in range(n)]
+        with (
+            patch.object(address_comments, "run_cmd", side_effect=self.fake_run_cmd),
+            patch.object(address_comments, "_monotonic", lambda: self.now),
+            patch.object(address_comments, "_address_single_comment", side_effect=single),
+            patch.object(address_comments, "_should_skip_comment", side_effect=skip),
+            patch.object(address_comments, "_cadence_due", side_effect=spy_due),
+            patch.object(address_comments, "_save_recovery_ref", AsyncMock(return_value=None)),
+        ):
+            await address_comments._address_comments_loop(
+                comments, 1, "br", self.ctx, MagicMock(by_script_id={}), "head", self.progress
+            )
+
+
+async def test_cadence_commits_trigger_at_n_not_before():
+    h = _CadenceHarness([(1, 0, False)] * 3, commits=3)
+    await h.run()
+    assert h.results[:2] == [None, None]
+    assert h.results[2] == address_comments._CadenceDue("commits", 3)
+
+
+async def test_cadence_minutes_trigger_at_exactly_limit_anchored_at_first_observed_ahead():
+    # Comment 0: 500s pass with nothing ahead (no mark). Comment 1: commit made, observed on return -> mark.
+    # Pass start (1000) must not be the anchor: 1000 + 600 would already be exceeded by comment 2.
+    steps = [(0, 500, False), (1, 0, False), (0, 599, False), (0, 1, False)]
+    h = _CadenceHarness(steps, minutes=10)
+    await h.run()
+    assert h.marks[0] is None
+    assert h.marks[1] == 1500.0
+    assert h.results[:3] == [None, None, None]  # 599s after the mark: not yet
+    assert h.results[3] == address_comments._CadenceDue("minutes", 1)  # exactly 600s
+
+
+async def test_cadence_already_ahead_at_pass_start_marks_pass_start():
+    h = _CadenceHarness([(0, 300, False), (0, 300, False)], minutes=10, ahead_at_start=2)
+    await h.run()
+    assert h.marks == [1000.0, 1000.0]
+    assert h.results == [None, address_comments._CadenceDue("minutes", 2)]
+
+
+async def test_cadence_both_hold_reports_commits_and_either_alone_fires():
+    both = _CadenceHarness([(2, 600, False)], commits=2, minutes=10, ahead_at_start=1)
+    await both.run()
+    assert both.results == [address_comments._CadenceDue("commits", 3)]
+
+    commits_only = _CadenceHarness([(2, 1, False)], commits=2, minutes=10)
+    await commits_only.run()
+    assert commits_only.results == [address_comments._CadenceDue("commits", 2)]
+
+    minutes_only = _CadenceHarness([(1, 0, False), (0, 600, False)], commits=5, minutes=10)
+    await minutes_only.run()
+    assert minutes_only.results == [None, address_comments._CadenceDue("minutes", 1)]
+
+
+async def test_cadence_failed_push_retries_next_comment_and_reset_re_anchors():
+    h = _CadenceHarness([(2, 0, False), (0, 5, False)], commits=2)
+    await h.run()
+    # Nothing pushed (the attempt is A-2b's): still ahead >= N, so the next comment is due again.
+    assert h.results == [address_comments._CadenceDue("commits", 2)] * 2
+    h.progress.reset_time_mark(2000.0, still_ahead=True)
+    assert h.progress.time_mark == 2000.0
+    h.progress.reset_time_mark(2100.0, still_ahead=False)
+    assert h.progress.time_mark is None
+
+
+async def test_cadence_rewrite_blocks_check():
+    h = _CadenceHarness([(5, 0, True), (5, 0, False)], commits=1)
+    await h.run()
+    assert h.progress.rewritten is True
+    assert h.results == []  # no check after the rewriting comment; the loop ended
+    assert await address_comments._cadence_due("br", h.ctx, h.progress) is None  # and none once rewritten is set
+
+
+async def test_cadence_nothing_ahead_not_due_even_past_time_limit_and_clears_mark():
+    h = _CadenceHarness([(0, 7200, False)], commits=1, minutes=10)
+    await h.run()
+    assert h.results == [None]
+    assert h.marks == [None]
+
+    cleared = _CadenceHarness([(0, 1, False)], minutes=10, ahead_at_start=1)
+    await cleared.run()
+    cleared.ahead = 0
+    with patch.object(address_comments, "run_cmd", side_effect=cleared.fake_run_cmd):
+        assert await address_comments._cadence_due("br", cleared.ctx, cleared.progress) is None
+    assert cleared.progress.time_mark is None
+
+
+async def test_cadence_zero_zero_makes_no_git_calls():
+    h = _CadenceHarness([(3, 7200, False)] * 2)
+    await h.run()
+    assert h.log_calls == 0
+    assert h.results == [None, None]
+    assert h.progress.time_mark is None
+
+
+async def test_cadence_on_costs_one_pass_start_log_plus_one_per_comment():
+    h = _CadenceHarness([(0, 0, False)] * 3, minutes=60)
+    await h.run()
+    assert h.log_calls == 1 + 3
+
+
+async def test_cadence_git_log_failure_is_not_due_and_leaves_mark():
+    h = _CadenceHarness([(1, 9999, False)], commits=1, minutes=1, log_rc=128)
+    h.progress.time_mark = 42.0
+    await h.run()
+    assert h.results == [None]
+    assert h.progress.time_mark == 42.0
+
+
+async def test_cadence_skipped_comments_are_not_cadence_points():
+    h = _CadenceHarness([(1, 0, False)], commits=1, skip={0, 2})
+    await h.run()
+    assert len(h.results) == 1
+    assert h.log_calls == 1 + 1  # pass start + the one addressed comment
