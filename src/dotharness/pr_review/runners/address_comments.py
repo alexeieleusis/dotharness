@@ -78,11 +78,13 @@ async def run(config: HarnessConfig) -> None:
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     installed = False
+    prev_handler = None
     if task is not None:
         try:
+            prev_handler = signal.getsignal(signal.SIGTERM)
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
             installed = True
-        except NotImplementedError:
+        except (NotImplementedError, RuntimeError, ValueError):
             pass
     try:
         with acquire_lock(config.lock_key):
@@ -90,6 +92,8 @@ async def run(config: HarnessConfig) -> None:
     finally:
         if installed:
             loop.remove_signal_handler(signal.SIGTERM)
+            if prev_handler is not None:
+                signal.signal(signal.SIGTERM, prev_handler)
 
 
 async def _run_locked(config: HarnessConfig) -> None:
