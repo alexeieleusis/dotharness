@@ -327,6 +327,19 @@ async def _cadence_due(branch: str, ctx: _ProcessPrContext, progress: _LoopProgr
     return None
 
 
+async def _cadence_push(
+    number: int, branch: str, ctx: _ProcessPrContext, progress: _LoopProgress, due: _CadenceDue
+) -> None:
+    """Mid-pass push once `_cadence_due` reports a push is due. Logs one INFO line (before the push, so it
+    appears even when the push fails or is skipped), makes one `_push_branch` attempt, and resets the time
+    mark. A failed push is not an error: `_push_branch` logs the warning, the loop continues, and the next
+    comment retries if still due. Never retries within the same check."""
+    logger.info("PR #%d: cadence push (%s): %d commit(s) ahead", number, due.condition, due.ahead)
+    pushed = await _push_branch(number, branch, ctx.wdir, ctx.env, comment_count=progress.addressed)
+    # Success or "nothing ahead" leaves nothing unpushed (no mark); a failed push leaves commits ahead.
+    progress.reset_time_mark(_monotonic(), still_ahead=not pushed)
+
+
 async def _should_skip_comment(comment: dict, number: int, ctx: _ProcessPrContext) -> bool:
     """True when the comment's thread was resolved since the run started, or its state is unknown for a
     re-pointed focused-review comment."""
@@ -402,10 +415,11 @@ async def _address_comments_loop(
                 recovery_ref or "(recovery ref could not be written — see reflog)",
             )
             return
-        if await _cadence_due(branch, ctx, progress) is not None:
-            # A-2b: push here (child 3 may defer for CI between "due" and the push), log the due result, then
-            # call `progress.reset_time_mark(_monotonic(), still_ahead)` after the attempt.
-            pass
+        due = await _cadence_due(branch, ctx, progress)
+        if due is not None:
+            # Hook point: a CI-deferral step may go here, between "push is due" and the push. A deferral
+            # must not reset the time mark.
+            await _cadence_push(number, branch, ctx, progress, due)
 
 
 async def _save_recovery_ref(branch: str, sha: str | None, wdir: str, env: dict) -> str | None:
