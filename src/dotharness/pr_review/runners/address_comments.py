@@ -60,19 +60,6 @@ logger = logging.getLogger(__name__)
 # Kept under the old private name: existing tests patch address_comments._is_ancestor.
 _is_ancestor = is_ancestor
 
-GRAPHQL_QUERY = """
-query($owner:String!,$repo:String!,$number:Int!,$cursor:String){
-  repository(owner:$owner,name:$repo){
-    pullRequest(number:$number){
-      reviewThreads(first:100,after:$cursor){
-        pageInfo{endCursor hasNextPage}
-        nodes{isResolved}
-      }
-    }
-  }
-}
-""".strip()
-
 # Comment types with no reply linkage in the GitHub API: a reply is just a new issue comment,
 # so "already answered" can only be known from our own persisted record (see dotharness.pr_review.state).
 _NON_THREADED_TYPES = ("issue", "review")
@@ -1072,7 +1059,7 @@ async def _evaluate_signal(
     dict_comment = {
         "type": "issue",
         "id": script_id,
-        "author": comment.author.login if comment.author else "",
+        "author": author,
         "body": comment.body,
         "url": comment.url or "",
         "rocket_signal": True,
@@ -1089,9 +1076,10 @@ async def _signal_snapshot(
     trusted_commenters: str | list[str] = "*",
     comments: Sequence[Comment] | None = None,
 ) -> _SignalSnapshot:
-    """Read the PR's comments (unless the caller already has them) and reactions once and decide which signalled comments are due. Empty (and no
-    reactions call) when our login or the repo slug is unknown (without a slug no watermark or round count can
-    be recorded, so the round cap would never trip) or no candidate comment is newer than its handled version."""
+    """Read the PR's comments (unless the caller already has them) and reactions once and decide which
+    signalled comments are due. Empty (and no reactions call) when our login or the repo slug is unknown
+    (without a slug no watermark or round count can be recorded, so the round cap would never trip) or no
+    candidate comment is newer than its handled version."""
     if not our_login or not repo_slug:
         return _SignalSnapshot()
     if comments is None:
