@@ -6,6 +6,7 @@ import pytest
 
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.git_utils import GitError
 from dotharness.spec_prism_flow import prose_review
 from dotharness.spec_prism_flow.config import ProseReviewConfig
@@ -91,6 +92,28 @@ async def test_opencode_call_shape(tmp_path, monkeypatch, launch):
     assert kwargs["max_retries"] == 0
     assert kwargs["backend_options"] == OpencodeOptions(standalone=True, opencode_dir=tmp_path)
     assert kwargs["backend_options"].auto is False
+
+
+def _profile(backend, tmp_path, model=None):
+    if backend == "claude":
+        return ClaudeOptions(skip_permissions=True, disable_slash_commands=True, model=model)
+    if backend == "opencode":
+        return OpencodeOptions(standalone=True, opencode_dir=tmp_path, model=model)
+    return PiOptions(no_session=True, model=model)
+
+
+@pytest.mark.parametrize("model", [None, "m"])
+@pytest.mark.parametrize("backend", ["claude", "opencode", "pi"])
+async def test_model_applied_to_profile_options(tmp_path, monkeypatch, launch, backend, model):
+    target, _ = _setup(tmp_path, monkeypatch)
+
+    await prose_review.review_document(ProseReviewConfig(enabled=True, backend=backend, model=model), target)
+
+    args, kwargs = launch.call_args
+    assert args[0] == backend
+    assert kwargs["backend_options"] == _profile(backend, tmp_path, model)
+    assert kwargs["timeout"] == 900
+    assert kwargs["max_retries"] == 0
 
 
 async def test_toplevel_derived_from_target_path(tmp_path, monkeypatch, launch):

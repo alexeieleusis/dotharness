@@ -14,6 +14,7 @@ from dotharness.ai_backend import BackendOptions, launch
 from dotharness.backends import BackendName
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.phases import with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.git_utils import git_toplevel
 from dotharness.spec_prism_flow.config import ProseReviewConfig
@@ -83,6 +84,7 @@ async def review_document(
 
         prompt = _build_prompt(skill_path, relative_target)
         options = _backend_options(cfg.backend, target_toplevel)
+        options = with_model(options, cfg.model)
         result = await launch(
             cfg.backend,
             prompt,
