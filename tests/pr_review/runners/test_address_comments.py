@@ -11,6 +11,8 @@ from dotharness.code_host import (
     Anchor,
     Capability,
     ChangeRequestState,
+    Check,
+    CheckStatus,
     CodeHost,
     CodeHostError,
     Comment,
@@ -28,6 +30,7 @@ from dotharness.pr_review.runners.address_comments import (
     ThreadState,
     _address_single_comment,
 )
+from dotharness.pr_review.runners.ci_checks import HostCheckRead
 from dotharness.pr_review.runners.common import FOCUSED_REVIEW_MARKER
 from dotharness.repo_guard import RepoIdentityError
 from tests.pr_review.runners.approve_support import T, make_host, put_comment
@@ -84,7 +87,7 @@ def _state(*unresolved, minimized=()):
     return ThreadState(frozenset(str(x) for x in unresolved), frozenset(str(x) for x in minimized))
 
 
-def _cfg(tmp_path, *, enabled=True, push_every_commits=0, push_every_minutes=60):
+def _cfg(tmp_path, *, enabled=True, push_every_commits=0, push_every_minutes=60, push_wait_for_ci=False):
     from dotharness.pr_review.config import (
         AddressCommentsConfig,
         HarnessConfig,
@@ -100,7 +103,10 @@ def _cfg(tmp_path, *, enabled=True, push_every_commits=0, push_every_minutes=60)
         repo=RepoConfig("acme/frontend", tmp_path),
         vibe_heal=VibehealConfig(),
         address_comments=AddressCommentsConfig(
-            enabled=enabled, push_every_commits=push_every_commits, push_every_minutes=push_every_minutes
+            enabled=enabled,
+            push_every_commits=push_every_commits,
+            push_every_minutes=push_every_minutes,
+            push_wait_for_ci=push_wait_for_ci,
         ),
     )
 
@@ -2383,7 +2389,9 @@ class _CadenceHarness:
     `results` collects what `_cadence_due` returned after each non-skipped comment; `marks` the time mark then.
     """
 
-    def __init__(self, steps, *, commits=0, minutes=0, ahead_at_start=0, log_rc=0, skip=(), push_rcs=()):
+    def __init__(
+        self, steps, *, commits=0, minutes=0, ahead_at_start=0, log_rc=0, skip=(), push_rcs=(), wait_ci=False, reads=()
+    ):
         self.steps = list(steps)
         self.ahead = ahead_at_start
         self.now = 1000.0
@@ -2394,6 +2402,10 @@ class _CadenceHarness:
         self.pushes = []  # argv of each `git push`
         self.results = []
         self.marks = []
+        # One entry per checks read, in order: a list of CheckStatus, None (read failed) or an exception to raise.
+        # The last entry repeats once exhausted.
+        self.reads = list(reads)
+        self.read_calls = 0
         self.progress = address_comments._LoopProgress()
         self.ctx = address_comments._ProcessPrContext(
             script_path=Path("s"),
@@ -2409,7 +2421,19 @@ class _CadenceHarness:
             trusted_commenters="",
             push_every_commits=commits,
             push_every_minutes=minutes,
+            push_wait_for_ci=wait_ci,
         )
+
+    async def fake_read(self, host, repo, number, base_branch, *, stack_root=True):
+        self.read_calls += 1
+        self.read_args = (host, repo, number, base_branch, stack_root)
+        item = self.reads[min(self.read_calls, len(self.reads)) - 1] if self.reads else []
+        if isinstance(item, BaseException):
+            raise item
+        if item is None:
+            return None
+        checks = [Check(f"c{i}", st, None, None, None, None, None) for i, st in enumerate(item)]
+        return HostCheckRead(checks, [])
 
     def fake_run_cmd(self, cmd, **kwargs):
         if "log" in cmd:
@@ -2451,6 +2475,7 @@ class _CadenceHarness:
             patch.object(address_comments, "_address_single_comment", side_effect=single),
             patch.object(address_comments, "_should_skip_comment", side_effect=skip),
             patch.object(address_comments, "_cadence_due", side_effect=spy_due),
+            patch.object(address_comments, "read_host_checks", side_effect=self.fake_read),
             patch.object(address_comments, "_save_recovery_ref", AsyncMock(return_value=None)),
         ):
             await address_comments._address_comments_loop(
@@ -2629,3 +2654,102 @@ async def test_cadence_skipped_comments_are_not_cadence_points():
     await h.run()
     assert len(h.results) == 1
     assert h.log_calls == 1 + 1  # pass start + the one addressed comment
+
+
+_PENDING = [CheckStatus.PASS, CheckStatus.PENDING]
+_DONE = [CheckStatus.PASS, CheckStatus.FAIL]
+
+
+async def test_ci_deferral_on_pending_resets_nothing(caplog):
+    caplog.set_level("INFO")
+    h = _CadenceHarness([(1, 0, False)] * 3, commits=2, wait_ci=True, reads=[_PENDING])
+    await h.run()
+    assert h.pushes == []
+    assert h.ahead == 3  # nothing pushed, commits keep accumulating
+    # due again at every comment from the second on; the mark stays anchored at the first observed ahead
+    assert h.results[1] == address_comments._CadenceDue("commits", 2)
+    assert h.results[2] == address_comments._CadenceDue("commits", 3)
+    assert h.marks[1] == h.marks[2] is not None
+    assert h.progress.time_mark == h.marks[2]
+    assert caplog.text.count("cadence push deferred") == 2
+    assert h.read_args[3:] == ("", False)
+
+
+async def test_ci_deferral_pushes_next_comment_once_no_check_pending():
+    h = _CadenceHarness([(1, 0, False)] * 3, commits=2, wait_ci=True, reads=[_PENDING, _DONE])
+    await h.run()
+    assert len(h.pushes) == 1
+    assert h.read_calls == 2
+    assert h.ahead == 0
+    assert h.progress.time_mark is None
+
+
+async def test_ci_deferral_minutes_condition_defers_too():
+    h = _CadenceHarness([(1, 0, False), (0, 600, False)], minutes=10, wait_ci=True, reads=[_PENDING])
+    await h.run()
+    assert h.pushes == []
+    assert h.results[1] == address_comments._CadenceDue("minutes", 1)
+
+
+@pytest.mark.parametrize("failure", [UnsupportedCapabilityError("x", capability=Capability.CHECKS), None])
+async def test_ci_unavailable_pushes_anyway_with_one_warning_per_pass(failure, caplog):
+    caplog.set_level("WARNING")
+    h = _CadenceHarness([(1, 0, False)] * 4, commits=1, wait_ci=True, reads=[failure])
+    await h.run()
+    assert len(h.pushes) == 4
+    assert h.read_calls == 4
+    assert caplog.text.count("CI-aware pushing is unavailable") == 1
+
+
+async def test_ci_warning_is_per_pass_state():
+    h = _CadenceHarness([(1, 0, False)], commits=1, wait_ci=True, reads=[None])
+    await h.run()
+    assert h.progress.ci_unavailable_warned is True
+    assert address_comments._LoopProgress().ci_unavailable_warned is False
+
+
+async def test_ci_no_checks_read_when_wait_for_ci_false():
+    h = _CadenceHarness([(1, 0, False)] * 3, commits=1, wait_ci=False, reads=[_PENDING])
+    await h.run()
+    assert h.read_calls == 0
+    assert len(h.pushes) == 3
+
+
+async def test_ci_at_most_one_read_per_due_push():
+    h = _CadenceHarness([(1, 0, False)] * 4, commits=2, wait_ci=True, reads=[_DONE])
+    await h.run()
+    assert len(h.pushes) == 2
+    assert h.read_calls == 2
+
+
+async def test_ci_no_read_when_nothing_ahead_or_no_condition_holds():
+    nothing = _CadenceHarness([(0, 0, False)] * 3, commits=1, minutes=1, wait_ci=True, reads=[_PENDING])
+    await nothing.run()
+    assert nothing.read_calls == 0
+    below = _CadenceHarness([(1, 0, False)] * 2, commits=3, minutes=10, wait_ci=True, reads=[_PENDING])
+    await below.run()
+    assert below.read_calls == 0
+    off = _CadenceHarness([(1, 0, False)] * 2, commits=0, minutes=0, wait_ci=True, reads=[_PENDING])
+    await off.run()
+    assert off.read_calls == 0
+
+
+async def test_ci_empty_checks_list_does_not_defer():
+    h = _CadenceHarness([(1, 0, False)], commits=1, wait_ci=True, reads=[[]])
+    await h.run()
+    assert len(h.pushes) == 1
+
+
+async def test_ci_final_push_not_deferred(tmp_xdg, tmp_path):
+    pending = HostCheckRead([Check("c", CheckStatus.PENDING, None, None, None, None, None)], [])
+    with patch.object(address_comments, "read_host_checks", AsyncMock(return_value=pending)) as read:
+        mock_run, raised = await _run_loop_with(
+            tmp_path,
+            backend_side_effect=[MagicMock(returncode=0)] * 2,
+            run_cmd_fake=_ahead_run_cmd(),
+            push_every_commits=1,
+            push_wait_for_ci=True,
+        )
+    assert raised is None
+    assert read.await_count == 2  # both cadence pushes deferred
+    assert len(_push_calls(mock_run)) == 1  # the final push still runs

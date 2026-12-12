@@ -10,6 +10,7 @@ from pathlib import Path
 from dotharness.code_host import (
     ChangeRequest,
     ChangeRequestState,
+    CheckStatus,
     CodeHost,
     CodeHostError,
     Comment,
@@ -33,6 +34,7 @@ from dotharness.pr_review.runners.address_comments_prompt import (  # noqa: F401
     _knowledge_doc_lines,
     _sanitize_comment_body,
 )
+from dotharness.pr_review.runners.ci_checks import read_host_checks
 from dotharness.pr_review.runners.common import (
     TIMEOUT_GIT,
     FatalGitError,
@@ -263,6 +265,8 @@ class _LoopProgress:
     # `_monotonic()` value the push-cadence minutes condition counts from: anchored at the first unpushed
     # commit (None while nothing is ahead). See `_cadence_due`.
     time_mark: float | None = None
+    # Set once the "CI-aware pushing unavailable" warning has been logged, so it appears once per pass.
+    ci_unavailable_warned: bool = False
 
     def reset_time_mark(self, now: float, still_ahead: bool) -> None:
         """Re-anchor the time mark after a cadence push attempt: to `now` if commits are still ahead
@@ -325,6 +329,29 @@ async def _cadence_due(branch: str, ctx: _ProcessPrContext, progress: _LoopProgr
     if ctx.push_every_minutes > 0 and now - progress.time_mark >= ctx.push_every_minutes * 60:
         return _CadenceDue("minutes", ahead)
     return None
+
+
+async def _ci_defers_push(number: int, ctx: _ProcessPrContext, progress: _LoopProgress) -> bool:
+    """True when a due cadence push should be deferred because a CI check is pending (`push_wait_for_ci`).
+
+    One checks read per call, none when `push_wait_for_ci` is off. Fails open: an unsupported host or a failed
+    read returns False (push anyway), warning once per pass. Only an explicit PENDING check defers; an empty
+    check list or missing required checks do not."""
+    if not ctx.push_wait_for_ci:
+        return False
+    try:
+        read = await read_host_checks(ctx.host, ctx.repo_ref, number, "", stack_root=False)
+    except UnsupportedCapabilityError:
+        read = None
+    if read is None:
+        if not progress.ci_unavailable_warned:
+            progress.ci_unavailable_warned = True
+            logger.warning("PR #%d: CI-aware pushing is unavailable on this host; cadence pushes proceed", number)
+        return False
+    if any(check.status is CheckStatus.PENDING for check in read.checks):
+        logger.info("PR #%d: cadence push deferred: CI checks are pending", number)
+        return True
+    return False
 
 
 async def _cadence_push(
@@ -416,9 +443,8 @@ async def _address_comments_loop(
             )
             return
         due = await _cadence_due(branch, ctx, progress)
-        if due is not None:
-            # Hook point: a CI-deferral step may go here, between "push is due" and the push. A deferral
-            # must not reset the time mark.
+        # A deferral resets nothing (counters and time mark stay), so the next comment re-evaluates.
+        if due is not None and not await _ci_defers_push(number, ctx, progress):
             await _cadence_push(number, branch, ctx, progress, due)
 
 
