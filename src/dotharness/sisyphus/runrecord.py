@@ -8,6 +8,7 @@ rename). There is no file locking. Retry counters are never reset on load or by 
 way to zero them is the explicit :meth:`RunRecord.reset_retries`, which also appends an event to the optional
 ``resets`` list (additive field, absent from records that never had a reset). ``base_branch`` is a second
 additive optional field: the effective base branch the item was started against, absent until set.
+``phases`` is a third: record stage key to the ``format_phase`` text of the backend that launched it, written only when set.
 """
 
 # ruff: noqa: TRY003
@@ -66,6 +67,7 @@ class RunRecord:
         retries: dict[str, int],
         resets: list[dict[str, Any]] | None = None,
         base_branch: str | None = None,
+        phases: dict[str, str] | None = None,
     ) -> None:
         self.path = path
         self.item = item
@@ -77,6 +79,7 @@ class RunRecord:
         self.retries = retries
         self.resets: list[dict[str, Any]] = resets if resets is not None else []
         self.base_branch = base_branch
+        self.phases: dict[str, str] = phases if phases is not None else {}
 
     @classmethod
     def open(cls, workspace_dir: str | os.PathLike[str], item: str) -> RunRecord:
@@ -109,6 +112,7 @@ class RunRecord:
             dict(data["retries"]),
             [dict(e) for e in data.get("resets", [])],
             data.get("base_branch"),
+            dict(data.get("phases", {})),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -125,6 +129,8 @@ class RunRecord:
             data["resets"] = [dict(e) for e in self.resets]
         if self.base_branch is not None:
             data["base_branch"] = self.base_branch
+        if self.phases:
+            data["phases"] = dict(self.phases)
         return data
 
     def save(self) -> None:
@@ -157,6 +163,20 @@ class RunRecord:
         if checkpoint is not None and (not isinstance(checkpoint, str) or not checkpoint):
             raise ValueError("checkpoint must be a non-empty string or None")
         self.checkpoint = checkpoint
+        self.save()
+
+    def set_phase(self, stage: str, text: str) -> None:
+        """Record the phase text (``format_phase`` output) for record stage ``stage``; the latest launch wins.
+
+        Persists only when the stored text changes.
+        """
+        if not isinstance(stage, str) or not stage:
+            raise ValueError("stage must be a non-empty string")
+        if not isinstance(text, str) or not text:
+            raise ValueError("phase text must be a non-empty string")
+        if self.phases.get(stage) == text:
+            return
+        self.phases[stage] = text
         self.save()
 
     def increment_retry(self, key: str) -> int:

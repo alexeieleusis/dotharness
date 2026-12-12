@@ -82,8 +82,10 @@ def measured_modified(files: Sequence[str], ratios: Mapping[str, float] | None) 
     return [(p, round(measured[p], 2)) for p in sorted(files) if p in measured]
 
 
-def vibe_heal_args(command: Sequence[str], env_file: Path | None) -> list[str]:
+def vibe_heal_args(command: Sequence[str], env_file: Path | None, ai_tool: str | None = None) -> list[str]:
     """``vibe_heal <command...>`` plus ``--env-file`` when the detection found one.
+
+    ``ai_tool`` appends ``--ai-tool <ai_tool>`` last, exactly when it is not None; it overrides ``AI_TOOL`` in the env file.
 
     Without ``--env-file`` the subprocess only sees ``.env.vibeheal`` or ``.env`` in the repository root and
     misses a variant such as ``.env.vibeheal.self``. Every vibe_heal call site builds its argv here.
@@ -91,6 +93,8 @@ def vibe_heal_args(command: Sequence[str], env_file: Path | None) -> list[str]:
     args = ["vibe_heal", *command]
     if env_file is not None:
         args += ["--env-file", str(env_file)]
+    if ai_tool is not None:
+        args += ["--ai-tool", ai_tool]
     return args
 
 

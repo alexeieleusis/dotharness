@@ -31,6 +31,7 @@ from dotharness.ai_backend import BackendOptions, RunResult
 from dotharness.backends import BackendName
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.phases import with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.opencode_guards import OpencodePluginError
 from dotharness.sisyphus.agent import Launcher
@@ -234,20 +235,43 @@ def _checked(records: Sequence[StopRecord], texts: dict[str, str]) -> PresentRes
     return PresentResult(texts=kept, rejected=rejected)
 
 
+def failure_line(backend: str | None, failure: str) -> str:
+    """The one stderr line for a failed presentation call: the phase, the backend and the cause, nothing else."""
+    return f"presentation failed (backend {backend or 'unset'}): {failure}; showing raw stop text"
+
+
 async def present_stops(
     records: Sequence[StopRecord],
     *,
     backend: str | None,
     launcher: Launcher,
     timeout_minutes: float,
+    model: str | None = None,
 ) -> PresentResult:
-    """One backend call for all ``records``; per-item texts that passed the guard, or a failure cause. Never raises."""
+    """One backend call for all ``records``; per-item texts that passed the guard, or a failure cause. Never raises.
+
+    ``model`` is applied to the backend options with ``with_model``. A failed call prints one line on stderr that
+    names the ``presentation`` phase and the backend.
+    """
+    result = await _present(records, backend, launcher, timeout_minutes, model)
+    if result.failure is not None:
+        typer.echo(failure_line(backend, result.failure), err=True)
+    return result
+
+
+async def _present(
+    records: Sequence[StopRecord],
+    backend: str | None,
+    launcher: Launcher,
+    timeout_minutes: float,
+    model: str | None,
+) -> PresentResult:
     if not records:
         return PresentResult()
     refs = [r.item for r in records]
     workdir: Path | None = None
     try:
-        options = _options(backend)
+        options = with_model(_options(backend), model)
         workdir = Path(tempfile.mkdtemp(prefix="sisyphus-present-"))
         result = await launcher(
             backend,

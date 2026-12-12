@@ -11,15 +11,20 @@ validate ``[refactor] pattern_set``.
 # ruff: noqa: TRY003
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from dotharness import backends
+from dotharness.backends.phases import PhaseResolution, resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.paths import fallback_repo_slug, repo_slug_from_name
 from dotharness.sisyphus import stack
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_FILE = ".sisyphus.toml"
 
@@ -29,6 +34,21 @@ HOST_KINDS = ("host", "github")
 _NON_TABLE_KINDS = ("linear", "github", "file")
 DEFAULT_PICK_LABEL = "sisyphus"
 _HOST_SECTION = "source.host"
+
+# Phase keys accepted under `[agent.phases.<key>]`, in stage order; shared with sibling modules.
+valid_phases = (
+    "intake",
+    "plan",
+    "prework",
+    "build",
+    "refactor",
+    "presentation",
+    "prework_vibe_heal",
+    "refactor_vibe_heal",
+)
+PHASES_SECTION = "agent.phases"
+# Phases that run vibe-heal, which takes no model; a `model` there is ignored with a warning.
+_VIBE_HEAL_PHASES = ("prework_vibe_heal", "refactor_vibe_heal")
 
 
 class ConfigError(Exception):
@@ -109,6 +129,22 @@ class SourceConfig:
 @dataclass(frozen=True)
 class AgentConfig:
     backend: str | None = None
+    # Phase key -> mapping with optional `backend` and `model`; read-only.
+    phases: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: MappingProxyType({}))
+
+    def has_own_backend(self, phase: str) -> bool:
+        """Whether ``[agent.phases.<phase>]`` names a ``backend`` of its own."""
+        return "backend" in self.phases.get(phase, {})
+
+    def resolve(self, phase: str) -> PhaseResolution | None:
+        """Resolve ``phase``, or ``None`` when no backend is known (unset tool backend, no own ``backend``).
+
+        Sisyphus has no tool default (D-307-2): an unset ``[agent] backend`` stays unset unless the phase names its own.
+        """
+        if not self.backend and not self.has_own_backend(phase):
+            return None
+        # the default is never used here: a backend is known; any registered name satisfies the signature
+        return resolve_phase(self.phases, phase, self.backend, backends.names()[0], valid_phases, PHASES_SECTION)
 
 
 @dataclass(frozen=True)
@@ -372,8 +408,26 @@ def _parse_project(raw: Any) -> ProjectConfig:
 
 
 def _parse_agent(raw: Any) -> AgentConfig:
-    t = _table(raw, "agent", ("backend",))
-    return AgentConfig(backend=_choice(_str(t, "agent", "backend"), "agent", "backend", backends.names()))
+    t = _table(raw, "agent", ("backend", "phases"))
+    backend = _choice(_str(t, "agent", "backend"), "agent", "backend", backends.names())
+    phases = _parse_phases(t.get("phases", {}), backend)
+    return AgentConfig(backend=backend, phases=phases)
+
+
+def _parse_phases(raw: Any, tool_backend: str | None) -> Mapping[str, Mapping[str, str]]:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"[{PHASES_SECTION}] must be a table, got {type(raw).__name__}")
+    # Sisyphus has no tool default (D-307-2); any registered name serves, as the tool-level backend need not be set.
+    default_backend = backends.names()[0]
+    try:
+        for key in valid_phases:
+            resolve_phase(raw, key, tool_backend, default_backend, valid_phases, PHASES_SECTION)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    for key in _VIBE_HEAL_PHASES:
+        if "model" in raw.get(key, {}):
+            logger.warning("[%s.%s]: model is ignored; vibe-heal phases take no model", PHASES_SECTION, key)
+    return MappingProxyType({key: MappingProxyType(dict(entry)) for key, entry in raw.items()})
 
 
 def _parse_knowledge(raw: Any) -> KnowledgeConfig:

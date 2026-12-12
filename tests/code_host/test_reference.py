@@ -93,6 +93,11 @@ def _posts(mock_run) -> list[dict]:
     return [json.loads(c.kwargs["stdin"]) for c in mock_run.call_args_list if "stdin" in c.kwargs]
 
 
+@pytest.fixture(autouse=True)
+def _no_landed_check_delay(mocker) -> None:
+    mocker.patch("dotharness.code_host.reference._LANDED_CHECK_DELAY_SECONDS", 0)
+
+
 def _flow(mocker, *post_results: tuple[int, str, str], repo_view: RunResult | None = None) -> AsyncMock:
     """gh --version succeeds; each review post returns the next result."""
     posts = iter(RunResult(*r) for r in post_results)
@@ -100,6 +105,8 @@ def _flow(mocker, *post_results: tuple[int, str, str], repo_view: RunResult | No
     def handler(cmd, kwargs):
         if "--version" in cmd:
             return GH_OK
+        if "api" in cmd and "GET" in cmd:
+            return RunResult(0, "[]", "")  # the post-failure "did the review land?" lookup
         if "api" in cmd:
             return next(posts)
         if "get-url" in cmd:
@@ -661,9 +668,59 @@ class TestFallback:
 
     async def test_fallback_timeout_stays_a_timeout(self, sample_report, mocker) -> None:
         results = iter([RunResult(1, "", "HTTP 422 bad"), RunResult(124, "", "", timed_out=True)])
-        _stub(mocker, lambda cmd, kw: GH_OK if "--version" in cmd else next(results))
+        _stub(
+            mocker,
+            lambda cmd, kw: GH_OK if "--version" in cmd else RunResult(0, "[]", "") if "GET" in cmd else next(results),
+        )
         with pytest.raises(CodeHostTimeoutError, match="timed out after 60s"):
             await _post(sample_report)
+
+    async def test_gateway_timeout_is_success_when_review_landed(self, mocker) -> None:
+        """GitHub can 504 a large review POST after creating it; re-raising made the next cycle post a duplicate."""
+        mocker.patch("dotharness.code_host.reference._LANDED_CHECK_DELAY_SECONDS", 0)
+        landed = [{"id": 1, "body": _disclaimed("my body"), "submitted_at": datetime.now(UTC).isoformat()}]
+
+        def handler(cmd, kw):
+            if "--version" in cmd:
+                return GH_OK
+            if "GET" in cmd:
+                return RunResult(0, json.dumps(landed), "")
+            return RunResult(1, "", "gh: We couldn't respond to your request in time. (HTTP 504)")
+
+        mock_run = _stub(mocker, handler)
+        result = await _host().discussion.post_review(REPO, 1, body="my body", inline_comments=[])
+        assert result.fell_back is False
+        assert len(_posts(mock_run)) == 1  # not retried, not duplicated
+
+    async def test_gateway_timeout_reraises_when_review_did_not_land(self, mocker) -> None:
+        mocker.patch("dotharness.code_host.reference._LANDED_CHECK_DELAY_SECONDS", 0)
+
+        def handler(cmd, kw):
+            if "--version" in cmd:
+                return GH_OK
+            if "GET" in cmd:
+                return RunResult(0, "[]", "")
+            return RunResult(1, "", "HTTP 504")
+
+        _stub(mocker, handler)
+        with pytest.raises(CodeHostError, match="504"):
+            await _host().discussion.post_review(REPO, 1, body="my body", inline_comments=[])
+
+    async def test_stale_identical_review_does_not_mask_a_failed_post(self, mocker) -> None:
+        """An identical body posted long before this attempt is not evidence that this attempt landed."""
+        mocker.patch("dotharness.code_host.reference._LANDED_CHECK_DELAY_SECONDS", 0)
+        old = [{"id": 1, "body": _disclaimed("my body"), "submitted_at": "2020-01-01T00:00:00Z"}]
+
+        def handler(cmd, kw):
+            if "--version" in cmd:
+                return GH_OK
+            if "GET" in cmd:
+                return RunResult(0, json.dumps(old), "")
+            return RunResult(1, "", "HTTP 504")
+
+        _stub(mocker, handler)
+        with pytest.raises(CodeHostError):
+            await _host().discussion.post_review(REPO, 1, body="my body", inline_comments=[])
 
     async def test_timeout_does_not_trigger_fallback(self, sample_report, mocker) -> None:
         mock_run = _stub(

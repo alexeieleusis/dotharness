@@ -43,6 +43,7 @@ class StageTiming:
     stage: str
     seconds: float
     tokens: int | None = None
+    phase: str | None = None  # additive: ``format_phase`` text of the backend that ran the stage, when known
 
 
 @dataclass(frozen=True)

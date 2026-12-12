@@ -53,6 +53,12 @@ def _valid_resets(resets: Any) -> bool:
     )
 
 
+def _valid_phases(phases: Any) -> bool:
+    return isinstance(phases, dict) and all(
+        isinstance(k, str) and k and isinstance(v, str) and v for k, v in phases.items()
+    )
+
+
 def validate_record_data(data: Any, item: str) -> str | None:
     if not isinstance(data, dict):
         return "top level is not a JSON object"
@@ -65,15 +71,24 @@ def validate_record_data(data: Any, item: str) -> str | None:
     problem = _validate_scalars(data)
     if problem:
         return problem
-    retries = data["retries"]
-    if not isinstance(retries, dict) or not all(
-        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0 for k, v in retries.items()
-    ):
+    if not _valid_retries(data["retries"]):
         return "field 'retries' must map strings to non-negative integers"
+    return _validate_optional(data)
+
+
+def _valid_retries(retries: Any) -> bool:
+    return isinstance(retries, dict) and all(
+        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 0 for k, v in retries.items()
+    )
+
+
+def _validate_optional(data: dict[str, Any]) -> str | None:
     if "resets" in data and not _valid_resets(data["resets"]):
         return "field 'resets' must be a list of reset events"
     if "base_branch" in data and (not isinstance(data["base_branch"], str) or not data["base_branch"]):
         return "field 'base_branch' must be a non-empty string"
+    if "phases" in data and not _valid_phases(data["phases"]):
+        return "field 'phases' must map non-empty strings to non-empty strings"
     return None
 
 
