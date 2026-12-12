@@ -27,6 +27,7 @@ from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
+from dotharness.sisyphus.build_complete_rules import missing_handoff_clause
 from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
 from dotharness.sisyphus.config import SisyphusConfig
 from dotharness.sisyphus.digest import (
@@ -37,6 +38,7 @@ from dotharness.sisyphus.digest import (
     needs_from_stop,
     write_digest,
 )
+from dotharness.sisyphus.gate_plan_rules import gate_plan
 from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
 from dotharness.sisyphus.hostticket import HostTicketFetcher
@@ -175,8 +177,6 @@ _STOP_CHECKPOINTS = {
 
 
 _UNTRACKED_FILES_ALL = "--untracked-files=all"
-
-_MAX_UNMATCHED_HANDOFFS = 20  # names listed in the C5 "not matched to any leaf" clause
 
 
 class OrchestratorError(Exception):
@@ -372,11 +372,6 @@ def read_gate_entries(path: Path) -> list[GateEntry] | None:
         return gate_entries(path, raw)
     except GateConfigError as exc:
         raise OrchestratorError(str(exc)) from exc
-
-
-def _gate_applies(entry: GateEntry, repo_dir: Path, directory: Path) -> bool:
-    """An entry without ``packages`` applies everywhere; otherwise only to a listed directory (equality)."""
-    return entry.packages is None or any((repo_dir / pkg).resolve() == directory.resolve() for pkg in entry.packages)
 
 
 # --------------------------------------------------------------- the run
@@ -1435,19 +1430,11 @@ class _Run:
 
         When the handoff directory exists, list the ``.md`` files that were not claimed by any leaf.
         """
-        clause = f"no handoff for leaves: {', '.join(missing)}"
         if not self.handoff_dir.is_dir():
-            return clause
+            return missing_handoff_clause(missing, None)
         claimed = {path for paths in found.values() for path in paths}
         unclaimed = sorted(p.name for p in self.handoff_dir.glob("*.md") if p.is_file() and p not in claimed)
-        if unclaimed:
-            shown = ", ".join(unclaimed[:_MAX_UNMATCHED_HANDOFFS])
-            extra = len(unclaimed) - _MAX_UNMATCHED_HANDOFFS
-            more = f" and {extra} more" if extra > 0 else ""
-            clause += f"; handoff files not matched to any leaf: {shown}{more}"
-        else:
-            clause += "; handoff directory has no unmatched .md files"
-        return clause
+        return missing_handoff_clause(missing, unclaimed)
 
     async def check_build_complete(self) -> None:
         """Stop at C5 unless every leaf has a handoff and the clone is clean.
@@ -1662,10 +1649,7 @@ class _Run:
         dirs = package_dirs(self.repo, [c for c in changed if c.strip()])
         if not dirs:
             return [], "no changed files to gate"
-        plan: list[tuple[Path, str]] = []
-        for directory in dirs:
-            plan.extend((directory, c) for c in commands or [])
-            plan.extend((directory, e.run) for e in entries or [] if _gate_applies(e, self.repo, directory))
+        plan = gate_plan(self.repo, dirs, commands, entries)
         if not plan:
             return [], "no [[build.gate]] entry applies to the touched package directories"
         return plan, None
