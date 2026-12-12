@@ -21,6 +21,8 @@ Every `plan` command takes `--config PATH` (default `./.spec-prism-flow.toml`).
 ## Configuration notes
 
 - `plan` accepts the `[agent] backend` key but does not use it.
+- `[prose_review]` accepts `model` and `[prose_review.phases.prose_review]` for a per-phase backend and model. See
+  [config format](config-format-recommendation.md).
 - `spec_prism_flow` no longer fails when `build.commands` is malformed or when `review.enabled = true`
   without `harness_config`. It tolerates and ignores the `[build]`, `[review]` and `[vibe_heal]` tables.
 

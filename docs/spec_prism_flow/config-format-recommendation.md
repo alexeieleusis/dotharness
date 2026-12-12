@@ -21,7 +21,7 @@ TOML types them directly. TOML is already in use and validated.
 |---|---|---|---|
 | `[agent]` | `backend` | TOML table | Kept; currently unused |
 | `[plan]` | `workspace_dir`, `phase_dir`, `conventions_path` | TOML table of paths | No |
-| `[prose_review]` | `enabled`, `backend` | TOML table | No |
+| `[prose_review]` | `enabled`, `backend`, `model`, `phases` | TOML table | No |
 | `[harness]` | `knowledge_dir` | TOML table | No |
 
 `[build]`, `[review]` and `[vibe_heal]` are no longer validated by
@@ -54,12 +54,40 @@ TOML types them directly. TOML is already in use and validated.
 
 ### `[prose_review]`
 
-- **Keys:** `enabled`, `backend`.
-- **Types in use:** `enabled: bool`, default `false`. `backend: str`, default
-  `"claude"`, with the same allowed values as `[agent] backend`.
+- **Keys:** `enabled`, `backend`, `model`, `phases`.
+- **Types:** `enabled: bool`, default `false`. `backend: str`, default
+  `"claude"`. `model: str`, non-empty, optional. `phases`: a table keyed by
+  phase.
+- **Valid phase key:** `prose_review` only.
+- **Valid backends:** `claude`, `opencode`, `pi`.
+- **Backend precedence:** the phase entry `backend`, then `[prose_review]
+  backend`, then `"claude"`.
+- **Model precedence:** the phase entry `model`, then `[prose_review] model`,
+  then none. With no model, the backend uses its own default.
+- A phase `model` without a phase `backend` keeps the inherited backend.
+- The flat `model` applies to whichever backend wins. If a phase backend needs
+  a different model name, set the model in that phase entry.
+- The whole `[prose_review]` table is validated at load, also when
+  `enabled = false`. Unknown keys directly inside `[prose_review]` are ignored.
+  Unknown keys in a phase entry are errors.
+- An unavailable backend is logged and the pipeline continues. There is no
+  fallback.
+
+```toml
+[prose_review]
+enabled = true
+backend = "claude"            # default for every prose-review phase
+model = "<model name>"        # optional default model
+
+[prose_review.phases.prose_review]
+backend = "opencode"          # optional override
+model = "<model name>"        # optional override
+```
+
 - **Recommended format:** keep as a TOML table.
-- **Reason:** a flag and a string, both direct in TOML.
-- **Change from today:** none.
+- **Reason:** a flag and strings, all direct in TOML.
+- **Change from today:** adds two keys. `model` sets a default model for
+  prose review. `phases` sets a backend and model for one named phase.
 
 ### `[harness]`
 

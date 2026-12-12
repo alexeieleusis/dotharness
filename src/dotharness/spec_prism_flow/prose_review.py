@@ -14,6 +14,7 @@ from dotharness.ai_backend import BackendOptions, launch
 from dotharness.backends import BackendName
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.phases import PhaseResolution, format_phase, with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.git_utils import git_toplevel
 from dotharness.spec_prism_flow.config import ProseReviewConfig
@@ -60,6 +61,17 @@ def _backend_options(backend: str, target_toplevel: Path) -> BackendOptions:
     return PROSE_REVIEW_PROFILES[BackendName(backend)](target_toplevel)
 
 
+def _phase_label(cfg: ProseReviewConfig) -> str:
+    """Render the phase, backend and model for a failure warning; never raises.
+
+    An unknown backend string cannot become a ``BackendName``, so the raw string is named instead."""
+    try:
+        return format_phase(PhaseResolution("prose_review", BackendName(cfg.backend), cfg.model, "phase"))
+    except ValueError:
+        line = f"phase prose_review -> backend {cfg.backend}"
+        return line if cfg.model is None else f"{line} [model {cfg.model}]"
+
+
 async def review_document(
     cfg: ProseReviewConfig,
     target_path: Path,
@@ -71,6 +83,7 @@ async def review_document(
     if not cfg.enabled:
         return
 
+    label = _phase_label(cfg)
     try:
         resolved_target = target_path.resolve()
         target_toplevel = await git_toplevel(resolved_target.parent)
@@ -83,6 +96,7 @@ async def review_document(
 
         prompt = _build_prompt(skill_path, relative_target)
         options = _backend_options(cfg.backend, target_toplevel)
+        options = with_model(options, cfg.model)
         result = await launch(
             cfg.backend,
             prompt,
@@ -92,10 +106,15 @@ async def review_document(
             backend_options=options,
         )
         if result.timed_out:
-            logger.warning("prose review of %s timed out after %ss", target_path, DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS)
+            logger.warning(
+                "prose review of %s failed (%s): timed out after %ss",
+                target_path,
+                label,
+                DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS,
+            )
         if result.not_found:
-            logger.warning("prose review of %s failed: %s backend executable not found", target_path, cfg.backend)
+            logger.warning("prose review of %s failed (%s): backend executable not found", target_path, label)
         if result.returncode != 0:
-            logger.warning("prose review of %s exited with code %s", target_path, result.returncode)
+            logger.warning("prose review of %s failed (%s): exited with code %s", target_path, label, result.returncode)
     except Exception as exc:
-        logger.warning("prose review of %s failed: %s", target_path, exc)
+        logger.warning("prose review of %s failed (%s): %s", target_path, label, exc)

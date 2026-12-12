@@ -6,6 +6,7 @@ import pytest
 
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.pi import PiOptions
 from dotharness.git_utils import GitError
 from dotharness.spec_prism_flow import prose_review
 from dotharness.spec_prism_flow.config import ProseReviewConfig
@@ -93,6 +94,28 @@ async def test_opencode_call_shape(tmp_path, monkeypatch, launch):
     assert kwargs["backend_options"].auto is False
 
 
+def _profile(backend, tmp_path, model=None):
+    if backend == "claude":
+        return ClaudeOptions(skip_permissions=True, disable_slash_commands=True, model=model)
+    if backend == "opencode":
+        return OpencodeOptions(standalone=True, opencode_dir=tmp_path, model=model)
+    return PiOptions(no_session=True, model=model)
+
+
+@pytest.mark.parametrize("model", [None, "m"])
+@pytest.mark.parametrize("backend", ["claude", "opencode", "pi"])
+async def test_model_applied_to_profile_options(tmp_path, monkeypatch, launch, backend, model):
+    target, _ = _setup(tmp_path, monkeypatch)
+
+    await prose_review.review_document(ProseReviewConfig(enabled=True, backend=backend, model=model), target)
+
+    args, kwargs = launch.call_args
+    assert args[0] == backend
+    assert kwargs["backend_options"] == _profile(backend, tmp_path, model)
+    assert kwargs["timeout"] == 900
+    assert kwargs["max_retries"] == 0
+
+
 async def test_toplevel_derived_from_target_path(tmp_path, monkeypatch, launch):
     target, _ = _setup(tmp_path, monkeypatch, "docs/plan.md")
     toplevel_mock = AsyncMock(return_value=tmp_path)
@@ -176,3 +199,70 @@ async def test_success_logs_nothing(tmp_path, monkeypatch, caplog, launch):
         await prose_review.review_document(ProseReviewConfig(enabled=True), target)
 
     assert caplog.text == ""
+
+
+_PHASE_TEXT = "phase prose_review -> backend opencode"
+
+
+@pytest.mark.parametrize(
+    ("result", "cause"),
+    [
+        (RunResult(returncode=124, stdout="", stderr="", timed_out=True), "timed out after 900s"),
+        (RunResult(returncode=127, stdout="", stderr="", not_found=True), "backend executable not found"),
+        (RunResult(returncode=3, stdout="", stderr=""), "exited with code 3"),
+    ],
+)
+async def test_failure_warning_names_phase_backend_and_cause(tmp_path, monkeypatch, caplog, launch, result, cause):
+    target, skill = _setup(tmp_path, monkeypatch)
+    launch.return_value = result
+
+    with caplog.at_level(logging.WARNING):
+        await prose_review.review_document(ProseReviewConfig(enabled=True, backend="opencode", model="m"), target)
+
+    assert f"prose review of {target} failed ({_PHASE_TEXT} [model m]): {cause}" in caplog.text
+    assert all(r.getMessage().startswith("prose review of") for r in caplog.records)
+    assert skill.name not in caplog.text
+
+
+async def test_exception_warning_names_phase_backend_and_cause(tmp_path, monkeypatch, caplog, launch):
+    target, _ = _setup(tmp_path, monkeypatch)
+    launch.side_effect = RuntimeError("backend blew up")
+
+    with caplog.at_level(logging.WARNING):
+        await prose_review.review_document(ProseReviewConfig(enabled=True, backend="opencode", model="m"), target)
+
+    assert f"prose review of {target} failed ({_PHASE_TEXT} [model m]): backend blew up" in caplog.text
+
+
+async def test_exception_before_launch_names_phase_and_backend(tmp_path, monkeypatch, caplog, launch):
+    monkeypatch.setattr(prose_review, "git_toplevel", AsyncMock(side_effect=GitError("not a git repo")))
+
+    with caplog.at_level(logging.WARNING):
+        await prose_review.review_document(ProseReviewConfig(enabled=True, backend="opencode"), tmp_path / "r.md")
+
+    assert _PHASE_TEXT in caplog.text
+    assert "not a git repo" in caplog.text
+
+
+@pytest.mark.parametrize(("model", "present"), [("m", True), (None, False)])
+async def test_failure_warning_model_only_when_set(tmp_path, monkeypatch, caplog, launch, model, present):
+    target, _ = _setup(tmp_path, monkeypatch)
+    launch.return_value = RunResult(returncode=3, stdout="", stderr="")
+
+    with caplog.at_level(logging.WARNING):
+        await prose_review.review_document(ProseReviewConfig(enabled=True, backend="opencode", model=model), target)
+
+    assert ("[model m]" in caplog.text) is present
+    assert (_PHASE_TEXT in caplog.text) is True
+    if not present:
+        assert "[model" not in caplog.text
+
+
+async def test_unknown_backend_warns_with_raw_name_and_does_not_raise(tmp_path, monkeypatch, caplog, launch):
+    target, _ = _setup(tmp_path, monkeypatch)
+
+    with caplog.at_level(logging.WARNING):
+        await prose_review.review_document(ProseReviewConfig(enabled=True, backend="nope"), target)
+
+    assert "phase prose_review -> backend nope" in caplog.text
+    launch.assert_not_called()
