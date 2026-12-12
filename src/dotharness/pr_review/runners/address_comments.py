@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import secrets
+import signal
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -9,6 +11,7 @@ from pathlib import Path
 from dotharness.code_host import (
     ChangeRequest,
     ChangeRequestState,
+    CheckStatus,
     CodeHost,
     CodeHostError,
     Comment,
@@ -32,6 +35,7 @@ from dotharness.pr_review.runners.address_comments_prompt import (  # noqa: F401
     _knowledge_doc_lines,
     _sanitize_comment_body,
 )
+from dotharness.pr_review.runners.ci_checks import read_host_checks
 from dotharness.pr_review.runners.common import (
     TIMEOUT_GIT,
     FatalGitError,
@@ -69,8 +73,27 @@ MAX_ROUNDS_PER_ROCKET = 10
 
 
 async def run(config: HarnessConfig) -> None:
-    with acquire_lock(config.lock_key):
-        await _run_locked(config)
+    # SIGTERM becomes asyncio cancellation of this task, like Ctrl-C; what cancellation does is up to
+    # `push_on_cancel` (see `_process_single_pr`). No-op where the loop cannot install signal handlers.
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    installed = False
+    prev_handler = None
+    if task is not None:
+        try:
+            prev_handler = signal.getsignal(signal.SIGTERM)
+            loop.add_signal_handler(signal.SIGTERM, task.cancel)
+            installed = True
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass
+    try:
+        with acquire_lock(config.lock_key):
+            await _run_locked(config)
+    finally:
+        if installed:
+            loop.remove_signal_handler(signal.SIGTERM)
+            if prev_handler is not None:
+                signal.signal(signal.SIGTERM, prev_handler)
 
 
 async def _run_locked(config: HarnessConfig) -> None:
@@ -123,6 +146,10 @@ async def _run_locked(config: HarnessConfig) -> None:
         plugin_prefix=plugin_prefix,
         repo_slug=config.repo_slug,
         vibe_types_repo=config.vibe_types_repo,
+        push_every_commits=config.address_comments.push_every_commits,
+        push_every_minutes=config.address_comments.push_every_minutes,
+        push_wait_for_ci=config.address_comments.push_wait_for_ci,
+        push_on_cancel=config.address_comments.push_on_cancel,
     )
     # Prune against *all* open PRs (not the author/assignee-filtered list), and skip on fetch failure,
     # so a PR that temporarily drops out of `prs` doesn't lose its replied keys.
@@ -177,6 +204,10 @@ class _ProcessPrContext:
     plugin_prefix: str | None = None
     repo_slug: str | None = None
     vibe_types_repo: Path | None = None
+    push_every_commits: int = 0
+    push_every_minutes: int = 60
+    push_wait_for_ci: bool = False
+    push_on_cancel: bool = False
     # Snapshots the pending-feedback gate already read, by PR number, so selection does not read reactions again.
     signal_snapshots: dict[int, "_SignalSnapshot"] = field(default_factory=dict)
 
@@ -230,12 +261,20 @@ async def _address_pending_comments(number: int, branch: str, ctx: _ProcessPrCon
     logger.info("PR #%d: found %d comment(s) to address", number, len(comments))
     head_sha = await get_head_sha(ctx.wdir, ctx.env)
     progress = _LoopProgress()
-    # Push policy, in one place: a cancelled run never pushes (the shielded git_restore in _process_single_pr
-    # preserves local commits under a recovery ref); a run whose history was rewritten never pushes either;
-    # any other outcome, including an unexpected error mid-loop, pushes whatever was committed so far.
+    # Push policy, in one place: a cancelled run pushes only when `push_on_cancel` is set (otherwise the shielded
+    # git_restore in _process_single_pr preserves local commits under a recovery ref); a run whose history was
+    # rewritten never pushes; any other outcome, including an unexpected error mid-loop, pushes whatever was
+    # committed so far. The cancel push and the final push are never deferred for CI.
     try:
         await _address_comments_loop(comments, number, branch, ctx, signals, head_sha, progress)
     except asyncio.CancelledError:
+        if ctx.push_on_cancel and not progress.rewritten:
+            # Plain (not shielded): bounded by TIMEOUT_GIT per git call; a second cancel aborts it. A failure
+            # must never suppress the CancelledError.
+            try:
+                await _push_branch(number, branch, ctx.wdir, ctx.env, comment_count=progress.addressed)
+            except Exception as ex:
+                logger.warning("PR #%d: push on cancel failed (%s)", number, type(ex).__name__)
         raise
     except BaseException:
         await _push_branch(number, branch, ctx.wdir, ctx.env, comment_count=progress.addressed)
@@ -251,6 +290,130 @@ class _LoopProgress:
 
     addressed: int = 0
     rewritten: bool = False
+    # `_monotonic()` value the push-cadence minutes condition counts from: anchored at the first unpushed
+    # commit (None while nothing is ahead). See `_cadence_due`.
+    time_mark: float | None = None
+    # Set once the "CI-aware pushing unavailable" warning has been logged, so it appears once per pass.
+    ci_unavailable_warned: bool = False
+
+    def reset_time_mark(self, now: float, still_ahead: bool) -> None:
+        """Re-anchor the time mark after a cadence push attempt: to `now` if commits are still ahead
+        (for example the push failed), else clear it."""
+        self.time_mark = now if still_ahead else None
+
+
+# Injectable clock for the push-cadence minutes condition; tests replace it to fake time.
+_monotonic = time.monotonic
+
+
+@dataclass(frozen=True)
+class _CadenceDue:
+    """A push is due: `condition` is "commits" or "minutes" (commits wins when both hold); `ahead` is the
+    commit count measured when the check ran."""
+
+    condition: str
+    ahead: int
+
+
+async def _ahead_commits(branch: str, wdir: str, env: dict, *, swallow_errors: bool = False) -> tuple[str, bool] | None:
+    """The `git log --oneline origin/<branch>..HEAD` result, shared by `_push_branch` and `_measure_ahead`:
+    the decoded stdout (commits ahead of origin, empty when nothing is ahead) and whether the git log failed
+    (`git log` itself failed, so the ahead state is unknown). Never returns None unless `swallow_errors`:
+    a call that raises only returns None there, so the cadence check cannot abort the pass (cancellation
+    is not an Exception and still propagates)."""
+    try:
+        result = await run_cmd(
+            ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
+            cwd=wdir,
+            env=env,
+            timeout=TIMEOUT_GIT,
+            check=False,
+        )
+    except Exception:
+        if not swallow_errors:
+            raise
+        logger.debug("git log for the push-cadence check could not run; treating as not due", exc_info=True)
+        return None
+    if result.returncode != 0:
+        return "", True
+    return result.stdout.decode("utf-8", errors="replace"), False
+
+
+def _ahead_count(commits: str) -> int:
+    return len(commits.strip().splitlines())
+
+
+async def _measure_ahead(branch: str, ctx: _ProcessPrContext) -> int | None:
+    """Commits ahead of `origin/<branch>` (the measure `_push_branch` uses); None if the git call fails."""
+    measured = await _ahead_commits(branch, ctx.wdir, ctx.env, swallow_errors=True)
+    if measured is None:
+        return None
+    commits, log_failed = measured
+    if log_failed:
+        return None
+    return _ahead_count(commits)
+
+
+def _cadence_enabled(ctx: _ProcessPrContext) -> bool:
+    return ctx.push_every_commits > 0 or ctx.push_every_minutes > 0
+
+
+async def _cadence_due(branch: str, ctx: _ProcessPrContext, progress: _LoopProgress) -> _CadenceDue | None:
+    """Mid-pass push cadence check; None when not due. With both keys 0, or after a rewrite, returns None
+    without any git call. Updates `progress.time_mark`: set on the first observed non-zero ahead count,
+    cleared when nothing is ahead, untouched when the ahead measurement fails."""
+    if progress.rewritten or not _cadence_enabled(ctx):
+        return None
+    ahead = await _measure_ahead(branch, ctx)
+    if ahead is None:
+        return None
+    now = _monotonic()
+    if ahead == 0:
+        progress.time_mark = None
+        return None
+    if progress.time_mark is None:
+        progress.time_mark = now
+    if ctx.push_every_commits > 0 and ahead >= ctx.push_every_commits:
+        return _CadenceDue("commits", ahead)
+    if ctx.push_every_minutes > 0 and now - progress.time_mark >= ctx.push_every_minutes * 60:
+        return _CadenceDue("minutes", ahead)
+    return None
+
+
+async def _ci_defers_push(number: int, ctx: _ProcessPrContext, progress: _LoopProgress) -> bool:
+    """True when a due cadence push should be deferred because a CI check is pending (`push_wait_for_ci`).
+
+    One checks read per call, none when `push_wait_for_ci` is off. Fails open: an unsupported host or a failed
+    read returns False (push anyway), warning once per pass. Only an explicit PENDING check defers; an empty
+    check list or missing required checks do not."""
+    if not ctx.push_wait_for_ci:
+        return False
+    try:
+        read = await read_host_checks(ctx.host, ctx.repo_ref, number, "", stack_root=False)
+    except UnsupportedCapabilityError:
+        read = None
+    if read is None:
+        if not progress.ci_unavailable_warned:
+            progress.ci_unavailable_warned = True
+            logger.warning("PR #%d: CI-aware pushing is unavailable on this host; cadence pushes proceed", number)
+        return False
+    if any(check.status is CheckStatus.PENDING for check in read.checks):
+        logger.info("PR #%d: cadence push deferred: CI checks are pending", number)
+        return True
+    return False
+
+
+async def _cadence_push(
+    number: int, branch: str, ctx: _ProcessPrContext, progress: _LoopProgress, due: _CadenceDue
+) -> None:
+    """Mid-pass push once `_cadence_due` reports a push is due. Logs one INFO line (before the push, so it
+    appears even when the push fails or is skipped), makes one `_push_branch` attempt, and resets the time
+    mark. A failed push is not an error: `_push_branch` logs the warning, the loop continues, and the next
+    comment retries if still due. Never retries within the same check."""
+    logger.info("PR #%d: cadence push (%s): %d commit(s) ahead", number, due.condition, due.ahead)
+    pushed = await _push_branch(number, branch, ctx.wdir, ctx.env, comment_count=progress.addressed)
+    # Success or "nothing ahead" leaves nothing unpushed (no mark); a failed push leaves commits ahead.
+    progress.reset_time_mark(_monotonic(), still_ahead=not pushed)
 
 
 async def _should_skip_comment(comment: dict, number: int, ctx: _ProcessPrContext) -> bool:
@@ -288,6 +451,9 @@ async def _address_comments_loop(
     progress: _LoopProgress,
 ) -> None:
     """Address each comment in turn; stops early and sets `progress.rewritten` if a backend run rewrote history."""
+    if _cadence_enabled(ctx) and (await _measure_ahead(branch, ctx) or 0) > 0:
+        # Commits already ahead when the pass starts: the time mark is the pass start.
+        progress.time_mark = _monotonic()
     for comment in comments:
         if await _should_skip_comment(comment, number, ctx):
             continue
@@ -325,6 +491,10 @@ async def _address_comments_loop(
                 recovery_ref or "(recovery ref could not be written — see reflog)",
             )
             return
+        due = await _cadence_due(branch, ctx, progress)
+        # A deferral resets nothing (counters and time mark stay), so the next comment re-evaluates.
+        if due is not None and not await _ci_defers_push(number, ctx, progress):
+            await _cadence_push(number, branch, ctx, progress, due)
 
 
 async def _save_recovery_ref(branch: str, sha: str | None, wdir: str, env: dict) -> str | None:
@@ -792,25 +962,21 @@ async def _push_branch(number: int, branch: str, wdir: str, env: dict, comment_c
     shows nothing ahead; if that `git log` fails the push is still attempted. Returns True
     for skip and success, False for a failed push (one attempt, no retry). `comment_count`
     is only used for the "pushed" log line."""
-    log_result = await run_cmd(
-        ["git", "log", "--oneline", f"origin/{branch}..HEAD"],
-        cwd=wdir,
-        env=env,
-        timeout=TIMEOUT_GIT,
-        check=False,
-    )
+    measured = await _ahead_commits(branch, wdir, env)
     commit_count = 0
-    if log_result.returncode == 0:
-        commits = log_result.stdout.decode("utf-8", errors="replace").strip()
-        if not commits:
-            return True
-        commit_count = len(commits.splitlines())
-        logger.info(
-            "PR #%d: about to push branch %s; commits ahead of origin:\n%s",
-            number,
-            branch,
-            commits,
-        )
+    commits = ""
+    if measured is not None:
+        commits, log_failed = measured
+        if not log_failed:
+            commit_count = _ahead_count(commits)
+            if not commits.strip():
+                return True  # git log says nothing is ahead: skip the push
+            logger.info(
+                "PR #%d: about to push branch %s; commits ahead of origin:\n%s",
+                number,
+                branch,
+                commits,
+            )
     push_result = await run_cmd(
         ["git", "push", "origin", branch],
         cwd=wdir,

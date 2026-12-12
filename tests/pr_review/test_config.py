@@ -637,6 +637,74 @@ def test_merge_max_changed_lines_invalid(tmp_path, bad):
         load_config(_merge_toml(tmp_path, f"max_changed_lines = {bad}"))
 
 
+# --- [address_comments] push cadence keys -------------------------------------------------------------------------
+
+
+def _ac_toml(tmp_path, body: str):
+    return _section_toml(tmp_path, "address_comments", body)
+
+
+def test_address_comments_push_defaults(minimal_toml):
+    ac = load_config(minimal_toml).address_comments
+    assert ac.push_every_commits == 0
+    assert ac.push_every_minutes == 60
+    assert ac.push_wait_for_ci is False
+    assert ac.push_on_cancel is False
+    assert ac.enabled is True
+    assert ac.trusted_commenters == "*"
+
+
+def test_address_comments_push_values_parsed(tmp_path):
+    body = 'push_every_commits = 5\npush_every_minutes = 15\npush_wait_for_ci = true\npush_on_cancel = true\ntrusted_commenters = ["a"]'
+    ac = load_config(_ac_toml(tmp_path, body)).address_comments
+    assert (ac.push_every_commits, ac.push_every_minutes) == (5, 15)
+    assert ac.push_wait_for_ci is True
+    assert ac.push_on_cancel is True
+    assert ac.trusted_commenters == ["a"]
+
+
+def test_address_comments_zero_accepted(tmp_path):
+    ac = load_config(_ac_toml(tmp_path, "push_every_commits = 0\npush_every_minutes = 0")).address_comments
+    assert ac.push_every_commits == 0
+    assert ac.push_every_minutes == 0
+
+
+@pytest.mark.parametrize("key", ["push_every_commits", "push_every_minutes"])
+@pytest.mark.parametrize("bad", ["-1", "true", "false", "2.5", '"3"'])
+def test_address_comments_int_keys_invalid(tmp_path, key, bad):
+    with pytest.raises(ConfigError, match=rf"address_comments\.{key} must be a non-negative integer"):
+        load_config(_ac_toml(tmp_path, f"{key} = {bad}"))
+
+
+@pytest.mark.parametrize("key", ["enabled", "push_wait_for_ci", "push_on_cancel"])
+@pytest.mark.parametrize("bad", ["1", '"yes"', "0"])
+def test_address_comments_bool_keys_invalid(tmp_path, key, bad):
+    with pytest.raises(ConfigError, match=rf"address_comments\.{key} must be a boolean"):
+        load_config(_ac_toml(tmp_path, f"{key} = {bad}"))
+
+
+def test_address_comments_unknown_key_rejected(tmp_path):
+    with pytest.raises(ConfigError, match=r"address_comments\.bogus is not a recognized key"):
+        load_config(_ac_toml(tmp_path, "bogus = 1"))
+
+
+def test_ci_fix_zero_still_positive_integer_error(tmp_path):
+    with pytest.raises(ConfigError, match=r"ci_fix\.max_fix_attempts must be a positive integer"):
+        load_config(_ci_fix_toml(tmp_path, "max_fix_attempts = 0"))
+
+
+def test_process_pr_context_push_field_defaults():
+    import dataclasses
+
+    from dotharness.pr_review.runners.address_comments import _ProcessPrContext
+
+    defaults = {f.name: f.default for f in dataclasses.fields(_ProcessPrContext)}
+    assert defaults["push_every_commits"] == 0
+    assert defaults["push_every_minutes"] == 60
+    assert defaults["push_wait_for_ci"] is False
+    assert defaults["push_on_cancel"] is False
+
+
 # --- packaging-sensitive path defaults (D-7, D-10) ---------------------------------------------------------------
 
 
