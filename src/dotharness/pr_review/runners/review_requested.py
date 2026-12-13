@@ -441,6 +441,14 @@ async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
     return ctx["diff_cache"][file]
 
 
+async def _build_diff_sections(ctx: dict, wdir: str, env: dict) -> str:
+    """The per-file review sections for every changed file, concatenated (diffs come from the shared cache)."""
+    return "".join([
+        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
+        for file in ctx["files"]
+    ])
+
+
 def _change_request(ctx: dict, pr_number: int) -> ChangeRequest:
     """The change request read when the PR context was gathered; a prompt that names it cannot be built without."""
     change_request = ctx["change_request"]
@@ -642,10 +650,7 @@ async def _run_traceability_review(
             (knowledge_dir / "review-traceability.md").read_text(encoding="utf-8"),
             await ctx["host"].discussion.prompt_variables(),
         )
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_traceability_review_flagged_locations(
             ctx["host"], ctx["repo"], pr_number, current_user
         )
@@ -753,10 +758,7 @@ async def _run_regret_review(
             (knowledge_dir / "review-regret.md").read_text(encoding="utf-8"),
             await ctx["host"].discussion.prompt_variables(),
         )
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         return build_regret_judgment_prompt(
             regret_instructions,
             extra_knowledge,
@@ -836,10 +838,7 @@ async def _run_conventions_review(
         conventions_instructions = render_prompt(
             (knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables
         )
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_conventions_review_flagged_locations(
             ctx["host"], ctx["repo"], pr_number, current_user
         )
