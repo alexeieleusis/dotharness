@@ -178,6 +178,14 @@ async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
     return ctx["diff_cache"][file]
 
 
+async def _build_diff_sections(ctx: dict, wdir: str, env: dict) -> str:
+    """Per-file diff sections for every changed file, shared by the PR-level pass prompts."""
+    return "".join([
+        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
+        for file in ctx["files"]
+    ])
+
+
 def _build_file_review_prompt(
     file: str,
     diff: str,
@@ -317,10 +325,7 @@ async def build_design_pass_prompt(
     """Shared diff-section + prompt assembly for the design pass and the test-layer pass
     (self_review.py and review_requested.py): same diff, metadata and already-flagged
     locations, different instructions. Pure: no backend call."""
-    diff_sections = "".join([
-        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-        for file in ctx["files"]
-    ])
+    diff_sections = await _build_diff_sections(ctx, wdir, env)
     prior_flagged_locations = await get_design_review_flagged_locations(ctx["host"], ctx["repo"], number, current_user)
     return build_design_review_prompt(
         instructions,
@@ -436,10 +441,7 @@ async def _run_conventions_review(
         return None
 
     async def build_prompt() -> str:
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_conventions_review_flagged_locations(
             ctx["host"], ctx["repo"], number, current_user
         )
@@ -482,10 +484,7 @@ async def _build_traceability_prompt(
     tickets: list[LinkedTicket],
     comment_cache: dict,
 ) -> str:
-    diff_sections = "".join([
-        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-        for file in ctx["files"]
-    ])
+    diff_sections = await _build_diff_sections(ctx, wdir, env)
     prior_flagged_locations = await get_traceability_review_flagged_locations(
         ctx["host"], ctx["repo"], number, current_user
     )
@@ -635,10 +634,7 @@ async def _run_regret_review(
         return None
 
     async def build_prompt() -> str:
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         return build_regret_judgment_prompt(
             regret_instructions,
             extra_knowledge,
