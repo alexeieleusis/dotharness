@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from dotharness import backends
+from dotharness.backends.phases import PhaseResolution, resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.lock import working_dir_lock_key
 from dotharness.paths import default_knowledge_dir, fallback_repo_slug, repo_slug_from_name
@@ -13,6 +16,18 @@ from dotharness.paths import default_knowledge_dir, fallback_repo_slug, repo_slu
 
 class ConfigError(ValueError):
     pass
+
+
+PHASES_SECTION = "harness.phases"
+valid_phases: tuple[str, ...] = (
+    "review",
+    "focused_review",
+    "self_review",
+    "address_comments",
+    "ci_fix",
+    "local_review",
+)
+_DEFAULT_BACKEND = "opencode"
 
 
 @dataclass
@@ -141,6 +156,19 @@ class HarnessSection:
     path_prepend: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     review_knowledge_file: Path | None = None
+    # Raw ``[harness.phases.<phase>]`` entries (read-only) and the per-phase resolutions computed at load.
+    phases: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: MappingProxyType({}))
+    resolutions: Mapping[str, PhaseResolution] = field(default_factory=lambda: MappingProxyType({}))
+
+    def resolve(self, phase: str) -> PhaseResolution:
+        """The backend/model resolution for ``phase``; computed on the fly for a section built without a load."""
+        found = self.resolutions.get(phase)
+        if found is not None:
+            return found
+        try:
+            return resolve_phase(self.phases, phase, self.backend, _DEFAULT_BACKEND, valid_phases, PHASES_SECTION)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
 
 
 @dataclass
@@ -395,10 +423,26 @@ def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None, b
     return host, dict(options), token_cmd, disclaimer
 
 
+def _parse_phases(
+    raw: Any, tool_backend: str | None
+) -> tuple[Mapping[str, Mapping[str, str]], dict[str, PhaseResolution]]:
+    if not isinstance(raw, dict):
+        raise ConfigError(f"[{PHASES_SECTION}] must be a table, got {type(raw).__name__}")  # noqa: TRY003
+    try:
+        resolutions = {
+            key: resolve_phase(raw, key, tool_backend, _DEFAULT_BACKEND, valid_phases, PHASES_SECTION)
+            for key in valid_phases
+        }
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    return MappingProxyType({k: MappingProxyType(dict(v)) for k, v in raw.items()}), resolutions
+
+
 def _parse_harness_section(h: dict) -> HarnessSection:
-    backend = h.get("backend", "opencode")
+    backend = h.get("backend", _DEFAULT_BACKEND)
     if backend not in backends.names():
         raise ConfigError(f"Invalid backend '{backend}': must be {backends.describe_names()}")  # noqa: TRY003
+    phases, resolutions = _parse_phases(h.get("phases", {}), h.get("backend"))
 
     path_prepend = list(h.get("path_prepend", {}).values())
     rkf = h.get("review_knowledge_file")
@@ -414,6 +458,8 @@ def _parse_harness_section(h: dict) -> HarnessSection:
         path_prepend=path_prepend,
         env=h.get("env", {}),
         review_knowledge_file=Path(rkf).expanduser() if rkf else None,
+        phases=phases,
+        resolutions=MappingProxyType(resolutions),
     )
 
 
