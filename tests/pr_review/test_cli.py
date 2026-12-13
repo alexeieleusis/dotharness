@@ -528,3 +528,73 @@ def test_run_all_absent_base_ref_error_names_ref_and_source(minimal_toml, tmp_xd
     assert len(messages) == 1
     assert "origin/develop" in messages[0]
     assert "config" in messages[0]
+
+
+def _with_phases(toml, phases_text):
+    toml.write_text(toml.read_text() + phases_text)
+
+
+def _which_only(*present):
+    return lambda exe, *a, **k: f"/usr/bin/{exe}" if exe in present else None
+
+
+def test_validate_output_unchanged_without_phase_backend(minimal_toml):
+    with (
+        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
+    ):
+        result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
+    assert result.exit_code == 0
+    assert result.stdout == "Config valid: acme/frontend backend=opencode\n"
+
+
+def test_validate_model_only_phase_keeps_plain_output(minimal_toml):
+    _with_phases(minimal_toml, '\n[harness.phases.review]\nmodel = "m1"\n')
+    with (
+        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
+    ):
+        result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
+    assert result.exit_code == 0
+    assert result.stdout == "Config valid: acme/frontend backend=opencode\n"
+
+
+def test_validate_two_backends_lists_phases(minimal_toml):
+    _with_phases(
+        minimal_toml, '\n[harness.phases.review]\nbackend = "opencode"\n[harness.phases.ci_fix]\nbackend = "claude"\n'
+    )
+    with (
+        patch("shutil.which", side_effect=_which_only("opencode", "claude")) as which,
+        patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
+    ):
+        result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
+    assert result.exit_code == 0
+    assert result.stdout == "Config valid: acme/frontend backend=opencode phases: review=opencode ci_fix=claude\n"
+    checked = {c.args[0] for c in which.call_args_list}
+    assert {"opencode", "claude"} <= checked
+
+
+def test_validate_missing_phase_backend_binary_names_phase(minimal_toml):
+    _with_phases(minimal_toml, '\n[harness.phases.ci_fix]\nbackend = "claude"\n')
+    with (
+        patch("shutil.which", side_effect=_which_only("opencode")),
+        patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
+    ):
+        result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
+    assert result.exit_code == 1
+    assert "harness.phases.ci_fix.backend: binary 'claude' not found on PATH" in result.output
+    assert "binary 'opencode'" not in result.output
+
+
+def test_validate_unused_tool_backend_not_checked(minimal_toml):
+    phases = "".join(
+        f'[harness.phases.{p}]\nbackend = "claude"\n'
+        for p in ("review", "focused_review", "self_review", "address_comments", "ci_fix", "local_review")
+    )
+    _with_phases(minimal_toml, "\n" + phases)
+    with (
+        patch("shutil.which", side_effect=_which_only("claude")),
+        patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
+    ):
+        result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
+    assert result.exit_code == 0
