@@ -17,6 +17,7 @@ from dotharness.pr_review.config import (
 )
 from dotharness.pr_review.runners import address_comments, ci_fix, focused_review, review_requested, self_review
 from dotharness.pr_review.runners.local_review import address as local_address
+from dotharness.pr_review.runners.local_review.types import LocalReviewError
 from dotharness.pr_review.runners.phase_backend import start_phase
 from tests.pr_review.runners.runner_support import REPO, make_scaffold
 
@@ -202,12 +203,12 @@ async def test_missing_binary_fails_before_any_work(tmp_path, phase, module, cal
     assert "not found on PATH" in message
 
 
-def test_local_review_missing_binary_raises_config_error(tmp_path):
+def test_local_review_missing_binary_raises_local_review_error(tmp_path):
     cfg = _cfg(tmp_path, {"local_review": {"backend": "pi"}})
     with (
         patch(_WHICH, side_effect=lambda exe, path=None: None if exe == "pi" else "/bin/stub"),
         patch.object(local_address, "Backend") as be,
-        pytest.raises(ConfigError, match=r"local_review.*pi.*not found on PATH"),
+        pytest.raises(LocalReviewError, match=r"local_review.*pi.*not found on PATH"),
     ):
         local_address._make_backend(cfg, identity_check=None)
     be.assert_not_called()

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.config import ConfigError, HarnessConfig
 from dotharness.pr_review.runners.common import (
     build_agent_base_env,
     get_file_diff,
@@ -238,7 +238,11 @@ def _resolution_decision(path: Path) -> str | None:
 
 
 def _make_backend(config: HarnessConfig, max_retries: int = 1, *, identity_check: IdentityCheck | None) -> Backend:
-    resolution = start_phase(config, "local_review")
+    try:
+        resolution = start_phase(config, "local_review")
+    except ConfigError as exc:
+        # callers only map LocalReviewError to a clean exit, so re-raise with the same message
+        raise LocalReviewError(str(exc)) from exc
     return Backend(
         resolution.backend.value,
         config.harness.backend_timeout_seconds,
