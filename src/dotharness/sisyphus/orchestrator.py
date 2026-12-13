@@ -1689,6 +1689,13 @@ class _Run:
             return [], "no changed files to gate"
         plan = gate_plan(self.repo, dirs, commands, entries)
         if not plan:
+            root = self.repo.resolve()
+            root_untouched = all(d.resolve() != root for d in dirs)
+            # O-1 (open decision): with build.commands configured and the root untouched, the empty plan is blamed on
+            # build.commands even when entries exist but none applies (mixed case). One-line change: add
+            # `and entries is None` to this condition to report the entry reason in the mixed case instead.
+            if commands is not None and root_untouched:
+                return [], "build.commands runs only at the repo root, which this change did not touch"
             return [], "no [[build.gate]] entry applies to the touched package directories"
         return plan, None
 
@@ -1707,11 +1714,13 @@ class _Run:
     async def gate(self) -> None:
         """Run the gate commands in each touched package dir at HEAD; record the first failure.
 
-        Per directory, the plain ``build.commands`` run first, then the ``[[build.gate]]`` entries that apply
-        to it, in file order. An entry with ``packages`` applies only to a touched directory equal to one of
-        them; an entry without ``packages`` applies to every touched directory. When neither source exists,
-        when there are no changed files, or when only entries exist and none applies, note that the gate was
-        not run, write no gate record and return. The plan, and the reason there is none, come from
+        ``build.commands`` run only with cwd = the repo root, and only when the root is among the touched package
+        directories. ``[[build.gate]]`` entries apply per touched directory, in file order: an entry with
+        ``packages`` applies only to a touched directory equal to one of them; an entry without ``packages``
+        applies to every touched directory, including a touched root. At the root, the commands run first, then
+        the matching entries. When neither source exists, when there are no changed files, or when no command or
+        entry applies, note that the gate was not run, write no gate record and return. The plan, and the reason
+        there is none, come from
         :meth:`build_gate_plan`. A failing command is recorded in ``gate_failure`` and noted; the remaining commands
         are skipped and nothing is raised, so the run still completes.
         """
