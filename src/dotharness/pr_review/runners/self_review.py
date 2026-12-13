@@ -685,23 +685,19 @@ async def _run_regret_review(
 
 
 async def _run_summary(
-    summary_instructions: str,
-    extra_knowledge: str | None,
+    cycle: "_CycleContext",
     pr: ChangeRequest,
     number: int,
-    config,
-    host: CodeHost,
-    repo: RepositoryRef,
     files: list[str],
     pr_description: str | None,
     vibe_heal_context: str | None,
-    backend: Backend,
-    wdir: str,
-    current_user: str,
 ) -> bool:
+    config = cycle.config
+    backend = cycle.backend
+    wdir = cycle.wdir
     summary_prompt = build_summary_prompt(
-        summary_instructions,
-        extra_knowledge,
+        cycle.summary_instructions,
+        cycle.extra_knowledge,
         pr.url,
         number,
         config.repo.name,
@@ -717,7 +713,7 @@ async def _run_summary(
     except subprocess.TimeoutExpired:
         logger.exception("PR #%d: summary backend timed out", number)
         return True
-    comment_status = await check_review_summary_comment_status(host, repo, number, current_user)
+    comment_status = await check_review_summary_comment_status(cycle.host, cycle.repo, number, cycle.current_user)
     if comment_status is None:
         logger.warning(
             "PR #%d: could not confirm summary comment status (comment check failed) — "
@@ -808,19 +804,12 @@ async def _process_single_pr(
                     config.repo_slug,
                 )
                 summary_failure = await _run_summary(
-                    cycle.summary_instructions,
-                    extra_knowledge,
+                    cycle,
                     pr,
                     number,
-                    config,
-                    cycle.host,
-                    cycle.repo,
                     ctx["files"],
                     ctx["pr_description"],
                     ctx["vibe_heal_context"],
-                    backend,
-                    wdir,
-                    current_user,
                 )
                 if not file_failure and not summary_failure:
                     reviewed.add(number)
