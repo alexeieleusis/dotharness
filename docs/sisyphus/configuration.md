@@ -281,8 +281,9 @@ Optional.
 
 Optional. This table is not part of `.sisyphus.toml`. The gate reads it from `.spec-prism-flow.toml` (default
 `<repo_dir>/.spec-prism-flow.toml`; each item works on its own copy). Sisyphus does not validate it at load time.
-A malformed `build.commands` or `[[build.gate]]` entry is an error naming the file and key. It is raised in the open-PR
-stage, before any PR is created.
+A malformed `build.commands` or `[[build.gate]]` entry is an error naming the file and key. It is raised the first time
+the gate plan is built — the refactor or prework stage, when that stage has commits — and the open-PR stage validates
+again before creating a PR.
 
 | Key | Type | Default |
 |---|---|---|
@@ -361,7 +362,9 @@ There is no `[build.dirs]` table and no config key that chooses where `build.com
 #### When the gate does not run
 
 The gate adds a note `gate not run for PR #N: <reason>` to the digest, or `gate not run: <reason>` when there is no
-PR number (no code host, or no PR). It writes no gate record, so the PR does not merge through
+PR number (no code host, or no PR). In the refactor and prework stages the note is prefixed with the stage label
+instead: `refactor gate not run: <reason>` (also `health gate not run: <reason>` and `prework gate not run: <reason>`)
+— there is no PR number yet. It writes no gate record, so the PR does not merge through
 [`pr_review merge`](../pr_review/commands/merge.md). The reason is one of:
 
 - `no build.commands in <spf>`: neither `build.commands` nor `[[build.gate]]` is configured. `<spf>` is the path of
