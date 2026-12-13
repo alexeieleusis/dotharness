@@ -4,7 +4,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from dotharness.code_host import (
     ChangeRequest,
@@ -882,6 +882,38 @@ async def _process_single_pr(
         await git_restore(cycle.original_sha, pr.head_reference, wdir, env)
 
 
+def _render_optional_prompt(path: Path, variables: dict[str, Any], enabled: bool) -> str:
+    """Render the prompt at ``path`` when ``enabled``; otherwise an empty string."""
+    return render_prompt(path.read_text(encoding="utf-8"), variables) if enabled else ""
+
+
+async def _resolve_files_summary(
+    number: int,
+    config: HarnessConfig,
+    host: CodeHost,
+    repo: RepositoryRef,
+    current_user: str,
+    reviewed: set[int],
+) -> bool:
+    """Decide whether the file/summary passes run for PR ``number``.
+
+    Records already-reviewed PRs in ``reviewed`` and persisted state as a side effect.
+    """
+    skip = await _should_skip_pr(number, host, repo, current_user, reviewed)
+    if skip is None:
+        logger.warning(
+            "PR #%d: could not confirm review status (comment check failed) — "
+            "skipping file/summary review this cycle without marking reviewed",
+            number,
+        )
+    elif skip and number not in reviewed:
+        reviewed.add(number)
+        sr_state = state.read_self_review_state(config.repo_slug)
+        sr_state["partial_reviews"].pop(str(number), None)
+        state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+    return skip is False
+
+
 async def _run_locked(config: HarnessConfig) -> None:
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
@@ -906,20 +938,14 @@ async def _run_locked(config: HarnessConfig) -> None:
     traceability_instructions = render_prompt(
         (knowledge_dir / "review-traceability.md").read_text(encoding="utf-8"), variables
     )
-    test_layer_instructions = (
-        render_prompt((knowledge_dir / "review-test-layers.md").read_text(encoding="utf-8"), variables)
-        if config.test_layer_review.enabled
-        else ""
+    test_layer_instructions = _render_optional_prompt(
+        knowledge_dir / "review-test-layers.md", variables, config.test_layer_review.enabled
     )
-    regret_instructions = (
-        render_prompt((knowledge_dir / "review-regret.md").read_text(encoding="utf-8"), variables)
-        if config.regret_review.enabled
-        else ""
+    regret_instructions = _render_optional_prompt(
+        knowledge_dir / "review-regret.md", variables, config.regret_review.enabled
     )
-    conventions_instructions = (
-        render_prompt((knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables)
-        if config.convention_docs.enabled
-        else ""
+    conventions_instructions = _render_optional_prompt(
+        knowledge_dir / "review-conventions.md", variables, config.convention_docs.enabled
     )
     extra_knowledge = _get_extra_knowledge(config)
     backend = await _build_backend(config, host, repo, env)
@@ -953,19 +979,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         run_conventions = config.convention_docs.enabled and number not in conventions_reviewed
         if run_conventions and not await _conventions_outstanding(number, config, host, repo, current_user):
             run_conventions = False
-        skip = await _should_skip_pr(number, host, repo, current_user, reviewed)
-        run_files_summary = skip is False
-        if skip is None:
-            logger.warning(
-                "PR #%d: could not confirm review status (comment check failed) — "
-                "skipping file/summary review this cycle without marking reviewed",
-                number,
-            )
-        elif skip and number not in reviewed:
-            reviewed.add(number)
-            sr_state = state.read_self_review_state(config.repo_slug)
-            sr_state["partial_reviews"].pop(str(number), None)
-            state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+        run_files_summary = await _resolve_files_summary(number, config, host, repo, current_user, reviewed)
 
         if not run_files_summary and not run_design and not run_traceability and not run_regret and not run_conventions:
             continue
