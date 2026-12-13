@@ -1,4 +1,5 @@
-"""Per-phase backend resolution shared by the runners: pre-flight availability check and start-of-run logging.
+"""Per-phase backend resolution shared by the runners: pre-flight availability check, start-of-run logging, and
+backend construction.
 
 Neither the log line nor the error carries argv, environment or backend output.
 """
@@ -9,9 +10,11 @@ from shutil import which
 
 from dotharness import backends
 from dotharness.backends.phases import PhaseResolution, format_phase
+from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import ConfigError, HarnessConfig
+from dotharness.repo_guard import IdentityCheck
 
-__all__ = ["start_phase"]
+__all__ = ["build_backend", "start_phase"]
 
 logger = logging.getLogger(__name__)
 
@@ -32,3 +35,30 @@ def start_phase(config: HarnessConfig, phase: str) -> PhaseResolution:
         )
     logger.info("%s", format_phase(resolution))
     return resolution
+
+
+def build_backend(
+    config: HarnessConfig,
+    phase: str,
+    env: dict[str, str],
+    *,
+    identity_check: IdentityCheck | None = None,
+    max_retries: int = 1,
+) -> Backend:
+    """Resolve the phase, pre-flight its backend, log it, and construct a :class:`Backend`.
+
+    This is the single entry point that ties ``phase → Backend`` together: resolve, availability check, start-of-run
+    log, and construction. A new phase that forgets the pre-flight or the model is not possible — every step lives
+    here. Callers supply only the env, identity check and max_retries; everything else is derived from config and
+    the phase name.
+    """
+    resolution = start_phase(config, phase)
+    return Backend(
+        resolution.backend.value,
+        config.harness.backend_timeout_seconds,
+        config.harness.path_prepend,
+        env,
+        identity_check=identity_check,
+        max_retries=max_retries,
+        model=resolution.model,
+    )
