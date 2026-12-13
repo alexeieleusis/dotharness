@@ -217,18 +217,23 @@ async def _state_problem(wdir: Path, branch: str) -> str | None:
     return None
 
 
-def _resolution_decision(path: Path) -> str | None:
-    """`fixed` / `declined` from the first line of the resolution file, else None."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+def _parse_decision(text: str) -> str | None:
+    """`fixed` / `declined` from the first line of resolution text, else None."""
     lines = text.strip().splitlines()
     first = lines[0].strip().lower() if lines else ""
     for decision in (OUTCOME_FIXED, OUTCOME_DECLINED):
         if first == f"decision: {decision}":
             return decision
     return None
+
+
+def _resolution_decision(path: Path) -> str | None:
+    """`fixed` / `declined` from the first line of the resolution file, else None."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return _parse_decision(text)
 
 
 def _make_backend(config: HarnessConfig, max_retries: int = 1, *, identity_check: IdentityCheck | None) -> Backend:
