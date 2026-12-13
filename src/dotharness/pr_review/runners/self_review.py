@@ -2,9 +2,10 @@ import logging
 import os
 import subprocess
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from dotharness.code_host import (
     ChangeRequest,
@@ -873,7 +874,7 @@ async def _process_single_pr(
         await git_restore(cycle.original_sha, pr.head_reference, wdir, env)
 
 
-def _render_optional_prompt(path: Path, variables: dict[str, Any], enabled: bool) -> str:
+def _render_optional_prompt(path: Path, variables: Mapping[str, str], enabled: bool) -> str:
     """Render the prompt at ``path`` when ``enabled``; otherwise an empty string."""
     return render_prompt(path.read_text(encoding="utf-8"), variables) if enabled else ""
 
