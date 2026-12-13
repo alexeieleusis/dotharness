@@ -382,6 +382,16 @@ async def _failed_step_from_api(host: CodeHost, repo: RepositoryRef, check: Chec
     return job.failed_step if job is not None and job.failed_step else None
 
 
+async def _read_log_and_step_name(host: CodeHost, repo: RepositoryRef, check: Check) -> tuple[str, str | None]:
+    """The failing log of a check and the name of its failed step (None when the log is empty or names no step).
+
+    A host failure is a ``CiFixError`` (``UnsupportedCapabilityError`` stops).
+    """
+    log = await _read_failed_log(host, repo, check)
+    step_name = (_failed_step_name(log) or await _failed_step_from_api(host, repo, check)) if log else None
+    return log, step_name
+
+
 # ---------------------------------------------------------------------------
 # Finding the command in .github/workflows/ (FR-5)
 # ---------------------------------------------------------------------------
@@ -827,8 +837,7 @@ async def _leftover_conflict_markers(wdir: str, env: dict) -> list[str]:
 async def _lookup_step(check: Check, host: CodeHost, repo: RepositoryRef, wdir: str) -> tuple[_Step | None, str]:
     """The runnable step of a failing check in the checked-out tree, or None and why it was not found."""
     try:
-        log = await _read_failed_log(host, repo, check)
-        step_name = (_failed_step_name(log) or await _failed_step_from_api(host, repo, check)) if log else None
+        _log, step_name = await _read_log_and_step_name(host, repo, check)
     except CiFixError as e:
         return None, str(e)
     if step_name is None:
@@ -916,8 +925,7 @@ async def _fix_check(
     # A host failure while reading the log or job (expired logs, 404, rate limit) is a per-check parse failure:
     # record the digest and let the caller try the next candidate instead of failing the whole PR.
     try:
-        log = await _read_failed_log(host, repo, check)
-        step_name = (_failed_step_name(log) or await _failed_step_from_api(host, repo, check)) if log else None
+        log, step_name = await _read_log_and_step_name(host, repo, check)
     except CiFixError as e:
         _digest(OUTCOME_PARSE_FAILURE, number, check.name, str(e))
         return False
