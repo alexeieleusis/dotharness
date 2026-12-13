@@ -698,7 +698,6 @@ async def _run_summary(
     backend: Backend,
     wdir: str,
     current_user: str,
-    env: dict,
 ) -> bool:
     summary_prompt = build_summary_prompt(
         summary_instructions,
@@ -822,7 +821,6 @@ async def _process_single_pr(
                     backend,
                     wdir,
                     current_user,
-                    env,
                 )
                 if not file_failure and not summary_failure:
                     reviewed.add(number)
