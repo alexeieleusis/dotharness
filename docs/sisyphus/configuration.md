@@ -289,7 +289,9 @@ stage, before any PR is created.
 | `commands` | list of strings | none |
 | `gate` | array of tables (`[[build.gate]]`) | none |
 
-The gate runs in the open-PR stage, at HEAD, over the *touched package directories*. A touched package
+The gate plan runs in three places: the refactor stage (after each group's commits, and over the health step's
+commits), the prework stage (once, when the pre-work branch has commits) and the open-PR stage (at HEAD). It covers
+the *touched package directories*. A touched package
 directory is the nearest ancestor of a changed file (starting at the file's own directory) that holds a package
 marker: `Makefile`, `pyproject.toml`, `package.json`, `Cargo.toml` or `go.mod`. A changed file with no marked
 ancestor below the root belongs to the repo root.
@@ -376,8 +378,9 @@ PR number (no code host, or no PR). It writes no gate record, so the PR does not
 - The first failing command is recorded and the remaining commands are skipped. The run sets `GATE_FAILED_KEY`
   (`"gate-failed"`) to 1 in the run record's retries and adds the note
   `gate command '<cmd>' failed in <dir> (exit N): <tail>`.
-- The gate does not raise. The refactor stage turns a failed gate into a C5 stop (see the C5 row of the
-  [stop table](usage.md#stopped-items-and-resume)). The gate itself only sets the flag.
+- In the open-PR stage the gate does not raise: the failure is recorded and the run completes. In the refactor and
+  prework stages a failed gate stops at C5 (see the C5 row of the
+  [stop table](usage.md#stopped-items-and-resume)).
 - The gate record `{"head_sha": "<sha>"}` is written only when at least one command ran, all passed and a PR number
   exists.
 
