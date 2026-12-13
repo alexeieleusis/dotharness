@@ -249,6 +249,21 @@ def test_init_template_has_commented_auto_approve_block():
     assert "auto_approve" not in tomllib.loads(TEMPLATE)
 
 
+def test_init_template_has_commented_phases_block_and_all_backends():
+    from dotharness import backends
+    from dotharness.pr_review.config import valid_phases
+
+    assert "# [harness.phases.review]" in TEMPLATE
+    assert "# [harness.phases.ci_fix]" in TEMPLATE
+    backend_line = next(line for line in TEMPLATE.splitlines() if line.startswith("backend = "))
+    for name in backends.names():
+        assert f'"{name}"' in backend_line
+    assert "pi" in backend_line
+    assert all(p in TEMPLATE for p in valid_phases)
+    assert "__" not in TEMPLATE
+    assert "phases" not in tomllib.loads(TEMPLATE)["harness"]
+
+
 @pytest.mark.parametrize(("command", "module"), [("ci-fix", "ci_fix"), ("merge", "merge")])
 def test_new_runner_registered_under_run(command, module):
     result = CliRunner().invoke(cli, ["run", "--help"])

@@ -37,7 +37,7 @@ TEMPLATE = """\
 # vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
 
 [harness]
-backend = "opencode"               # "opencode" or "claude"
+backend = "opencode"               # __BACKENDS__
 # host_token_cmd = "..."            # command printing the host token; absent means the host's default
 # host = "reference"                # code host; absent means "reference"
 # disclaimer = false                # drop the AI disclaimer from posted text; absent means on
@@ -52,6 +52,14 @@ backend_timeout_seconds = 900
 
 # [harness.env]
 # JAVA_HOME = "/Users/you/.sdkman/candidates/java/current"
+
+# Per-phase backend and model. Valid phases: __PHASES__.
+# A phase without an entry uses [harness] backend and the backend's default model.
+# [harness.phases.review]
+# backend = "claude"                # __BACKENDS__
+# model = "<model>"                 # optional; non-empty string
+# [harness.phases.ci_fix]
+# backend = "pi"
 
 # review_knowledge_file = "/path/to/review-guide.md"
 
@@ -84,7 +92,9 @@ enabled = false
 # coverage = false
 # timeout = 300
 # env_file = "~/secrets/api.env.vibeheal"  # optional vibe-heal env file; may live outside the repo
-"""
+""".replace("__BACKENDS__", " or ".join(f'"{n}"' for n in backends.names())).replace(
+    "__PHASES__", ", ".join(valid_phases)
+)
 
 HARNESS_CONFIG = ".harness.toml"
 XDG_LOGS = data_dir() / "logs"
