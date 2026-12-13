@@ -34,7 +34,6 @@ from dotharness.pr_review.runners.common import (
     get_change_request,
     get_changed_files,
     get_conventions_review_flagged_locations,
-    get_file_diff,
     get_pr_base_branch,
     get_pr_description,
     get_pr_head_sha,
@@ -70,7 +69,12 @@ from dotharness.pr_review.runners.regret_review import (
     parse_regret_judgment,
     post_regret_comment,
 )
-from dotharness.pr_review.runners.self_review import build_design_pass_prompt, run_test_layer_pass
+from dotharness.pr_review.runners.self_review import (
+    _build_diff_sections,
+    _cached_file_diff,
+    build_design_pass_prompt,
+    run_test_layer_pass,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -430,23 +434,6 @@ async def _gather_pr_context(
         "files": files,
         "diff_cache": {},
     }
-
-
-async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
-    """The file/summary pass and the design pass both need every changed file's diff;
-    caching on ctx means a PR processed by both in the same cycle only runs `git diff`
-    once per file instead of twice."""
-    if file not in ctx["diff_cache"]:
-        ctx["diff_cache"][file] = await get_file_diff(file, ctx["base_branch"], wdir, env)
-    return ctx["diff_cache"][file]
-
-
-async def _build_diff_sections(ctx: dict, wdir: str, env: dict) -> str:
-    """The per-file review sections for every changed file, concatenated (diffs come from the shared cache)."""
-    return "".join([
-        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-        for file in ctx["files"]
-    ])
 
 
 def _change_request(ctx: dict, pr_number: int) -> ChangeRequest:

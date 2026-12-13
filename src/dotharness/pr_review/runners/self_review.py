@@ -172,14 +172,17 @@ def _change_request(ctx: dict, number: int) -> ChangeRequest:
 async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
     """The file+summary pass and the design pass both need every changed file's diff;
     caching on ctx means a PR processed by both in the same cycle only runs `git diff`
-    once per file instead of twice."""
+    once per file instead of twice. Shared with review_requested.py, whose passes use
+    the identical ctx shape."""
     if file not in ctx["diff_cache"]:
         ctx["diff_cache"][file] = await get_file_diff(file, ctx["base_branch"], wdir, env)
     return ctx["diff_cache"][file]
 
 
 async def _build_diff_sections(ctx: dict, wdir: str, env: dict) -> str:
-    """Per-file diff sections for every changed file, shared by the PR-level pass prompts."""
+    """Per-file diff sections for every changed file, shared by the PR-level pass
+    prompts. Also imported by review_requested.py, whose passes build the same
+    sections, so a change here never has to be made twice."""
     return "".join([
         build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
         for file in ctx["files"]

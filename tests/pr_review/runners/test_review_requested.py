@@ -105,7 +105,9 @@ def _full_run_mocks(*, prs=None, changed_files=None, skip_pr=False):
             return_value=make_change_request(1, url="u"),
         ),
         patch("dotharness.pr_review.runners.review_requested.get_changed_files", return_value=changed_files),
-        patch("dotharness.pr_review.runners.review_requested.get_file_diff", return_value="@@diff"),
+        # _cached_file_diff/_build_diff_sections are imported from self_review, so the
+        # git diff they run is patched on the module that defines them.
+        patch("dotharness.pr_review.runners.self_review.get_file_diff", return_value="@@diff"),
         patch("dotharness.pr_review.runners.review_requested.os") as os_mock,
         patch("dotharness.pr_review.runners.review_requested.Backend") as backend,
     ):
