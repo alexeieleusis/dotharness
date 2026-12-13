@@ -155,7 +155,9 @@ Settings live in the `[ci_fix]` section of `.harness.toml` (see
     - the check still fails on the rebased tree (`rebase-still-failing`)
 
 Each digest is a log line
-`ci-fix digest: <outcome> pr=<n> check=<name> <detail>`. The four rebase
+`ci-fix digest: <outcome> pr=<n> check=<name> backend=<name> <detail>`.
+`backend` is the backend the run resolved for the `ci_fix` phase, and it names
+the same phase resolution the backend was built from. The four rebase
 outcomes below have this content. A rebase digest with no failing check shows
 `check='-'`. That is the no-check sentinel.
 

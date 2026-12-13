@@ -123,8 +123,9 @@ async def test_self_review_build_backend_uses_its_phase(tmp_path):
 
 async def test_ci_fix_new_backend_uses_the_shared_phase(tmp_path):
     scaffold = _scaffold()
+    resolution = start_phase(_cfg(tmp_path, _PHASES), "ci_fix")
     with patch.object(ci_fix, "Backend") as be:
-        await ci_fix._new_backend(_cfg(tmp_path, _PHASES), scaffold.host, REPO)
+        await ci_fix._new_backend(_cfg(tmp_path, _PHASES), scaffold.host, REPO, resolution)
     assert be.call_args.args[0] == "claude"
     assert be.call_args.kwargs["model"] == "m-ci"
 
@@ -140,8 +141,9 @@ def test_local_review_make_backend_uses_its_phase(tmp_path):
 async def test_without_phases_every_site_keeps_the_tool_backend_and_no_model(tmp_path):
     cfg = _cfg(tmp_path)
     scaffold = _scaffold()
+    resolution = start_phase(cfg, "ci_fix")
     with patch.object(ci_fix, "Backend") as be:
-        await ci_fix._new_backend(cfg, scaffold.host, REPO)
+        await ci_fix._new_backend(cfg, scaffold.host, REPO, resolution)
     assert (be.call_args.args[0], be.call_args.kwargs["model"]) == ("opencode", None)
     with patch.object(local_address, "Backend") as be:
         local_address._make_backend(cfg, identity_check=None)
