@@ -1910,7 +1910,7 @@ def test_no_module_state_carries_the_backend_into_the_digest():
     assert signature.parameters["backend"].default is inspect.Parameter.empty
     # The first parameter is the backend: a call without it is a TypeError, not a silent default.
     with pytest.raises(TypeError):
-        ci_fix._digest("cap-reached", 1)
+        ci_fix._digest()  # ty: ignore[missing-argument]
 
 
 async def test_backend_and_digest_share_one_ci_fix_resolution(tmp_path, caplog):

@@ -1019,9 +1019,9 @@ def test_phases_parse_all_six_keys(tmp_path):
 def test_phases_read_only(tmp_path):
     cfg = _phase_cfg(tmp_path, '[harness.phases.review]\nmodel = "x"')
     with pytest.raises(TypeError):
-        cfg.harness.phases["review"] = {}  # ty: ignore[invalid-assignment]
+        cfg.harness.phases["review"] = {}
     with pytest.raises(TypeError):
-        cfg.harness.phases["review"]["model"] = "y"  # ty: ignore[invalid-assignment]
+        cfg.harness.phases["review"]["model"] = "y"
 
 
 def test_tool_level_backend_inherited_by_phases(tmp_path):
