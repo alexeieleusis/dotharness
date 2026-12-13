@@ -761,6 +761,14 @@ class _PassFlags:
     conventions: bool
 
 
+def _record_reviewed(config: HarnessConfig, reviewed: set[int], number: int) -> None:
+    """Mark PR ``number`` fully reviewed: add it to ``reviewed`` and persist, dropping its partial-review progress."""
+    reviewed.add(number)
+    sr_state = state.read_self_review_state(config.repo_slug)
+    sr_state["partial_reviews"].pop(str(number), None)
+    state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+
+
 async def _process_single_pr(
     pr: ChangeRequest,
     number: int,
@@ -808,10 +816,7 @@ async def _process_single_pr(
                     ctx["vibe_heal_context"],
                 )
                 if not file_failure and not summary_failure:
-                    reviewed.add(number)
-                    sr_state = state.read_self_review_state(config.repo_slug)
-                    sr_state["partial_reviews"].pop(str(number), None)
-                    state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+                    _record_reviewed(config, reviewed, number)
                 elif not file_failure:
                     state.set_partial_reviewed_files(config.repo_slug, number, list(partial_files))
             if flags.design:
@@ -890,10 +895,7 @@ async def _resolve_files_summary(
             number,
         )
     elif skip and number not in reviewed:
-        reviewed.add(number)
-        sr_state = state.read_self_review_state(config.repo_slug)
-        sr_state["partial_reviews"].pop(str(number), None)
-        state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+        _record_reviewed(config, reviewed, number)
     return skip is False
 
 
