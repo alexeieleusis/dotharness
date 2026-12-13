@@ -42,6 +42,7 @@ from dotharness.sisyphus.digest import (
 from dotharness.sisyphus.gate_plan_rules import gate_plan
 from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
+from dotharness.sisyphus.git_output_rules import count_lines, parse_name_status, parse_numstat_added
 from dotharness.sisyphus.hostticket import HostTicketFetcher
 from dotharness.sisyphus.intake import AgentRunner, BoundaryViolation, resolve_brief_path, run_intake
 from dotharness.sisyphus.lock import clone_lock
@@ -468,17 +469,7 @@ class _Run:
         Renames and copies (``R``/``C``, which carry two paths) are skipped.
         """
         res = await self.git("diff", "--name-status", "-z", f"origin/{self.effective_base}...{tip}")
-        tokens = res.stdout.split("\0")
-        entries: list[tuple[str, str]] = []
-        i = 0
-        while i + 1 < len(tokens):
-            status = tokens[i]
-            if status[:1] in ("R", "C"):
-                i += 3
-                continue
-            entries.append((status, tokens[i + 1]))
-            i += 2
-        return entries
+        return parse_name_status(res.stdout)
 
     async def list_added_paths(self, tip: str = "HEAD", entries: list[tuple[str, str]] | None = None) -> list[str]:
         """Paths with git status ``A`` in ``origin/<base>...<tip>``, in git order.
@@ -520,8 +511,7 @@ class _Run:
         blob = await self.git("show", f"{tip}:{path}", ok=False)
         if blob.returncode != 0:
             return None
-        text = blob.stdout
-        lines_at_tip = text.count("\n") + (0 if not text or text.endswith("\n") else 1)
+        lines_at_tip = count_lines(blob.stdout)
         if not is_heavily_modified(added_lines, lines_at_tip):
             return None
         return round(added_lines / lines_at_tip, 2)
@@ -531,10 +521,7 @@ class _Run:
         res = await self.git("diff", "--numstat", base, "--", path, ok=False)
         if res.returncode != 0:
             return None
-        first = res.stdout.split("\n", 1)[0].split("\t")
-        if len(first) < 3 or not first[0].isdigit():
-            return None
-        return int(first[0])
+        return parse_numstat_added(res.stdout)
 
     async def refactor_groups(self, pattern_set: str | None = None) -> tuple[tuple[StackGroup, ...], dict[str, float]]:
         """Selection records for added and heavily modified source paths, with the modified paths' ratios.
