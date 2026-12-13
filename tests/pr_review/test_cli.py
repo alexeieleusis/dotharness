@@ -9,6 +9,11 @@ from typer.testing import CliRunner
 from dotharness.pr_review.cli import TEMPLATE, cli
 from dotharness.pr_review.runners.review_prs import BaseAnalysisError
 
+# ``validate``'s backend availability check lives in ``phase_backend.backend_available``, which calls ``which``
+# imported at module load. Patching ``shutil.which`` therefore no longer reaches it; tests that steer the backend
+# check patch this target instead.
+_BACKEND_WHICH = "dotharness.pr_review.runners.phase_backend.which"
+
 
 def test_run_review_prs_dispatches(minimal_toml, tmp_xdg):
     runner = CliRunner()
@@ -97,7 +102,7 @@ def _stub_host(available=True):
 def test_validate_exits_0_on_valid(minimal_toml):
     runner = CliRunner()
     with (
-        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch(_BACKEND_WHICH, return_value="/usr/bin/stub"),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = runner.invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -444,6 +449,7 @@ def test_validate_uses_session_available_and_not_which_gh(minimal_toml):
     runner = CliRunner()
     with (
         patch("shutil.which", return_value="/usr/bin/stub") as which,
+        patch(_BACKEND_WHICH, return_value="/usr/bin/stub"),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host(available=False)),
     ):
         result = runner.invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -456,7 +462,7 @@ def test_validate_uses_session_available_and_not_which_gh(minimal_toml):
 def test_validate_still_checks_backend_binary(minimal_toml):
     runner = CliRunner()
     with (
-        patch("shutil.which", return_value=None),
+        patch(_BACKEND_WHICH, return_value=None),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = runner.invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -475,7 +481,7 @@ def test_validate_unknown_host_fails_naming_key_and_value(minimal_toml):
 
 def test_validate_aggregates_host_error_with_other_errors(minimal_toml):
     minimal_toml.write_text(minimal_toml.read_text().replace("[harness]\n", '[harness]\nhost = "nope"\n', 1))
-    with patch("shutil.which", return_value=None):
+    with patch(_BACKEND_WHICH, return_value=None):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
     assert result.exit_code == 1
     assert "nope" in result.output
@@ -486,7 +492,7 @@ def test_validate_available_raising_is_reported_as_error(minimal_toml):
     host = _stub_host()
     with (
         patch.object(host.session, "available", side_effect=RuntimeError("net down")),
-        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch(_BACKEND_WHICH, return_value="/usr/bin/stub"),
         patch("dotharness.pr_review.cli.create_code_host", return_value=host),
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -504,7 +510,7 @@ def test_validate_passes_host_token_cmd_and_host_selection(minimal_toml):
     )
     minimal_toml.write_text(text + '\n[harness.host_options]\nk = "v"\n')
     with (
-        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch(_BACKEND_WHICH, return_value="/usr/bin/stub"),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()) as create,
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -555,7 +561,7 @@ def _which_only(*present):
 
 def test_validate_output_unchanged_without_phase_backend(minimal_toml):
     with (
-        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch(_BACKEND_WHICH, return_value="/usr/bin/stub"),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -566,7 +572,7 @@ def test_validate_output_unchanged_without_phase_backend(minimal_toml):
 def test_validate_model_only_phase_keeps_plain_output(minimal_toml):
     _with_phases(minimal_toml, '\n[harness.phases.review]\nmodel = "m1"\n')
     with (
-        patch("shutil.which", return_value="/usr/bin/stub"),
+        patch(_BACKEND_WHICH, return_value="/usr/bin/stub"),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -579,7 +585,7 @@ def test_validate_two_backends_lists_phases(minimal_toml):
         minimal_toml, '\n[harness.phases.review]\nbackend = "opencode"\n[harness.phases.ci_fix]\nbackend = "claude"\n'
     )
     with (
-        patch("shutil.which", side_effect=_which_only("opencode", "claude")) as which,
+        patch(_BACKEND_WHICH, side_effect=_which_only("opencode", "claude")) as which,
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -592,7 +598,7 @@ def test_validate_two_backends_lists_phases(minimal_toml):
 def test_validate_missing_phase_backend_binary_names_phase(minimal_toml):
     _with_phases(minimal_toml, '\n[harness.phases.ci_fix]\nbackend = "claude"\n')
     with (
-        patch("shutil.which", side_effect=_which_only("opencode")),
+        patch(_BACKEND_WHICH, side_effect=_which_only("opencode")),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])
@@ -608,7 +614,7 @@ def test_validate_unused_tool_backend_not_checked(minimal_toml):
     )
     _with_phases(minimal_toml, "\n" + phases)
     with (
-        patch("shutil.which", side_effect=_which_only("claude")),
+        patch(_BACKEND_WHICH, side_effect=_which_only("claude")),
         patch("dotharness.pr_review.cli.create_code_host", return_value=_stub_host()),
     ):
         result = CliRunner().invoke(cli, ["validate", "--config", str(minimal_toml)])

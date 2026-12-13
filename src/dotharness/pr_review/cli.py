@@ -29,6 +29,7 @@ from dotharness.pr_review.runners import (
     review_requested,
     self_review,
 )
+from dotharness.pr_review.runners.phase_backend import backend_available
 
 TEMPLATE = """\
 # dotharness configuration — DO NOT COMMIT this file
@@ -177,20 +178,20 @@ def _check_host(cfg: HarnessConfig) -> str | None:
 
 
 def _backend_errors(cfg: HarnessConfig) -> list[str]:
-    """Check every distinct backend in use (each phase's resolved one) for a binary on PATH."""
+    """Check every distinct backend in use (each phase's resolved one) for a binary on the runner's search path."""
     in_use: dict[str, tuple[bool, list[str]]] = {}
     for phase in valid_phases:
         res = cfg.harness.resolve(phase)
         fallback, own = in_use.setdefault(res.backend.value, (False, []))
-        if res.source == "phase":
+        if res.from_phase:
             own.append(phase)
         else:
             in_use[res.backend.value] = (True, own)
     errors = []
     for name, (fallback, own) in in_use.items():
-        executable = backends.get(name).executable
-        if shutil.which(executable):
+        if backend_available(cfg, name):
             continue
+        executable = backends.get(name).executable
         where = "harness.backend" if fallback else f"harness.phases.{own[0]}.backend"
         suffix = f" (phase {', '.join(own)})" if own and (fallback or len(own) > 1) else ""
         errors.append(f"{where}: binary '{executable}' not found on PATH{suffix}")
@@ -200,7 +201,7 @@ def _backend_errors(cfg: HarnessConfig) -> list[str]:
 def _validate_summary(cfg: HarnessConfig) -> str:
     """The ``Config valid`` line; names the configured phases only when a phase has its own backend."""
     line = f"Config valid: {cfg.repo.name} backend={cfg.harness.backend}"
-    if not any(cfg.harness.resolve(p).source == "phase" for p in valid_phases):
+    if not any(cfg.harness.resolve(p).from_phase for p in valid_phases):
         return line
     listing = " ".join(f"{p}={cfg.harness.resolve(p).backend.value}" for p in valid_phases if p in cfg.harness.phases)
     return f"{line} phases: {listing}"

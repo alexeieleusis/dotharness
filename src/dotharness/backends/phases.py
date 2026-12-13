@@ -30,6 +30,15 @@ class PhaseResolution:
     model: str | None
     source: PhaseSource
 
+    @property
+    def from_phase(self) -> bool:
+        """Whether this resolution came from a ``[phases.<name>]`` entry rather than a tool-level or default backend.
+
+        Callers that need to tell "the user named this backend for this phase" apart from "this is the tool's
+        fallback" use this instead of comparing :attr:`source` to the ``"phase"`` literal.
+        """
+        return self.source == "phase"
+
 
 def supports_model(backend_name: str) -> bool:
     """Whether the backend's options type has a ``model`` field."""
