@@ -65,6 +65,7 @@ from dotharness.pr_review.runners.common import (
     resolve_linked_tickets,
     run_pr_level_pass,
 )
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.runners.regret_review import (
     RecordingBackend,
     RegretCandidate,
@@ -96,12 +97,14 @@ async def _build_backend(config, host: CodeHost, repo: RepositoryRef, env: dict)
     credentials = {name: env[name] for name in names if env.get(name)}
     if names and not credentials:
         raise RuntimeError("the host credential is not set in the subprocess environment")  # noqa: TRY003
+    resolution = config.harness.resolve("self_review")
     return Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         {**config.harness.env, **credentials},
         identity_check=repo_identity_check(config, host, repo),
+        model=resolution.model,
     )
 
 
@@ -904,6 +907,7 @@ async def _resolve_files_summary(
 
 
 async def _run_locked(config: HarnessConfig) -> None:
+    start_phase(config, "self_review")
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
     current_user = await host_current_user(host)

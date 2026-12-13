@@ -1851,3 +1851,40 @@ async def test_branch_with_a_merge_commit_is_not_rebased(tmp_path, caplog):
     assert m.pushes == []
     m.backend.run.assert_not_called()
     assert len([d for d in _digests(caplog) if "rebase-has-merges" in d]) == 1
+
+
+def _phased_cfg(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.harness.phases = {"ci_fix": {"backend": "claude", "model": "opus"}}
+    return cfg
+
+
+async def test_fix_path_builds_backend_for_ci_fix_phase_and_digest_names_it(tmp_path, caplog):
+    cfg = _phased_cfg(tmp_path)
+    with _mocks(tmp_path) as m, caplog.at_level(logging.INFO):
+        m.run_step.side_effect = [_proc(1, b"boom"), _proc(1, b"boom")]
+        await ci_fix.run(cfg)
+    assert m.backend_cls.call_args.args[0] == "claude"
+    assert m.backend_cls.call_args.kwargs["model"] == "opus"
+    digests = _digests(caplog)
+    assert digests
+    assert all("backend=claude" in d for d in digests)
+
+
+async def test_rebase_path_digest_names_the_ci_fix_backend(tmp_path, caplog):
+    cfg = _phased_cfg(tmp_path)
+    with _mocks(tmp_path, get_override=_CONFLICTING) as m, caplog.at_level(logging.INFO):
+        m.run_step.side_effect = [_proc(3, b"boom")]
+        await ci_fix.run(cfg)
+    digests = _digests(caplog)
+    assert len(digests) == 1
+    assert "rebase-still-failing" in digests[0]
+    assert "backend=claude" in digests[0]
+
+
+async def test_digest_names_the_default_backend_without_phases(tmp_path, caplog):
+    cfg = _cfg(tmp_path, max_attempts=1)
+    for _ in range(2):
+        with _mocks(tmp_path), caplog.at_level(logging.INFO):
+            await ci_fix.run(cfg)
+    assert "backend=opencode" in _digests(caplog)[0]

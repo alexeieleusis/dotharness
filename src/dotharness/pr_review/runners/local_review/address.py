@@ -43,6 +43,7 @@ from dotharness.pr_review.runners.local_review.store import (
     write_finding_status,
 )
 from dotharness.pr_review.runners.local_review.types import LocalReviewError, LocalReviewTarget
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.repo_guard import IdentityCheck
 
 logger = logging.getLogger(__name__)
@@ -237,13 +238,15 @@ def _resolution_decision(path: Path) -> str | None:
 
 
 def _make_backend(config: HarnessConfig, max_retries: int = 1, *, identity_check: IdentityCheck | None) -> Backend:
+    resolution = start_phase(config, "local_review")
     return Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         dict(config.harness.env),
         identity_check=identity_check,
         max_retries=max_retries,
+        model=resolution.model,
     )
 
 

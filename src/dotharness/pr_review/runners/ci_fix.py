@@ -36,6 +36,7 @@ import json
 import logging
 import re
 import subprocess
+from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
@@ -80,6 +81,7 @@ from dotharness.pr_review.runners.common import (
     reraise_git_failure_if_clean,
     run_cmd,
 )
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.state import _state_path, _update_state
 
 logger = logging.getLogger(__name__)
@@ -139,8 +141,20 @@ def _is_gate(check: Check) -> bool:
     return _GATE_RE.search(check.name.lower()) is not None
 
 
+# The backend the fix and rebase paths run (one shared ``ci_fix`` phase), set at the start of a run.
+_digest_backend: ContextVar[str] = ContextVar("ci_fix_digest_backend", default="")
+
+
 def _digest(outcome: str, pr_number: int, check: str | None = None, detail: str = "") -> None:
-    logger.warning("%s %s pr=%d check=%r %s", DIGEST_PREFIX, outcome, pr_number, check or "", detail)
+    logger.warning(
+        "%s %s pr=%d check=%r backend=%s %s",
+        DIGEST_PREFIX,
+        outcome,
+        pr_number,
+        check or "",
+        _digest_backend.get() or "-",
+        detail,
+    )
 
 
 async def _process_prs(
@@ -175,6 +189,7 @@ async def _process_prs(
 
 
 async def _run_locked(config: HarnessConfig, dry_run: bool, only_pr: int | None) -> None:
+    _digest_backend.set(start_phase(config, "ci_fix").backend.value)
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
     current_user = await host_current_user(host)
@@ -680,12 +695,14 @@ async def _rebase_head(wdir: str, env: dict) -> str | None:
 
 
 async def _new_backend(config: HarnessConfig, host: CodeHost, repo: RepositoryRef) -> Backend:
+    resolution = config.harness.resolve("ci_fix")
     return Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         dict(await host.session.agent_environment(config.harness.env)),
         identity_check=repo_identity_check(config, host, repo),
+        model=resolution.model,
     )
 
 

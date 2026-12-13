@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 
 
@@ -31,3 +33,14 @@ working_dir = "{tmp_path}"
     p = tmp_path / ".harness.toml"
     p.write_text(content)
     return p
+
+
+@pytest.fixture(autouse=True)
+def backend_binaries_present():
+    """The runners' pre-flight check finds every backend binary, so tests need no real opencode, claude or pi.
+
+    Uses ``patch`` rather than ``monkeypatch``: an autouse ``monkeypatch`` is set up before module fixtures and torn
+    down after them, which would undo other fixtures' ``Path.home`` patches in the wrong order.
+    """
+    with patch("dotharness.pr_review.runners.phase_backend.which", lambda executable, path=None: "/bin/stub"):
+        yield
