@@ -75,7 +75,7 @@ The sisyphus gate-record writer (`write_gate_record` in `dotharness.sisyphus.gat
 When a record is written:
 
 - After the gate passes, sisyphus writes a record for the head SHA it read before the gate ran. The write is atomic, and rewriting the same PR overwrites the record.
-- When the gate does not run (no `build.commands` configured, no changed files, or no applicable build entry), sisyphus writes no record, so such a PR does not merge through `pr_review merge`. The digest carries the note `gate not run for PR #N: <reason>`.
+- When the gate does not run (no `build.commands` configured, no changed files, or no applicable build entry, or the root was not touched), sisyphus writes no record, so such a PR does not merge through `pr_review merge`. The digest carries the note `gate not run for PR #N: <reason>`. Sisyphus runs `build.commands` only with the repo root as the working directory, and only when the root is among the touched package directories: when at least one changed file has no marked ancestor directory below the root, or when the root holds a package marker and is the nearest marked ancestor. See the `[build]` section of [sisyphus configuration](../../sisyphus/configuration.md) for the full reason strings.
 - A failed gate writes no record.
 - If the record cannot be written, sisyphus adds the note `gate record not written for PR #N: <error>` to the digest and carries on. The gate outcome is unchanged.
 

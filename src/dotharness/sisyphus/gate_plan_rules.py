@@ -20,9 +20,16 @@ def gate_plan(
     commands: Sequence[str] | None,
     entries: Sequence[GateEntry] | None,
 ) -> list[tuple[Path, str]]:
-    """Per directory, the plain ``build.commands`` first, then the applicable ``[[build.gate]]`` entries in file order."""
+    """Plan the gate commands for the touched directories, in ``dirs`` order.
+
+    Plain ``build.commands`` run only in the repo root, and only when the root is in ``dirs``; they come first there, in
+    file order. ``[[build.gate]]`` entries are per touched directory: for each directory, the applicable entries in file
+    order. The root is never added to ``dirs``.
+    """
     plan: list[tuple[Path, str]] = []
+    root = repo_dir.resolve()
     for directory in dirs:
-        plan.extend((directory, c) for c in commands or [])
+        if directory.resolve() == root:
+            plan.extend((directory, c) for c in commands or [])
         plan.extend((directory, e.run) for e in entries or [] if gate_applies(e, repo_dir, directory))
     return plan

@@ -140,7 +140,7 @@ class World:
         self.ff_rc = 0
         self.ahead = "1"
         self.current_branch: str | None = None
-        self.changed = "tools/pkg/x.py\n"
+        self.changed = "top.md\ntools/pkg/x.py\n"  # root and a package dir: build.commands run at the root only
         self.gate_rc = 0
         self.dirty = ""
         self.checkouts: list[str] = []
@@ -433,8 +433,8 @@ async def test_stage_order_and_record_writes(world: World, monkeypatch: pytest.M
         "agent:build",
         f"git push origin {branch_name(ITEM)}",
         "open_pr",
-        "gate:make check@pkg",
-        "gate:make test@pkg",
+        "gate:make check@repo",
+        "gate:make test@repo",
     ]
 
 
@@ -601,7 +601,7 @@ async def test_gate_command_failure_completes_and_reports_in_digest(world: World
     assert "gate command 'make check' failed in" in digest  # Deviations note: command, dir, exit code, tail
     assert "(exit 2): gate failed" in digest
     assert digest.split("## Needs you")[1].lstrip().startswith("None")  # no Needs you entry
-    assert world.events.count("gate:make check@pkg") == 1  # stopped at the first failure
+    assert world.events.count("gate:make check@repo") == 1  # stopped at the first failure
 
 
 async def test_gate_failure_writes_no_gate_record(world: World) -> None:
@@ -644,6 +644,7 @@ async def test_resumed_open_pr_leaves_exactly_one_valid_gate_record(world: World
 
 
 _NOT_RUN_NOTE = "gate not run for PR #42: {}"
+_ROOT_UNTOUCHED = "build.commands runs only at the repo root, which this change did not touch"
 
 
 async def test_gate_not_run_writes_no_record_and_digest_note(world: World) -> None:
@@ -1043,7 +1044,7 @@ async def test_rerun_after_gate_failure_skips_every_stage(world: World) -> None:
     assert len(world.opened) == 1  # no second PR
     assert world.events.count("agent:build") == 1
     assert world.events.count("agent:plan") == 1
-    assert world.events.count("gate:make check@pkg") == 1  # the gate is not rerun
+    assert world.events.count("gate:make check@repo") == 1  # the gate is not rerun
     assert RunRecord.open(world.tmp / "ws", ITEM).retries["gate-failed"] == 1  # persisted, survives the skip
     assert "gate failed in an earlier run and was not rerun" in world.digest_text()
     assert "gate not run" not in world.digest_text()
@@ -1191,17 +1192,15 @@ async def test_no_changed_files_skips_gate_without_checkpoint(world: World) -> N
     assert "gate not run for PR #42: no changed files to gate" in world.digest_text()
 
 
-async def test_gate_runs_in_each_touched_package_dir(world: World) -> None:
+async def test_gate_plain_commands_run_only_at_the_root(world: World) -> None:
     (world.repo / "other").mkdir()
     (world.repo / "other" / "Makefile").write_text("x:\n")
-    world.changed = "tools/pkg/a.py\nother/b.py\n"
+    world.changed = "top.md\ntools/pkg/a.py\nother/b.py\n"
     await world.run()
     gates = [c for c in world.shell_calls if c[0][0] == "make"]
     assert {(c[0], c[1].name) for c in gates if c[1]} == {
-        (("make", "check"), "pkg"),
-        (("make", "test"), "pkg"),
-        (("make", "check"), "other"),
-        (("make", "test"), "other"),
+        (("make", "check"), "repo"),
+        (("make", "test"), "repo"),
     }
 
 
@@ -1252,27 +1251,37 @@ async def test_gate_entry_matches_normalized_and_not_by_prefix(world: World) -> 
     assert _gates(world) == ["gate:make a@pkg"]
 
 
-async def test_gate_plain_commands_run_before_entries_per_dir(world: World) -> None:
+async def test_gate_plain_commands_run_at_root_before_entries_and_entries_per_dir(world: World) -> None:
     _gate_world(
         world,
         '[build]\ncommands = ["make plain"]\n\n[[build.gate]]\nrun = "make one"\n\n'
         '[[build.gate]]\nrun = "make two"\npackages = ["tools/pkg"]\n',
+        "top.md\ntools/pkg/a.py\nother/b.py\n",
     )
     await world.run()
     assert _gates(world) == [
-        "gate:make plain@other",
+        "gate:make plain@repo",
+        "gate:make one@repo",
         "gate:make one@other",
-        "gate:make plain@pkg",
         "gate:make one@pkg",
         "gate:make two@pkg",
     ]
 
 
-async def test_gate_entries_unmatched_with_plain_commands_run_plain_silently(world: World) -> None:
+async def test_gate_entries_unmatched_with_plain_commands_and_root_untouched_notes_not_run(world: World) -> None:
+    # Mixed case (O-1): the default reason blames build.commands, which did not run.
     _gate_world(world, '[build]\ncommands = ["make plain"]\n\n[[build.gate]]\nrun = "make x"\npackages = ["nope"]\n')
     assert (await world.run()).completed
-    assert _gates(world) == ["gate:make plain@other", "gate:make plain@pkg"]
-    assert "no [[build.gate]] entry applies" not in world.digest_text()
+    assert not _gates(world)
+    assert f"gate not run for PR #42: {_ROOT_UNTOUCHED}" in world.digest_text()
+
+
+async def test_gate_plain_commands_only_root_untouched_writes_no_record(world: World) -> None:
+    _gate_world(world, '[build]\ncommands = ["make plain"]\n')
+    assert (await world.run()).completed
+    assert not _gates(world)
+    assert _gate_record_paths() == []
+    assert _NOT_RUN_NOTE.format(_ROOT_UNTOUCHED) in world.digest_text()
 
 
 async def test_gate_entry_failure_is_recorded_without_a_checkpoint(world: World) -> None:
@@ -2978,7 +2987,7 @@ async def test_no_host_run_completes_with_one_note_and_no_pr_state(world: World)
 async def test_no_host_gate_still_runs_but_writes_no_gate_record(world: World) -> None:
     world.no_host = True
     await world.run()
-    assert [e for e in world.events if e.startswith("gate")] == ["gate:make check@pkg", "gate:make test@pkg"]
+    assert [e for e in world.events if e.startswith("gate")] == ["gate:make check@repo", "gate:make test@repo"]
     assert _gate_record_paths() == []
     assert "gate passed" in world.digest_text()
 

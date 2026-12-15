@@ -277,6 +277,116 @@ Optional.
 - A `.sisyphus.toml` without `[refactor]` loads unchanged, with `enabled = true`.
 - There is no per-run CLI override: the `[refactor]` config table is the only switch.
 
+### `[build]`
+
+Optional. This table is not part of `.sisyphus.toml`. The gate reads it from `.spec-prism-flow.toml` (default
+`<repo_dir>/.spec-prism-flow.toml`; each item works on its own copy). Sisyphus does not validate it at load time.
+A malformed `build.commands` or `[[build.gate]]` entry is an error naming the file and key. It is raised the first time
+the gate plan is built — the refactor or prework stage, when that stage has commits — and the open-PR stage validates
+again before creating a PR.
+
+| Key | Type | Default |
+|---|---|---|
+| `commands` | list of strings | none |
+| `gate` | array of tables (`[[build.gate]]`) | none |
+
+The gate plan runs in three places: the refactor stage (after each group's commits, and over the health step's
+commits), the prework stage (once, when the pre-work branch has commits) and the open-PR stage (at HEAD). It covers
+the *touched package directories*. A touched package
+directory is the nearest ancestor of a changed file (starting at the file's own directory) that holds a package
+marker: `Makefile`, `pyproject.toml`, `package.json`, `Cargo.toml` or `go.mod`. A changed file with no marked
+ancestor below the root belongs to the repo root.
+
+- `build.commands` is a list of non-empty strings. An empty list counts as absent. The commands run with the repo
+  root as the working directory, in file order, and only when the root is a touched package directory (see "When
+  the root counts as touched" below).
+- Each `[[build.gate]]` entry has these keys. An unknown key is an error.
+  - `run`: a non-empty string, the command.
+  - `packages`: a non-empty list of repo-relative directories. An absolute path or a path with a `..` segment is an
+    error. `packages = ["."]` means the repo root.
+- An entry without `packages` applies to every touched directory, including the root when the root is touched.
+- An entry with `packages` applies only when a touched directory equals one of the listed directories. Only
+  equality counts: a listed parent does not match a touched subdirectory.
+- Order. At the root: `build.commands` first, then the matching `[[build.gate]]` entries in file order. At every
+  other touched directory: the matching entries only, in file order. Directories are visited in sorted path order.
+
+```toml
+[build]
+commands = ["make check"]
+
+[[build.gate]]
+run = "pytest -q"
+packages = ["services/api"]
+
+[[build.gate]]
+run = "npm test"
+packages = ["web"]
+```
+
+#### When the root counts as touched
+
+The root is among the touched package directories only when at least one of these holds:
+
+- A changed file has no marked ancestor directory below the root. Examples: editing `README.md`, or editing
+  `docs/x.md` when `docs/` holds no package marker.
+- The root itself holds a package marker and is the nearest marked ancestor of a changed file.
+
+The root is not touched when every changed file sits under a marked subdirectory. Example: only
+`services/api/handler.py` changed and `services/api/` holds `pyproject.toml`. Then `build.commands` does not run,
+even if the root holds a `Makefile`. The directory names here are illustrations.
+
+#### Migration
+
+`build.commands` is no longer per-directory. It used to run in every touched package directory. It now runs at the
+repo root only, and only when the root is touched. Per-directory commands belong in `[[build.gate]]`.
+
+Before:
+
+```toml
+[build]
+commands = ["make check"]
+```
+
+After:
+
+```toml
+[[build.gate]]
+run = "make check"
+```
+
+An entry without `packages` applies to every touched directory, so this reproduces the old behaviour one-to-one. Add
+`packages` to narrow an entry to some directories. Keep `build.commands` only for commands that belong at the root.
+
+There is no `[build.dirs]` table and no config key that chooses where `build.commands` runs.
+
+#### When the gate does not run
+
+The gate adds a note `gate not run for PR #N: <reason>` to the digest, or `gate not run: <reason>` when there is no
+PR number (no code host, or no PR). In the refactor and prework stages the note is prefixed with the stage label
+instead: `refactor gate not run: <reason>` (also `health gate not run: <reason>` and `prework gate not run: <reason>`)
+— there is no PR number yet. It writes no gate record, so the PR does not merge through
+[`pr_review merge`](../pr_review/commands/merge.md). The reason is one of:
+
+- `no build.commands in <spf>`: neither `build.commands` nor `[[build.gate]]` is configured. `<spf>` is the path of
+  the item's `.spec-prism-flow.toml`.
+- `no changed files to gate`: the branch has no changed files against its base.
+- `no [[build.gate]] entry applies to the touched package directories`: `build.commands` is not configured, entries
+  exist and none applies.
+- `build.commands runs only at the repo root, which this change did not touch`: `build.commands` is configured, the
+  root is not touched and the plan is empty. This is also the reason when `[[build.gate]]` entries exist but none
+  applies to the touched directories.
+
+#### When a command fails
+
+- The first failing command is recorded and the remaining commands are skipped. The run sets `GATE_FAILED_KEY`
+  (`"gate-failed"`) to 1 in the run record's retries and adds the note
+  `gate command '<cmd>' failed in <dir> (exit N): <tail>`.
+- In the open-PR stage the gate does not raise: the failure is recorded and the run completes. In the refactor and
+  prework stages a failed gate stops at C5 (see the C5 row of the
+  [stop table](usage.md#stopped-items-and-resume)).
+- The gate record `{"head_sha": "<sha>"}` is written only when at least one command ran, all passed and a PR number
+  exists.
+
 ### `[prework]`
 
 Optional.
