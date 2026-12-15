@@ -16,7 +16,7 @@ def world(tmp_path: Path) -> World:
     w = World(tmp_path)
     (w.repo / "other").mkdir()
     (w.repo / "other" / "Makefile").write_text("x:\n")
-    w.changed = "tools/pkg/a.py\nother/b.py\n"
+    w.changed = "top.md\ntools/pkg/a.py\nother/b.py\n"
     return w
 
 
@@ -90,6 +90,9 @@ async def test_only_entries_none_applies(world: World) -> None:
     _assert_no_side_effects(run)
 
 
+_ROOT_UNTOUCHED = "build.commands runs only at the repo root, which this change did not touch"
+
+
 async def test_mixed_config(world: World) -> None:
     _spf(
         world,
@@ -100,16 +103,55 @@ async def test_mixed_config(world: World) -> None:
     run = _run(world)
     plan, reason = await run.build_gate_plan()
     assert reason is None
-    other, pkg = world.repo / "other", world.repo / "tools" / "pkg"
+    root, other, pkg = world.repo, world.repo / "other", world.repo / "tools" / "pkg"
     assert plan == [
-        (other, "make check"),
-        (other, "make test"),
+        (root, "make check"),
+        (root, "make test"),
+        (root, "make all"),
         (other, "make all"),
-        (pkg, "make check"),
-        (pkg, "make test"),
         (pkg, "make scoped"),
         (pkg, "make all"),
     ]
+    _assert_no_side_effects(run)
+
+
+async def test_commands_only_root_touched(world: World) -> None:
+    _spf(world, '[build]\ncommands = ["C"]\n')
+    world.changed = "top.md\n"
+    run = _run(world)
+    assert await run.build_gate_plan() == ([(world.repo, "C")], None)
+    _assert_no_side_effects(run)
+
+
+async def test_commands_only_root_and_subdir_touched(world: World) -> None:
+    _spf(world, '[build]\ncommands = ["C"]\n')
+    run = _run(world)
+    assert await run.build_gate_plan() == ([(world.repo, "C")], None)
+    _assert_no_side_effects(run)
+
+
+async def test_commands_only_subdirs_only_root_untouched(world: World) -> None:
+    _spf(world, '[build]\ncommands = ["C"]\n')
+    world.changed = "tools/pkg/a.py\n"
+    run = _run(world)
+    assert await run.build_gate_plan() == ([], _ROOT_UNTOUCHED)
+    _assert_no_side_effects(run)
+
+
+async def test_mixed_config_no_entry_applies_root_untouched_reports_root_reason(world: World) -> None:
+    # O-1 default: in the mixed case the build.commands reason wins.
+    _spf(world, '[build]\ncommands = ["C"]\n\n[[build.gate]]\nrun = "make a"\npackages = ["elsewhere"]\n')
+    world.changed = "tools/pkg/a.py\n"
+    run = _run(world)
+    assert await run.build_gate_plan() == ([], _ROOT_UNTOUCHED)
+    _assert_no_side_effects(run)
+
+
+async def test_commands_only_no_dirs(world: World) -> None:
+    _spf(world, '[build]\ncommands = ["C"]\n')
+    world.changed = ""
+    run = _run(world)
+    assert await run.build_gate_plan() == ([], "no changed files to gate")
     _assert_no_side_effects(run)
 
 
@@ -158,6 +200,15 @@ async def test_gate_no_entry_applies_note(world: World) -> None:
     assert run.notes == [
         f"gate not run for PR #42: {reason}",
     ]
+    assert run.gated is False
+
+
+async def test_gate_root_untouched_note(world: World) -> None:
+    _spf(world, '[build]\ncommands = ["C"]\n')
+    world.changed = "tools/pkg/a.py\n"
+    run = _gate_run(world)
+    await run.gate()
+    assert run.notes == [f"gate not run for PR #42: {_ROOT_UNTOUCHED}"]
     assert run.gated is False
 
 
