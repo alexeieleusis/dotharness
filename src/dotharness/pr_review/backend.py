@@ -24,6 +24,7 @@ from dotharness.ai_backend import BackendOptions, launch
 from dotharness.backends import BackendName
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
+from dotharness.backends.phases import with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import IdentityCheck, RepoIdentityError
@@ -73,6 +74,7 @@ class Backend:
         *,
         identity_check: IdentityCheck | None = None,
         harness_repo_root: Path | None = None,
+        model: str | None = None,
     ):
         backends.get(backend)  # raises ValueError for an unregistered name
         self.backend_name = backend
@@ -80,6 +82,7 @@ class Backend:
         self.path_prepend = path_prepend
         self.env_vars = env_vars
         self.max_retries = max_retries
+        self.model = model
         self.identity_check = identity_check
         # Explicit root wins; otherwise the source checkout (None when installed, which skips the harness-HEAD guard).
         self.harness_repo_root = harness_repo_root if harness_repo_root is not None else find_harness_checkout()
@@ -90,6 +93,7 @@ class Backend:
         # Flag mapping per the I-2 "Contract for I-3, I-4 and I-5". The guards are opt-in in the shared layer, so they
         # are passed explicitly; max_retries is passed explicitly too (adapter default 1, shared default 0).
         options = PR_REVIEW_PROFILES[BackendName(self.backend_name)](opencode_dir)
+        options = with_model(options, self.model)
         if self.harness_repo_root is None:
             logger.debug("no dotharness checkout found (installed package); harness-HEAD guard skipped")
         result = await launch(

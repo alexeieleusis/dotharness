@@ -57,6 +57,7 @@ from dotharness.pr_review.runners.common import (
     repo_identity_check,
     run_cmd,
 )
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.vibe_heal.ai_tools.external_docs import extract_urls, is_vibe_types_doc_url, resolve_vibe_types_doc
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         logger.info("address_comments disabled, skipping")
         return
 
+    resolution = start_phase(config, "address_comments")
     scaffold = await open_host(config)
     host, repo_ref, env = scaffold.host, scaffold.repo, scaffold.env
 
@@ -116,11 +118,12 @@ async def _run_locked(config: HarnessConfig) -> None:
         knowledge_file.read_text(encoding="utf-8"), await host.discussion.prompt_variables()
     )
     backend = Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         await backend_env(config, host, env),
         identity_check=identity_check,
+        model=resolution.model,
     )
 
     wdir = str(config.repo.working_dir)

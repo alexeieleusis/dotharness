@@ -17,7 +17,7 @@ from dotharness.code_host.interfaces import CodeHost
 from dotharness.paths import data_dir
 from dotharness.pr_review import schedule_view
 from dotharness.pr_review import state as state_mod
-from dotharness.pr_review.config import HarnessConfig, load_config
+from dotharness.pr_review.config import HarnessConfig, load_config, valid_phases
 from dotharness.pr_review.runners import (
     address_comments,
     auto_approve,
@@ -29,6 +29,7 @@ from dotharness.pr_review.runners import (
     review_requested,
     self_review,
 )
+from dotharness.pr_review.runners.phase_backend import backend_available
 
 TEMPLATE = """\
 # dotharness configuration — DO NOT COMMIT this file
@@ -37,7 +38,7 @@ TEMPLATE = """\
 # vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
 
 [harness]
-backend = "opencode"               # "opencode" or "claude"
+backend = "opencode"               # __BACKENDS__
 # host_token_cmd = "..."            # command printing the host token; absent means the host's default
 # host = "reference"                # code host; absent means "reference"
 # disclaimer = false                # drop the AI disclaimer from posted text; absent means on
@@ -52,6 +53,14 @@ backend_timeout_seconds = 900
 
 # [harness.env]
 # JAVA_HOME = "/Users/you/.sdkman/candidates/java/current"
+
+# Per-phase backend and model. Valid phases: __PHASES__.
+# A phase without an entry uses [harness] backend and the backend's default model.
+# [harness.phases.review]
+# backend = "claude"                # __BACKENDS__
+# model = "<model>"                 # optional; non-empty string
+# [harness.phases.ci_fix]
+# backend = "pi"
 
 # review_knowledge_file = "/path/to/review-guide.md"
 
@@ -84,7 +93,9 @@ enabled = false
 # coverage = false
 # timeout = 300
 # env_file = "~/secrets/api.env.vibeheal"  # optional vibe-heal env file; may live outside the repo
-"""
+""".replace("__BACKENDS__", " or ".join(f'"{n}"' for n in backends.names())).replace(
+    "__PHASES__", ", ".join(valid_phases)
+)
 
 HARNESS_CONFIG = ".harness.toml"
 XDG_LOGS = data_dir() / "logs"
@@ -166,6 +177,36 @@ def _check_host(cfg: HarnessConfig) -> str | None:
     return None if available else f"harness.host: host '{host_name}' is not available"
 
 
+def _backend_errors(cfg: HarnessConfig) -> list[str]:
+    """Check every distinct backend in use (each phase's resolved one) for a binary on the runner's search path."""
+    in_use: dict[str, tuple[bool, list[str]]] = {}
+    for phase in valid_phases:
+        res = cfg.harness.resolve(phase)
+        fallback, own = in_use.setdefault(res.backend.value, (False, []))
+        if res.from_phase:
+            own.append(phase)
+        else:
+            in_use[res.backend.value] = (True, own)
+    errors = []
+    for name, (fallback, own) in in_use.items():
+        if backend_available(cfg, name):
+            continue
+        executable = backends.get(name).executable
+        where = "harness.backend" if fallback else f"harness.phases.{own[0]}.backend"
+        suffix = f" (phase {', '.join(own)})" if own and (fallback or len(own) > 1) else ""
+        errors.append(f"{where}: binary '{executable}' not found on PATH{suffix}")
+    return errors
+
+
+def _validate_summary(cfg: HarnessConfig) -> str:
+    """The ``Config valid`` line; names the configured phases only when a phase has its own backend."""
+    line = f"Config valid: {cfg.repo.name} backend={cfg.harness.backend}"
+    if not any(cfg.harness.resolve(p).from_phase for p in valid_phases):
+        return line
+    listing = " ".join(f"{p}={cfg.harness.resolve(p).backend.value}" for p in valid_phases if p in cfg.harness.phases)
+    return f"{line} phases: {listing}"
+
+
 def _config_errors(cfg: HarnessConfig) -> list[str]:
     """Return every validation error for a loaded config (empty when valid)."""
     errors = []
@@ -173,9 +214,7 @@ def _config_errors(cfg: HarnessConfig) -> list[str]:
         errors.append(f"repo.working_dir: path does not exist: {cfg.repo.working_dir}")
     if not cfg.harness.knowledge_dir.exists():
         errors.append(f"harness.knowledge_dir: path does not exist: {cfg.harness.knowledge_dir}")
-    backend_bin = backends.get(cfg.harness.backend).executable
-    if not shutil.which(backend_bin):
-        errors.append(f"harness.backend: binary '{backend_bin}' not found on PATH")
+    errors.extend(_backend_errors(cfg))
     host_error = _check_host(cfg)
     if host_error:
         errors.append(host_error)
@@ -203,7 +242,7 @@ def cmd_validate(
         for e in errors:
             typer.echo(e, err=True)
         sys.exit(1)
-    typer.echo(f"Config valid: {cfg.repo.name} backend={cfg.harness.backend}")
+    typer.echo(_validate_summary(cfg))
     sys.exit(0)
 
 

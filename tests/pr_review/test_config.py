@@ -981,3 +981,83 @@ def test_build_host_passes_disclaimer(minimal_toml, line, expected, mocker):
     create = mocker.patch.object(cli, "create_code_host")
     cli._build_host(load_config(_toml_with_harness_line(minimal_toml, line)))
     assert create.call_args.args[0].disclaimer is expected
+
+
+# --- [harness.phases.<phase>] ---------------------------------------------------------------------------------------
+
+_PHASE_KEYS = ("review", "focused_review", "self_review", "address_comments", "ci_fix", "local_review")
+
+
+def _phase_cfg(tmp_path, harness_body: str):
+    p = tmp_path / ".harness.toml"
+    p.write_text(f"""
+[harness]
+{harness_body}
+[repo]
+name = "a/b"
+working_dir = "/tmp"
+""")
+    return load_config(p)
+
+
+def test_phases_default_empty_and_all_resolve_to_opencode(tmp_path):
+    cfg = _phase_cfg(tmp_path, "")
+    assert dict(cfg.harness.phases) == {}
+    for key in _PHASE_KEYS:
+        r = cfg.harness.resolve(key)
+        assert (r.backend.value, r.model, r.source) == ("opencode", None, "tool default")
+
+
+def test_phases_parse_all_six_keys(tmp_path):
+    body = "\n".join(f'[harness.phases.{k}]\nbackend = "claude"\nmodel = "m-{k}"' for k in _PHASE_KEYS)
+    cfg = _phase_cfg(tmp_path, body)
+    for key in _PHASE_KEYS:
+        r = cfg.harness.resolve(key)
+        assert (r.backend.value, r.model, r.source) == ("claude", f"m-{key}", "phase")
+
+
+def test_phases_read_only(tmp_path):
+    cfg = _phase_cfg(tmp_path, '[harness.phases.review]\nmodel = "x"')
+    with pytest.raises(TypeError):
+        cfg.harness.phases["review"] = {}
+    with pytest.raises(TypeError):
+        cfg.harness.phases["review"]["model"] = "y"
+
+
+def test_tool_level_backend_inherited_by_phases(tmp_path):
+    cfg = _phase_cfg(tmp_path, 'backend = "claude"\n[harness.phases.ci_fix]\nbackend = "pi"')
+    assert cfg.harness.resolve("review").backend.value == "claude"
+    assert cfg.harness.resolve("review").source == "tool-level"
+    assert cfg.harness.resolve("ci_fix").backend.value == "pi"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '[harness.phases.bogus]\nmodel = "x"',
+        '[harness.phases.review]\nbackend = "gpt4"',
+        "[harness.phases.review]\ntimeout = 5",
+        '[harness.phases.review]\nmodel = ""',
+        "[harness.phases.review]\nmodel = 3",
+    ],
+)
+def test_invalid_phase_config_raises_at_load(tmp_path, body):
+    with pytest.raises(ConfigError):
+        _phase_cfg(tmp_path, body)
+
+
+def test_phases_not_a_table_raises(tmp_path):
+    with pytest.raises(ConfigError):
+        _phase_cfg(tmp_path, 'phases = "x"')
+
+
+def test_model_for_backend_without_model_option_warns(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr("dotharness.backends.phases.supports_model", lambda _name: False)
+    with caplog.at_level("WARNING"):
+        cfg = _phase_cfg(tmp_path, '[harness.phases.review]\nbackend = "pi"\nmodel = "m"')
+    assert cfg.harness.resolve("review").model == "m"
+    assert any("ignored" in r.message for r in caplog.records)
+
+
+def test_directly_built_section_resolves_from_backend():
+    assert HarnessSection(backend="claude").resolve("self_review").backend.value == "claude"

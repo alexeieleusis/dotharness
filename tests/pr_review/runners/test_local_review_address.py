@@ -910,6 +910,24 @@ def test_make_backend_forwards_identity_check(env: Env) -> None:
     assert ctx.backend.identity_check is check
 
 
+async def test_missing_backend_binary_exits_cleanly(
+    env: Env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A phase backend that is not on PATH must surface as a clean exit-1 error, not an unhandled ConfigError."""
+    env.write_review(files={"a.py": stamped(block("one"))})
+    monkeypatch.setattr(env.cfg.harness, "phases", {"local_review": {"backend": "claude"}})
+    monkeypatch.setattr(
+        "dotharness.pr_review.runners.phase_backend.which",
+        lambda exe, path=None: None if exe == "claude" else "/bin/stub",
+    )
+    code = await lr.run_local_review(env.cfg, address=True, skip_review=True)
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "local_review" in err
+    assert "claude" in err
+    assert "not found on PATH" in err
+
+
 def test_collect_includes_done_conventions_pass_last_and_accepts_p2(env: Env) -> None:
     p2 = block("conv", 1).replace("severity: P1", "severity: P2")
     rdir = env.write_review(files={"a.py": stamped(block("ff"))}, design=stamped(block("dd"), kind="design"))

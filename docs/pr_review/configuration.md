@@ -45,6 +45,53 @@ repo's.
 | `[harness.env]` | table (string → string) | `{}` (empty) | Arbitrary `KEY = "value"` pairs merged into the environment of every subprocess harness spawns, overriding any inherited environment variable of the same name. |
 | `review_knowledge_file` | path or unset | `None` | Optional path to a markdown file with extra review guidance. `~` is expanded. When unset, no extra file is loaded. |
 
+### `[harness.phases.<phase>]`
+
+Optional. Each table under `[harness.phases]` overrides the backend, and optionally the model, for one phase. Without
+any phase table every runner uses `[harness] backend` and that backend's default model, as before.
+
+The valid phase keys are:
+
+- `review`
+- `focused_review`
+- `self_review`
+- `address_comments`
+- `ci_fix`
+- `local_review`
+
+An unknown phase key is a `ConfigError` at load time that lists the valid keys. A phase entry takes these keys. Any
+other key is a `ConfigError`.
+
+| Key | Type | Default |
+|---|---|---|
+| `backend` | string, one of `"opencode"`, `"claude"` or `"pi"` | the `[harness] backend` value (default `"opencode"`) |
+| `model` | non-empty string | none (the backend default) |
+
+An unknown backend name, and an empty or non-string `model`, are `ConfigError`s. The valid backend names come from the
+backend registry.
+
+- Fallback order: the phase entry `backend`, then `[harness] backend`, then `"opencode"`.
+- A phase whose backend binary is not found (on `harness.path_prepend` entries, then `PATH`) fails with an error that
+  names the phase, the backend and the cause. It does not fall back to another backend.
+- Each runner logs the resolved backend and model for its phase at INFO level. For `local-review` this check and log
+  happen when each step's backend is built, not at runner start.
+- A `model` set for a backend that has no model option is ignored with a warning.
+
+```toml
+[harness]
+backend = "opencode"
+
+[harness.phases.review]
+backend = "claude"
+model = "<model>"
+
+[harness.phases.ci_fix]
+backend = "pi"
+
+[harness.phases.local_review]
+model = "<model>"
+```
+
 #### Host selection and token command
 
 The loader checks that `host` is a string, `host_options` is a table and `host_token_cmd` is a string. It does not run the token command and does not read the environment.
@@ -455,8 +502,10 @@ every error before exiting:
 
 - `repo.working_dir` exists on disk.
 - `harness.knowledge_dir` exists on disk.
-- The binary of the configured backend is on `PATH` (`opencode`, `claude`
-  or `pi`, looked up from the backend registry for `harness.backend`).
+- The binary of every backend a phase resolves to is on `PATH` (`opencode`,
+  `claude` or `pi`, looked up from the backend registry), each distinct backend
+  checked once. The tool-level `harness.backend` is checked only when some phase
+  uses it. See [`[harness.phases.<phase>]`](#harnessphasesphase).
 - `gh` is on `PATH`.
 - If `vibe_heal.enabled` is `true` and `vibe_heal.python` is set, that path
   exists on disk.
@@ -464,5 +513,12 @@ every error before exiting:
 Any parse-time problem (invalid `backend`, missing `repo.name`/`repo.working_dir`,
 an `opencode_dir` outside `working_dir`) is reported immediately, and
 `pr_review validate` exits `1` before these checks even run. If all checks pass,
-it prints `Config valid: <repo.name> backend=<backend>` and exits `0`. If any
-check fails, it prints each failure to stderr and exits `1`.
+it prints `Config valid: <repo.name> backend=<backend>` and exits `0`. When at
+least one phase sets its own `backend`, the line ends with the configured phases
+in the fixed phase order, for example
+`Config valid: org/repo backend=opencode phases: review=claude ci_fix=pi`. A
+phase with only a `model` does not change the output. If any check fails, it
+prints each failure to stderr and exits `1`. A missing backend binary reads
+`harness.backend: binary '<bin>' not found on PATH`, followed by
+` (phase a, b)` when explicit phases share that backend. A backend used only by
+explicit phases is reported as `harness.phases.<first phase>.backend: ...`.

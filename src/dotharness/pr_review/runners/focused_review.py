@@ -29,6 +29,7 @@ from dotharness.pr_review.runners.common import (
     preserve_reviewer_request,
     repo_identity_check,
 )
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.vibe_heal.ai_tools.external_docs import (
     extract_urls,
     parse_pinned_vibe_types_url,
@@ -50,6 +51,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         logger.info("focused_review disabled, skipping")
         return
 
+    resolution = start_phase(config, "focused_review")
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
     current_user = await host_current_user(host)
@@ -60,11 +62,12 @@ async def _run_locked(config: HarnessConfig) -> None:
         await host.discussion.prompt_variables(),
     )
     backend = Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         await backend_env(config, host, env),
         identity_check=repo_identity_check(config, host, repo),
+        model=resolution.model,
     )
 
     wdir = str(config.repo.working_dir)

@@ -108,6 +108,37 @@ def test_source_layout_checkout_is_found(tmp_path, monkeypatch):
         backend_mod.find_harness_checkout.cache_clear()
 
 
+async def test_model_applied_through_with_model(tmp_path):
+    b = _make_backend("claude", model="opus")
+    with patch(LAUNCH, return_value=RunResult(0, "", "")) as m:
+        await b.run("x", str(tmp_path))
+    assert m.call_args.kwargs["backend_options"] == ClaudeOptions(
+        skip_permissions=True, disable_slash_commands=True, model="opus"
+    )
+
+
+async def test_no_model_leaves_options_unchanged(tmp_path):
+    b = _make_backend("opencode")
+    assert b.model is None
+    with patch(LAUNCH, return_value=RunResult(0, "", "")) as m:
+        await b.run("x", str(tmp_path), opencode_dir="/d")
+    assert m.call_args.kwargs["backend_options"].model is None
+
+
+async def test_model_applied_to_pi_without_backend_branch(tmp_path):
+    from dotharness.backends.pi import PiOptions
+
+    b = _make_backend("pi", model="m")
+    with patch(LAUNCH, return_value=RunResult(0, "", "")) as m:
+        await b.run("x", str(tmp_path))
+    assert m.call_args.kwargs["backend_options"] == PiOptions(no_session=True, model="m")
+
+
+def test_positional_order_unchanged_with_model_keyword():
+    b = Backend("opencode", 5, [], {}, 3, model="m")
+    assert (b.timeout, b.max_retries, b.model) == (5, 3, "m")
+
+
 async def test_claude_flag_mapping(tmp_path):
     with patch(LAUNCH, return_value=RunResult(0, "", "")) as m:
         await _make_backend("claude").run("do it", str(tmp_path))

@@ -59,6 +59,7 @@ from dotharness.pr_review.runners.common import (
     run_pr_level_pass,
     skipped_prs_message,
 )
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.runners.regret_review import (
     RecordingBackend,
     RegretCandidate,
@@ -97,6 +98,7 @@ async def run(config: HarnessConfig, pr_url: str | None = None) -> None:
 async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
     """Process the PRs; return the numbers of PRs skipped because of a git failure."""
     failed: list[int] = []
+    resolution = start_phase(config, "review")
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
     current_user = await host_current_user(host)
@@ -106,11 +108,12 @@ async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
     knowledge_dir = Path(config.harness.knowledge_dir) / "pr-review"
     extra_knowledge = _read_extra_knowledge(config)
     backend = Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         await backend_env(config, host, env),
         identity_check=repo_identity_check(config, host, repo),
+        model=resolution.model,
     )
     wdir = str(config.repo.working_dir)
 

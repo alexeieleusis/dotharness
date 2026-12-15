@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
+from dotharness.backends.phases import PhaseResolution
 from dotharness.code_host import (
     ChangeRequest,
     ChangeRequestState,
@@ -80,6 +81,7 @@ from dotharness.pr_review.runners.common import (
     reraise_git_failure_if_clean,
     run_cmd,
 )
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.state import _state_path, _update_state
 
 logger = logging.getLogger(__name__)
@@ -139,8 +141,17 @@ def _is_gate(check: Check) -> bool:
     return _GATE_RE.search(check.name.lower()) is not None
 
 
-def _digest(outcome: str, pr_number: int, check: str | None = None, detail: str = "") -> None:
-    logger.warning("%s %s pr=%d check=%r %s", DIGEST_PREFIX, outcome, pr_number, check or "", detail)
+def _digest(backend: str, outcome: str, pr_number: int, check: str | None = None, detail: str = "") -> None:
+    """One digest line. ``backend`` is the resolved ``ci_fix`` backend name, passed in by the run that reached it."""
+    logger.warning(
+        "%s %s pr=%d check=%r backend=%s %s",
+        DIGEST_PREFIX,
+        outcome,
+        pr_number,
+        check or "",
+        backend,
+        detail,
+    )
 
 
 async def _process_prs(
@@ -153,6 +164,7 @@ async def _process_prs(
     prompt: str,
     rebase_prompt: str,
     dry_run: bool,
+    resolution: PhaseResolution,
 ) -> list[str]:
     """Process each in-scope PR; returns one failure message per PR that errored (stops at a git error whose cleanup did not leave a clean tree)."""
     failures: list[str] = []
@@ -162,7 +174,7 @@ async def _process_prs(
         if not _is_in_scope(pr, current_user):
             continue
         try:
-            await _process_pr(pr, config, host, repo, wdir, env, prompt, rebase_prompt, dry_run)
+            await _process_pr(pr, config, host, repo, wdir, env, prompt, rebase_prompt, dry_run, resolution)
         except UnsupportedCapabilityError:
             raise
         except FatalGitError as e:
@@ -175,6 +187,7 @@ async def _process_prs(
 
 
 async def _run_locked(config: HarnessConfig, dry_run: bool, only_pr: int | None) -> None:
+    resolution = start_phase(config, "ci_fix")
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
     current_user = await host_current_user(host)
@@ -191,7 +204,9 @@ async def _run_locked(config: HarnessConfig, dry_run: bool, only_pr: int | None)
         knowledge = config.harness.knowledge_dir / "pr-review"
         prompt = (knowledge / PROMPT_FILE).read_text(encoding="utf-8")
         rebase_prompt = (knowledge / REBASE_PROMPT_FILE).read_text(encoding="utf-8")
-    failures.extend(await _process_prs(prs, config, host, repo, env, current_user, prompt, rebase_prompt, dry_run))
+    failures.extend(
+        await _process_prs(prs, config, host, repo, env, current_user, prompt, rebase_prompt, dry_run, resolution)
+    )
     if failures:
         raise CiFixError("ci-fix failed for: " + "; ".join(failures))
 
@@ -536,6 +551,7 @@ async def _process_pr(
     prompt: str,
     rebase_prompt: str,
     dry_run: bool,
+    resolution: PhaseResolution,
 ) -> None:
     number = pr.number
     logger.info("PR #%d: starting%s", number, " (dry-run)" if dry_run else "")
@@ -546,7 +562,7 @@ async def _process_pr(
         logger.info("PR #%d: %s, skipping", number, skip)
         return
     if skip == REASON_CONFLICTING:
-        await _rebase_conflicting(pr, config, host, repo, wdir, env, rebase_prompt, dry_run)
+        await _rebase_conflicting(pr, config, host, repo, wdir, env, rebase_prompt, dry_run, resolution)
         return
     blocked = await ci_blocker(host, repo, number, pr.base_reference)
     if blocked is None:
@@ -556,13 +572,13 @@ async def _process_pr(
         return
     failing = await _read_failing_checks(host, repo, number)
     if failing is None:
-        _digest(OUTCOME_PARSE_FAILURE, number, detail="could not read the check status")
+        _digest(resolution.backend.value, OUTCOME_PARSE_FAILURE, number, detail="could not read the check status")
         return
     if not failing:
         logger.info("PR #%d: no failed checks (blocked by: %s), nothing to fix", number, blocked.reason)
         return
 
-    await _fix_first_candidate(pr, failing, config, host, repo, wdir, env, prompt, dry_run)
+    await _fix_first_candidate(pr, failing, config, host, repo, wdir, env, prompt, dry_run, resolution)
 
 
 async def _rebase_conflicting(
@@ -574,6 +590,7 @@ async def _rebase_conflicting(
     env: dict,
     rebase_prompt: str,
     dry_run: bool,
+    resolution: PhaseResolution,
 ) -> None:
     """Rebase path for a conflicting PR, whatever its CI state; a dry run only reports it.
 
@@ -589,7 +606,9 @@ async def _rebase_conflicting(
     max_attempts = config.ci_fix.max_fix_attempts
     attempts = get_attempts(config.repo_slug, number)
     if attempts >= max_attempts:
-        _digest(OUTCOME_CAP_REACHED, number, NO_CHECK, f"attempts={attempts} max={max_attempts}")
+        _digest(
+            resolution.backend.value, OUTCOME_CAP_REACHED, number, NO_CHECK, f"attempts={attempts} max={max_attempts}"
+        )
         return
 
     branch = pr.head_reference
@@ -600,15 +619,15 @@ async def _rebase_conflicting(
         except FatalGitError as exc:
             await reraise_git_failure_if_clean(exc, wdir, env, original_sha)
         pre_rebase_sha = await _head(wdir, env)
-        vetted = await _rebase_and_vet(pr, config, host, repo, wdir, env, rebase_prompt)
+        vetted = await _rebase_and_vet(pr, config, host, repo, wdir, env, rebase_prompt, resolution)
         if vetted is None:
             return
         to_verify, stopped = vetted
-        if to_verify and not await _verify_rebased(number, to_verify, host, repo, wdir, env):
+        if to_verify and not await _verify_rebased(number, to_verify, host, repo, wdir, env, resolution):
             await git_abort_rebase(wdir, env)
             return
         await _commit_if_dirty(None, wdir, env, f"ci-fix: rebase onto {pr.base_reference}")
-        await _publish_rebase(number, branch, pre_rebase_sha, stopped, wdir, env)
+        await _publish_rebase(number, branch, pre_rebase_sha, stopped, wdir, env, resolution)
     finally:
         await git_restore(original_sha, branch, wdir, env)
 
@@ -621,6 +640,7 @@ async def _rebase_and_vet(
     wdir: str,
     env: dict,
     rebase_prompt: str,
+    resolution: PhaseResolution,
 ) -> tuple[list[Check], int] | None:
     """Rebase the checked-out head onto ``origin/<base>``, resolve stopped commits, and vet the result.
 
@@ -638,7 +658,13 @@ async def _rebase_and_vet(
         ["git", "rev-list", "--merges", f"{base_ref}..HEAD"], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False
     )
     if merges.returncode != 0 or _text(merges.stdout).strip():
-        _digest(OUTCOME_REBASE_HAS_MERGES, number, NO_CHECK, f"{base_ref}..HEAD contains merge commits")
+        _digest(
+            resolution.backend.value,
+            OUTCOME_REBASE_HAS_MERGES,
+            number,
+            NO_CHECK,
+            f"{base_ref}..HEAD contains merge commits",
+        )
         return None
     # A clean rebase is not an attempt; a stopped one is exactly one, however many commits stop.
     result = await run_cmd(["git", "rebase", base_ref], cwd=wdir, env=env, timeout=TIMEOUT_GIT, check=False)
@@ -647,9 +673,17 @@ async def _rebase_and_vet(
         stopped_sha = await _rebase_head(wdir, env)
         if stopped_sha is None:
             await git_abort_rebase(wdir, env)
-            _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, f"git rebase {base_ref} failed")
+            _digest(
+                resolution.backend.value,
+                OUTCOME_REBASE_CONFLICT_UNRESOLVED,
+                number,
+                NO_CHECK,
+                f"git rebase {base_ref} failed",
+            )
             return None
-        resolved = await _resolve_stopped_rebase(pr, config, host, repo, wdir, env, rebase_prompt, stopped_sha)
+        resolved = await _resolve_stopped_rebase(
+            pr, config, host, repo, wdir, env, rebase_prompt, stopped_sha, resolution
+        )
         if resolved is None:
             return None
         stopped = resolved
@@ -657,13 +691,13 @@ async def _rebase_and_vet(
     unsafe = await _unsafe_change(wdir, env, base_ref)
     if unsafe:
         await git_abort_rebase(wdir, env)
-        _digest(OUTCOME_REBASE_UNSAFE, number, NO_CHECK, unsafe)
+        _digest(resolution.backend.value, OUTCOME_REBASE_UNSAFE, number, NO_CHECK, unsafe)
         return None
     if await ci_blocker(host, repo, number, pr.base_reference) is None:
         return [], stopped
     failing = await _read_failing_checks(host, repo, number)
     if failing is None:
-        _digest(OUTCOME_PARSE_FAILURE, number, NO_CHECK, "could not read the check status")
+        _digest(resolution.backend.value, OUTCOME_PARSE_FAILURE, number, NO_CHECK, "could not read the check status")
         return None
     candidates = [c for c in failing if not _is_gate(c)]
     if failing and not candidates:
@@ -679,13 +713,21 @@ async def _rebase_head(wdir: str, env: dict) -> str | None:
     return (_text(result.stdout).strip() or None) if result.returncode == 0 else None
 
 
-async def _new_backend(config: HarnessConfig, host: CodeHost, repo: RepositoryRef) -> Backend:
+async def _new_backend(
+    config: HarnessConfig, host: CodeHost, repo: RepositoryRef, resolution: PhaseResolution
+) -> Backend:
+    """The backend for this run's resolved ``ci_fix`` phase.
+
+    Takes the resolution the run started with rather than resolving ``ci_fix`` again: the digest and the backend
+    then always name the same phase resolution.
+    """
     return Backend(
-        config.harness.backend,
+        resolution.backend.value,
         config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         dict(await host.session.agent_environment(config.harness.env)),
         identity_check=repo_identity_check(config, host, repo),
+        model=resolution.model,
     )
 
 
@@ -712,6 +754,7 @@ async def _resolve_stopped_rebase(
     env: dict,
     rebase_prompt: str,
     stopped_sha: str,
+    resolution: PhaseResolution,
 ) -> int | None:
     """Drive a rebase that stopped on a conflict to completion; returns the stopped-commit count, None on give-up.
 
@@ -723,7 +766,7 @@ async def _resolve_stopped_rebase(
     """
     number = pr.number
     base_ref = f"origin/{pr.base_reference}"
-    backend = await _new_backend(config, host, repo)
+    backend = await _new_backend(config, host, repo, resolution)
     opencode_dir = str(config.repo.opencode_dir) if config.repo.opencode_dir else None
     stopped = 0
     while True:
@@ -732,20 +775,30 @@ async def _resolve_stopped_rebase(
         instructions = _build_rebase_instructions(rebase_prompt, base_ref, stopped_sha, files)
         context = f"PR #{number} ci-fix rebase"
         if not await _run_rebase_backend(
-            backend, config, number, wdir, env, instructions, opencode_dir, context, first=stopped == 1
+            backend,
+            config,
+            number,
+            wdir,
+            env,
+            instructions,
+            opencode_dir,
+            context,
+            first=stopped == 1,
+            resolution=resolution,
         ):
             return None
         leftover = await _leftover_conflict_markers(wdir, env)
         if leftover:
             await git_abort_rebase(wdir, env)
             _digest(
+                resolution.backend.value,
                 OUTCOME_REBASE_CONFLICT_UNRESOLVED,
                 number,
                 NO_CHECK,
                 f"conflict markers left in: {', '.join(leftover[:10])}",
             )
             return None
-        finished, next_sha = await _continue_rebase(number, wdir, env, stopped_sha)
+        finished, next_sha = await _continue_rebase(number, wdir, env, stopped_sha, resolution)
         if finished:
             return stopped
         if next_sha is None:
@@ -764,6 +817,7 @@ async def _run_rebase_backend(
     context: str,
     *,
     first: bool,
+    resolution: PhaseResolution,
 ) -> bool:
     """One backend run on a stopped commit; False means it failed and the rebase was aborted (digest written).
 
@@ -777,14 +831,18 @@ async def _run_rebase_backend(
         if not isinstance(exc, Exception):
             raise  # cancellation: git_restore aborts the stopped rebase
         await git_abort_rebase(wdir, env)
-        _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, f"backend failed: {exc}")
+        _digest(
+            resolution.backend.value, OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, f"backend failed: {exc}"
+        )
         return False
     if first:
         _record_attempt(config.repo_slug, number)
     return True
 
 
-async def _continue_rebase(number: int, wdir: str, env: dict, stopped_sha: str) -> tuple[bool, str | None]:
+async def _continue_rebase(
+    number: int, wdir: str, env: dict, stopped_sha: str, resolution: PhaseResolution
+) -> tuple[bool, str | None]:
     """``git rebase --continue``; returns (finished, next stopped sha). (False, None) means it gave up and aborted."""
     continue_env = {**env, "GIT_EDITOR": "true"}  # --continue must not open an editor for the commit message
     result = await run_cmd(
@@ -797,7 +855,7 @@ async def _continue_rebase(number: int, wdir: str, env: dict, stopped_sha: str) 
         await git_abort_rebase(wdir, env)
         reason = _text(result.stderr).strip().splitlines()
         detail = "git rebase --continue did not advance" + (f": {reason[-1][:200]}" if reason else "")
-        _digest(OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, detail)
+        _digest(resolution.backend.value, OUTCOME_REBASE_CONFLICT_UNRESOLVED, number, NO_CHECK, detail)
         return False, None
     return False, next_sha
 
@@ -849,7 +907,13 @@ async def _lookup_step(check: Check, host: CodeHost, repo: RepositoryRef, wdir: 
 
 
 async def _verify_rebased(
-    number: int, candidates: list[Check], host: CodeHost, repo: RepositoryRef, wdir: str, env: dict
+    number: int,
+    candidates: list[Check],
+    host: CodeHost,
+    repo: RepositoryRef,
+    wdir: str,
+    env: dict,
+    resolution: PhaseResolution,
 ) -> bool:
     """Run the first failing check's step command on the rebased tree; True means the push may go ahead.
 
@@ -867,6 +931,7 @@ async def _verify_rebased(
         result = await _run_step(step, wdir, env)
         if result.returncode != 0:
             _digest(
+                resolution.backend.value,
                 OUTCOME_REBASE_STILL_FAILING,
                 number,
                 check.name,
@@ -874,7 +939,7 @@ async def _verify_rebased(
             )
             return False
         return True
-    _digest(OUTCOME_PARSE_FAILURE, number, candidates[0].name, first_reason)
+    _digest(resolution.backend.value, OUTCOME_PARSE_FAILURE, number, candidates[0].name, first_reason)
     return False
 
 
@@ -888,22 +953,29 @@ async def _fix_first_candidate(
     env: dict,
     prompt: str,
     dry_run: bool,
+    resolution: PhaseResolution,
 ) -> None:
     """Try the non-gate failing checks in order, stopping after the first push. Gates are never tried."""
     number = pr.number
     candidates = [c for c in failing if not _is_gate(c)]
     if not candidates:
         names = ", ".join(c.name for c in failing)
-        _digest(OUTCOME_GATE_ONLY, number, detail=f"only gate checks are failing: {names}")
+        _digest(resolution.backend.value, OUTCOME_GATE_ONLY, number, detail=f"only gate checks are failing: {names}")
         return
 
     max_attempts = config.ci_fix.max_fix_attempts
     for check in candidates:
         attempts = get_attempts(config.repo_slug, number)
         if attempts >= max_attempts:
-            _digest(OUTCOME_CAP_REACHED, number, check.name, f"attempts={attempts} max={max_attempts}")
+            _digest(
+                resolution.backend.value,
+                OUTCOME_CAP_REACHED,
+                number,
+                check.name,
+                f"attempts={attempts} max={max_attempts}",
+            )
             return
-        if await _fix_check(pr, check, config, host, repo, wdir, env, prompt, dry_run):
+        if await _fix_check(pr, check, config, host, repo, wdir, env, prompt, dry_run, resolution):
             return  # one push per PR per run: let CI re-run before trying the next check
 
 
@@ -917,6 +989,7 @@ async def _fix_check(
     env: dict,
     prompt: str,
     dry_run: bool,
+    resolution: PhaseResolution,
 ) -> bool:
     """Try to fix one failing check. Returns True when a push was made."""
     number = pr.number
@@ -927,10 +1000,16 @@ async def _fix_check(
     try:
         log, step_name = await _read_log_and_step_name(host, repo, check)
     except CiFixError as e:
-        _digest(OUTCOME_PARSE_FAILURE, number, check.name, str(e))
+        _digest(resolution.backend.value, OUTCOME_PARSE_FAILURE, number, check.name, str(e))
         return False
     if step_name is None:
-        _digest(OUTCOME_PARSE_FAILURE, number, check.name, "could not read the failing job log or its step")
+        _digest(
+            resolution.backend.value,
+            OUTCOME_PARSE_FAILURE,
+            number,
+            check.name,
+            "could not read the failing job log or its step",
+        )
         return False
 
     original_sha = await git_detach_and_record(wdir, env)
@@ -943,12 +1022,22 @@ async def _fix_check(
         step = find_step_command(wdir, step_name, check.workflow_name or "")
         if step is None:
             _digest(
-                OUTCOME_PARSE_FAILURE, number, check.name, f"no runnable command for step {step_name!r} in workflows"
+                resolution.backend.value,
+                OUTCOME_PARSE_FAILURE,
+                number,
+                check.name,
+                f"no runnable command for step {step_name!r} in workflows",
             )
             return False
         before = await _run_step(step, wdir, env)
         if before.returncode == 0:
-            _digest(OUTCOME_NOT_REPRODUCED, number, check.name, f"step {step_name!r} passes locally")
+            _digest(
+                resolution.backend.value,
+                OUTCOME_NOT_REPRODUCED,
+                number,
+                check.name,
+                f"step {step_name!r} passes locally",
+            )
             return False
         if dry_run:
             logger.info(
@@ -959,7 +1048,9 @@ async def _fix_check(
                 branch,
             )
             return False
-        return await _agent_fix_and_push(pr, check, step, before, config, host, repo, wdir, env, prompt, log)
+        return await _agent_fix_and_push(
+            pr, check, step, before, config, host, repo, wdir, env, prompt, log, resolution
+        )
     finally:
         await git_restore(original_sha, branch, wdir, env)
 
@@ -990,15 +1081,22 @@ async def _agent_fix_and_push(
     env: dict,
     prompt: str,
     log: str,
+    resolution: PhaseResolution,
 ) -> bool:
     number = pr.number
     branch = pr.head_reference
-    backend = await _new_backend(config, host, repo)
+    backend = await _new_backend(config, host, repo, resolution)
     opencode_dir = str(config.repo.opencode_dir) if config.repo.opencode_dir else None
     pre_sha = await _head(wdir, env)
     pre_status = await _status(wdir, env)
     if _was_noop(config.repo_slug, number, pre_sha, check.name):
-        _digest(OUTCOME_NOOP_REPEAT, number, check.name, "the agent already changed nothing for this head SHA")
+        _digest(
+            resolution.backend.value,
+            OUTCOME_NOOP_REPEAT,
+            number,
+            check.name,
+            "the agent already changed nothing for this head SHA",
+        )
         return False
     # An agent run is an attempt unless it left the branch untouched (same HEAD, same tree): a run that
     # changed something, failed to fix it or crashed still counts, so a PR that keeps failing hits the cap.
@@ -1022,17 +1120,29 @@ async def _agent_fix_and_push(
     # Vet the agent's changes before running anything from the modified tree with the token env.
     unsafe = await _unsafe_change(wdir, env, pre_sha)
     if unsafe:
-        _digest(OUTCOME_UNSAFE_CHANGE, number, check.name, unsafe)
+        _digest(resolution.backend.value, OUTCOME_UNSAFE_CHANGE, number, check.name, unsafe)
         return False
     after = await _run_step(step, wdir, env)
     if after.returncode != 0:
-        _digest(OUTCOME_STILL_FAILING, number, check.name, f"step {step.name!r} still fails (exit {after.returncode})")
+        _digest(
+            resolution.backend.value,
+            OUTCOME_STILL_FAILING,
+            number,
+            check.name,
+            f"step {step.name!r} still fails (exit {after.returncode})",
+        )
         return False
     await _commit_if_dirty(check, wdir, env)
     if await _head(wdir, env) == pre_sha:
-        _digest(OUTCOME_NOT_REPRODUCED, number, check.name, "command passes with no change to the branch")
+        _digest(
+            resolution.backend.value,
+            OUTCOME_NOT_REPRODUCED,
+            number,
+            check.name,
+            "command passes with no change to the branch",
+        )
         return False
-    return await _push(number, check.name, branch, wdir, env)
+    return await _push(number, check.name, branch, wdir, env, resolution)
 
 
 async def _head(wdir: str, env: dict) -> str:
@@ -1081,7 +1191,9 @@ async def _commit_if_dirty(check: Check | None, wdir: str, env: dict, message: s
     await run_cmd(["git", "commit", "-m", subject], cwd=wdir, env=env, timeout=TIMEOUT_GIT)
 
 
-async def _publish_rebase(number: int, branch: str, pre_rebase_sha: str, stopped: int, wdir: str, env: dict) -> bool:
+async def _publish_rebase(
+    number: int, branch: str, pre_rebase_sha: str, stopped: int, wdir: str, env: dict, resolution: PhaseResolution
+) -> bool:
     """Preserve the pre-rebase head, then push the rebased branch with a lease pinned to it.
 
     The recovery ref is written first and never removed, so the old head stays recoverable whatever the push does;
@@ -1094,15 +1206,26 @@ async def _publish_rebase(number: int, branch: str, pre_rebase_sha: str, stopped
     )
     if result.returncode != 0:
         logger.warning("PR #%d: git update-ref %s failed: %s", number, ref, _text(result.stderr).strip())
-        _digest(OUTCOME_PARSE_FAILURE, number, NO_CHECK, "could not write the recovery ref")
+        _digest(resolution.backend.value, OUTCOME_PARSE_FAILURE, number, NO_CHECK, "could not write the recovery ref")
         return False
-    if not await _push(number, NO_CHECK, branch, wdir, env, lease_sha=pre_rebase_sha):
+    if not await _push(number, NO_CHECK, branch, wdir, env, resolution, lease_sha=pre_rebase_sha):
         return False
-    _digest(OUTCOME_REBASED, number, NO_CHECK, f"recovery_ref={ref} stopped_commits={stopped}")
+    _digest(
+        resolution.backend.value, OUTCOME_REBASED, number, NO_CHECK, f"recovery_ref={ref} stopped_commits={stopped}"
+    )
     return True
 
 
-async def _push(number: int, check_name: str, branch: str, wdir: str, env: dict, lease_sha: str | None = None) -> bool:
+async def _push(
+    number: int,
+    check_name: str,
+    branch: str,
+    wdir: str,
+    env: dict,
+    resolution: PhaseResolution,
+    *,
+    lease_sha: str | None = None,
+) -> bool:
     """Plain ``git push origin <branch>`` (never force, never another ref).
 
     The one exception is the rebase path, which passes ``lease_sha``: ``--force-with-lease=<branch>:<lease_sha>``,
@@ -1115,7 +1238,13 @@ async def _push(number: int, check_name: str, branch: str, wdir: str, env: dict,
     if result.returncode != 0:
         stderr = _text(result.stderr)
         if _PUSH_REJECTED_RE.search(stderr):
-            _digest(OUTCOME_REBASE_NEEDED, number, check_name, "push rejected, the branch moved on the remote")
+            _digest(
+                resolution.backend.value,
+                OUTCOME_REBASE_NEEDED,
+                number,
+                check_name,
+                "push rejected, the branch moved on the remote",
+            )
             return False
         raise CiFixError(f"git push to {branch} failed (exit {result.returncode}): {stderr.strip()}")  # noqa: TRY003
     what = "the rebased branch" if lease_sha is not None else f"a fix for {check_name!r}"

@@ -1,6 +1,8 @@
 import contextlib
+import inspect
 import logging
 import subprocess
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -8,6 +10,8 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
+from dotharness.backends import BackendName
+from dotharness.backends.phases import PhaseResolution
 from dotharness.code_host import (
     ChangeRequestState,
     Check,
@@ -41,6 +45,8 @@ SLUG = "acme-frontend"
 REPO = RepositoryRef("acme/frontend")
 LOG = "quality\tRun checks\t2024Z error"
 T0 = datetime(2026, 1, 1, 10, 0, tzinfo=UTC)
+# The resolution the paths that take one explicitly are called with in the tests below.
+_OPENCODE_RESOLUTION = PhaseResolution(phase="ci_fix", backend=BackendName.OPENCODE, model=None, source="tool default")
 
 
 def _pr(number=1, branch="feat", author="me", draft=False, state=ChangeRequestState.OPEN):
@@ -1282,7 +1288,7 @@ async def test_lease_push_against_real_git_succeeds_and_keeps_the_recovery_ref(t
     pre = git(work, "rev-parse", "HEAD")
     git(work, "commit", "-q", "--amend", "-m", "rewritten")  # what a rebase does to the head
     with caplog.at_level(logging.INFO):
-        assert await ci_fix._publish_rebase(1, "feat", pre, 0, str(work), {})
+        assert await ci_fix._publish_rebase(1, "feat", pre, 0, str(work), {}, _OPENCODE_RESOLUTION)
     assert git(work, "rev-parse", f"refs/harness-recovery/feat-{pre[:12]}") == pre
     assert git(work, "ls-remote", "origin", "feat").split()[0] == git(work, "rev-parse", "HEAD")
     assert any("rebased pr=1" in d for d in _digests(caplog))
@@ -1300,7 +1306,7 @@ async def test_stale_lease_against_real_git_is_rebase_needed_and_keeps_the_recov
     moved = git(work, "ls-remote", "origin", "feat").split()[0]
     git(work, "commit", "-q", "--amend", "-m", "rewritten")
     with caplog.at_level(logging.INFO):
-        assert not await ci_fix._publish_rebase(1, "feat", pre, 0, str(work), {})
+        assert not await ci_fix._publish_rebase(1, "feat", pre, 0, str(work), {}, _OPENCODE_RESOLUTION)
     assert any("rebase-needed" in d for d in _digests(caplog))
     assert git(work, "ls-remote", "origin", "feat").split()[0] == moved  # nothing was overwritten
     assert git(work, "rev-parse", f"refs/harness-recovery/feat-{pre[:12]}") == pre
@@ -1851,3 +1857,90 @@ async def test_branch_with_a_merge_commit_is_not_rebased(tmp_path, caplog):
     assert m.pushes == []
     m.backend.run.assert_not_called()
     assert len([d for d in _digests(caplog) if "rebase-has-merges" in d]) == 1
+
+
+def _phased_cfg(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.harness.phases = {"ci_fix": {"backend": "claude", "model": "opus"}}
+    return cfg
+
+
+async def test_fix_path_builds_backend_for_ci_fix_phase_and_digest_names_it(tmp_path, caplog):
+    cfg = _phased_cfg(tmp_path)
+    with _mocks(tmp_path) as m, caplog.at_level(logging.INFO):
+        m.run_step.side_effect = [_proc(1, b"boom"), _proc(1, b"boom")]
+        await ci_fix.run(cfg)
+    assert m.backend_cls.call_args.args[0] == "claude"
+    assert m.backend_cls.call_args.kwargs["model"] == "opus"
+    digests = _digests(caplog)
+    assert digests
+    assert all("backend=claude" in d for d in digests)
+
+
+async def test_rebase_path_digest_names_the_ci_fix_backend(tmp_path, caplog):
+    cfg = _phased_cfg(tmp_path)
+    with _mocks(tmp_path, get_override=_CONFLICTING) as m, caplog.at_level(logging.INFO):
+        m.run_step.side_effect = [_proc(3, b"boom")]
+        await ci_fix.run(cfg)
+    digests = _digests(caplog)
+    assert len(digests) == 1
+    assert "rebase-still-failing" in digests[0]
+    assert "backend=claude" in digests[0]
+
+
+async def test_digest_names_the_default_backend_without_phases(tmp_path, caplog):
+    cfg = _cfg(tmp_path, max_attempts=1)
+    for _ in range(2):
+        with _mocks(tmp_path), caplog.at_level(logging.INFO):
+            await ci_fix.run(cfg)
+    assert "backend=opencode" in _digests(caplog)[0]
+
+
+def test_no_module_state_carries_the_backend_into_the_digest():
+    """The digest names the backend it was given, not one read back from module state.
+
+    Guards the design the review asked for: no ``ContextVar`` (or any other module-level holder) set at run start
+    and read by the free function.
+    """
+    assert not hasattr(ci_fix, "_digest_backend")
+    assert not hasattr(ci_fix, "_state")
+    for name, value in vars(ci_fix).items():
+        assert not isinstance(value, ContextVar), f"{name} is a module-level ContextVar"
+    signature = inspect.signature(ci_fix._digest)
+    assert signature.parameters["backend"].default is inspect.Parameter.empty
+    # The first parameter is the backend: a call without it is a TypeError, not a silent default.
+    with pytest.raises(TypeError):
+        ci_fix._digest()  # ty: ignore[missing-argument]
+
+
+async def test_backend_and_digest_share_one_ci_fix_resolution(tmp_path, caplog):
+    """The backend built and the name in the digest come from one resolution: ``start_phase`` runs exactly once per run."""
+    cfg = _phased_cfg(tmp_path)
+    with (
+        _mocks(tmp_path) as m,
+        caplog.at_level(logging.INFO),
+        patch(P + "start_phase", wraps=ci_fix.start_phase) as start,
+    ):
+        m.run_step.side_effect = [_proc(1, b"boom"), _proc(1, b"boom")]  # reproduce, then still failing
+        await ci_fix.run(cfg)
+    start.assert_called_once_with(cfg, "ci_fix")
+    assert m.backend_cls.call_args.args[0] == "claude"
+    digests = _digests(caplog)
+    assert digests
+    assert all("backend=claude" in d for d in digests)
+
+
+async def test_digest_does_not_leak_between_runs(tmp_path, caplog):
+    """A run's backend name reaches its own digest lines only: nothing is carried in module state."""
+    first = _phased_cfg(tmp_path)
+    second = _cfg(tmp_path, max_attempts=1)
+    with _mocks(tmp_path) as m, caplog.at_level(logging.INFO):
+        m.run_step.side_effect = [_proc(1, b"boom"), _proc(1, b"boom")]  # still failing, so a digest is written
+        await ci_fix.run(first)
+    assert "backend=claude" in _digests(caplog)[0]
+    caplog.clear()
+    with _mocks(tmp_path) as m, caplog.at_level(logging.INFO):
+        m.run_step.side_effect = [_proc(1, b"boom"), _proc(1, b"boom")]
+        await ci_fix.run(second)
+    assert "backend=opencode" in _digests(caplog)[0]
+    assert not any("backend=claude" in d for d in _digests(caplog))
