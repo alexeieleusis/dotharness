@@ -34,7 +34,6 @@ from dotharness.pr_review.runners.common import (
     get_change_request,
     get_changed_files,
     get_conventions_review_flagged_locations,
-    get_file_diff,
     get_pr_base_branch,
     get_pr_description,
     get_pr_head_sha,
@@ -70,9 +69,16 @@ from dotharness.pr_review.runners.regret_review import (
     parse_regret_judgment,
     post_regret_comment,
 )
-from dotharness.pr_review.runners.self_review import build_design_pass_prompt, run_test_layer_pass
+from dotharness.pr_review.runners.self_review import (
+    _build_diff_sections,
+    _cached_file_diff,
+    build_design_pass_prompt,
+    run_test_layer_pass,
+)
 
 logger = logging.getLogger(__name__)
+
+_PR_ERROR_LOG = "PR #%d: error"
 
 
 class ReviewRequestedError(RuntimeError):
@@ -136,7 +142,7 @@ async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
             if not isinstance(exc, IdentifiedGitFailure):
                 break
         except Exception:
-            logger.exception("PR #%d: error", pr_number)
+            logger.exception(_PR_ERROR_LOG, pr_number)
     return failed
 
 
@@ -320,7 +326,7 @@ async def _process_pr(
     except FatalGitError as exc:
         await reraise_git_failure_if_clean(exc, wdir, env, original_sha)
     except Exception:
-        logger.exception("PR #%d: error", pr_number)
+        logger.exception(_PR_ERROR_LOG, pr_number)
     finally:
         await git_restore(original_sha, pr.head_reference, wdir, env)
 
@@ -396,7 +402,7 @@ async def _run_isolated_passes(
     except FatalGitError:
         raise
     except Exception:
-        logger.exception("PR #%d: error", pr_number)
+        logger.exception(_PR_ERROR_LOG, pr_number)
     if config.convention_docs.enabled:
         try:
             await _run_conventions_review(
@@ -428,15 +434,6 @@ async def _gather_pr_context(
         "files": files,
         "diff_cache": {},
     }
-
-
-async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
-    """The file/summary pass and the design pass both need every changed file's diff;
-    caching on ctx means a PR processed by both in the same cycle only runs `git diff`
-    once per file instead of twice."""
-    if file not in ctx["diff_cache"]:
-        ctx["diff_cache"][file] = await get_file_diff(file, ctx["base_branch"], wdir, env)
-    return ctx["diff_cache"][file]
 
 
 def _change_request(ctx: dict, pr_number: int) -> ChangeRequest:
@@ -640,10 +637,7 @@ async def _run_traceability_review(
             (knowledge_dir / "review-traceability.md").read_text(encoding="utf-8"),
             await ctx["host"].discussion.prompt_variables(),
         )
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_traceability_review_flagged_locations(
             ctx["host"], ctx["repo"], pr_number, current_user
         )
@@ -751,10 +745,7 @@ async def _run_regret_review(
             (knowledge_dir / "review-regret.md").read_text(encoding="utf-8"),
             await ctx["host"].discussion.prompt_variables(),
         )
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         return build_regret_judgment_prompt(
             regret_instructions,
             extra_knowledge,
@@ -834,10 +825,7 @@ async def _run_conventions_review(
         conventions_instructions = render_prompt(
             (knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables
         )
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_conventions_review_flagged_locations(
             ctx["host"], ctx["repo"], pr_number, current_user
         )

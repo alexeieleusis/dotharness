@@ -84,7 +84,7 @@ async def run(config: HarnessConfig) -> None:
             prev_handler = signal.getsignal(signal.SIGTERM)
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
             installed = True
-        except (NotImplementedError, RuntimeError, ValueError):
+        except (RuntimeError, ValueError):
             pass
     try:
         with acquire_lock(config.lock_key):
@@ -260,6 +260,17 @@ async def _address_pending_comments(number: int, branch: str, ctx: _ProcessPrCon
         return
     logger.info("PR #%d: found %d comment(s) to address", number, len(comments))
     head_sha = await get_head_sha(ctx.wdir, ctx.env)
+    await _address_and_push(comments, number, branch, ctx, signals, head_sha)
+
+
+async def _address_and_push(
+    comments: list[dict],
+    number: int,
+    branch: str,
+    ctx: _ProcessPrContext,
+    signals: "_SignalSnapshot",
+    head_sha: str | None,
+) -> None:
     progress = _LoopProgress()
     # Push policy, in one place: a cancelled run pushes only when `push_on_cancel` is set (otherwise the shielded
     # git_restore in _process_single_pr preserves local commits under a recovery ref); a run whose history was

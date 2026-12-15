@@ -2,6 +2,7 @@ import logging
 import os
 import subprocess
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -172,10 +173,21 @@ def _change_request(ctx: dict, number: int) -> ChangeRequest:
 async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
     """The file+summary pass and the design pass both need every changed file's diff;
     caching on ctx means a PR processed by both in the same cycle only runs `git diff`
-    once per file instead of twice."""
+    once per file instead of twice. Shared with review_requested.py, whose passes use
+    the identical ctx shape."""
     if file not in ctx["diff_cache"]:
         ctx["diff_cache"][file] = await get_file_diff(file, ctx["base_branch"], wdir, env)
     return ctx["diff_cache"][file]
+
+
+async def _build_diff_sections(ctx: dict, wdir: str, env: dict) -> str:
+    """Per-file diff sections for every changed file, shared by the PR-level pass
+    prompts. Also imported by review_requested.py, whose passes build the same
+    sections, so a change here never has to be made twice."""
+    return "".join([
+        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
+        for file in ctx["files"]
+    ])
 
 
 def _build_file_review_prompt(
@@ -317,10 +329,7 @@ async def build_design_pass_prompt(
     """Shared diff-section + prompt assembly for the design pass and the test-layer pass
     (self_review.py and review_requested.py): same diff, metadata and already-flagged
     locations, different instructions. Pure: no backend call."""
-    diff_sections = "".join([
-        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-        for file in ctx["files"]
-    ])
+    diff_sections = await _build_diff_sections(ctx, wdir, env)
     prior_flagged_locations = await get_design_review_flagged_locations(ctx["host"], ctx["repo"], number, current_user)
     return build_design_review_prompt(
         instructions,
@@ -436,10 +445,7 @@ async def _run_conventions_review(
         return None
 
     async def build_prompt() -> str:
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_conventions_review_flagged_locations(
             ctx["host"], ctx["repo"], number, current_user
         )
@@ -482,10 +488,7 @@ async def _build_traceability_prompt(
     tickets: list[LinkedTicket],
     comment_cache: dict,
 ) -> str:
-    diff_sections = "".join([
-        build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-        for file in ctx["files"]
-    ])
+    diff_sections = await _build_diff_sections(ctx, wdir, env)
     prior_flagged_locations = await get_traceability_review_flagged_locations(
         ctx["host"], ctx["repo"], number, current_user
     )
@@ -635,10 +638,7 @@ async def _run_regret_review(
         return None
 
     async def build_prompt() -> str:
-        diff_sections = "".join([
-            build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-            for file in ctx["files"]
-        ])
+        diff_sections = await _build_diff_sections(ctx, wdir, env)
         return build_regret_judgment_prompt(
             regret_instructions,
             extra_knowledge,
@@ -685,24 +685,19 @@ async def _run_regret_review(
 
 
 async def _run_summary(
-    summary_instructions: str,
-    extra_knowledge: str | None,
+    cycle: "_CycleContext",
     pr: ChangeRequest,
     number: int,
-    config,
-    host: CodeHost,
-    repo: RepositoryRef,
     files: list[str],
     pr_description: str | None,
     vibe_heal_context: str | None,
-    backend: Backend,
-    wdir: str,
-    current_user: str,
-    env: dict,
 ) -> bool:
+    config = cycle.config
+    backend = cycle.backend
+    wdir = cycle.wdir
     summary_prompt = build_summary_prompt(
-        summary_instructions,
-        extra_knowledge,
+        cycle.summary_instructions,
+        cycle.extra_knowledge,
         pr.url,
         number,
         config.repo.name,
@@ -718,7 +713,7 @@ async def _run_summary(
     except subprocess.TimeoutExpired:
         logger.exception("PR #%d: summary backend timed out", number)
         return True
-    comment_status = await check_review_summary_comment_status(host, repo, number, current_user)
+    comment_status = await check_review_summary_comment_status(cycle.host, cycle.repo, number, cycle.current_user)
     if comment_status is None:
         logger.warning(
             "PR #%d: could not confirm summary comment status (comment check failed) — "
@@ -770,6 +765,14 @@ class _PassFlags:
     conventions: bool
 
 
+def _record_reviewed(config: HarnessConfig, reviewed: set[int], number: int) -> None:
+    """Mark PR ``number`` fully reviewed: add it to ``reviewed`` and persist, dropping its partial-review progress."""
+    reviewed.add(number)
+    sr_state = state.read_self_review_state(config.repo_slug)
+    sr_state["partial_reviews"].pop(str(number), None)
+    state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+
+
 async def _process_single_pr(
     pr: ChangeRequest,
     number: int,
@@ -809,26 +812,15 @@ async def _process_single_pr(
                     config.repo_slug,
                 )
                 summary_failure = await _run_summary(
-                    cycle.summary_instructions,
-                    extra_knowledge,
+                    cycle,
                     pr,
                     number,
-                    config,
-                    cycle.host,
-                    cycle.repo,
                     ctx["files"],
                     ctx["pr_description"],
                     ctx["vibe_heal_context"],
-                    backend,
-                    wdir,
-                    current_user,
-                    env,
                 )
                 if not file_failure and not summary_failure:
-                    reviewed.add(number)
-                    sr_state = state.read_self_review_state(config.repo_slug)
-                    sr_state["partial_reviews"].pop(str(number), None)
-                    state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+                    _record_reviewed(config, reviewed, number)
                 elif not file_failure:
                     state.set_partial_reviewed_files(config.repo_slug, number, list(partial_files))
             if flags.design:
@@ -882,6 +874,35 @@ async def _process_single_pr(
         await git_restore(cycle.original_sha, pr.head_reference, wdir, env)
 
 
+def _render_optional_prompt(path: Path, variables: Mapping[str, str], enabled: bool) -> str:
+    """Render the prompt at ``path`` when ``enabled``; otherwise an empty string."""
+    return render_prompt(path.read_text(encoding="utf-8"), variables) if enabled else ""
+
+
+async def _resolve_files_summary(
+    number: int,
+    config: HarnessConfig,
+    host: CodeHost,
+    repo: RepositoryRef,
+    current_user: str,
+    reviewed: set[int],
+) -> bool:
+    """Decide whether the file/summary passes run for PR ``number``.
+
+    Records already-reviewed PRs in ``reviewed`` and persisted state as a side effect.
+    """
+    skip = await _should_skip_pr(number, host, repo, current_user, reviewed)
+    if skip is None:
+        logger.warning(
+            "PR #%d: could not confirm review status (comment check failed) — "
+            "skipping file/summary review this cycle without marking reviewed",
+            number,
+        )
+    elif skip and number not in reviewed:
+        _record_reviewed(config, reviewed, number)
+    return skip is False
+
+
 async def _run_locked(config: HarnessConfig) -> None:
     scaffold = await open_host(config)
     host, repo, env = scaffold.host, scaffold.repo, scaffold.env
@@ -906,20 +927,14 @@ async def _run_locked(config: HarnessConfig) -> None:
     traceability_instructions = render_prompt(
         (knowledge_dir / "review-traceability.md").read_text(encoding="utf-8"), variables
     )
-    test_layer_instructions = (
-        render_prompt((knowledge_dir / "review-test-layers.md").read_text(encoding="utf-8"), variables)
-        if config.test_layer_review.enabled
-        else ""
+    test_layer_instructions = _render_optional_prompt(
+        knowledge_dir / "review-test-layers.md", variables, config.test_layer_review.enabled
     )
-    regret_instructions = (
-        render_prompt((knowledge_dir / "review-regret.md").read_text(encoding="utf-8"), variables)
-        if config.regret_review.enabled
-        else ""
+    regret_instructions = _render_optional_prompt(
+        knowledge_dir / "review-regret.md", variables, config.regret_review.enabled
     )
-    conventions_instructions = (
-        render_prompt((knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables)
-        if config.convention_docs.enabled
-        else ""
+    conventions_instructions = _render_optional_prompt(
+        knowledge_dir / "review-conventions.md", variables, config.convention_docs.enabled
     )
     extra_knowledge = _get_extra_knowledge(config)
     backend = await _build_backend(config, host, repo, env)
@@ -953,19 +968,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         run_conventions = config.convention_docs.enabled and number not in conventions_reviewed
         if run_conventions and not await _conventions_outstanding(number, config, host, repo, current_user):
             run_conventions = False
-        skip = await _should_skip_pr(number, host, repo, current_user, reviewed)
-        run_files_summary = skip is False
-        if skip is None:
-            logger.warning(
-                "PR #%d: could not confirm review status (comment check failed) — "
-                "skipping file/summary review this cycle without marking reviewed",
-                number,
-            )
-        elif skip and number not in reviewed:
-            reviewed.add(number)
-            sr_state = state.read_self_review_state(config.repo_slug)
-            sr_state["partial_reviews"].pop(str(number), None)
-            state.write_self_review_state(config.repo_slug, list(reviewed), sr_state["partial_reviews"])
+        run_files_summary = await _resolve_files_summary(number, config, host, repo, current_user, reviewed)
 
         if not run_files_summary and not run_design and not run_traceability and not run_regret and not run_conventions:
             continue
