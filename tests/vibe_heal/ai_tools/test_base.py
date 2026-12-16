@@ -1,6 +1,7 @@
 """Tests for AI tool base helpers: name resolution, display names and the registry-built message."""
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dotharness import backends
 from dotharness.backends import BackendName
@@ -85,3 +86,23 @@ class TestToolNames:
         monkeypatch.setattr(backends, "names", lambda: (BackendName.CLAUDE,))
 
         assert no_tool_found_message() == "No AI tool found. Please install Claude Code."
+
+
+class TestTargetLanguage:
+    """BackendTool forwards its language to the launcher."""
+
+    def test_default_is_en(self) -> None:
+        assert BackendTool(BackendName.CLAUDE).target_language == "en"
+
+    @pytest.mark.parametrize("language", [None, "es"])
+    async def test_invoke_passes_language_to_launch(self, mocker: MockerFixture, language: str | None) -> None:
+        result = mocker.Mock(timed_out=False, missing_executable=False, returncode=0, stdout="", stderr="")
+        launch = mocker.patch("dotharness.vibe_heal.ai_tools.base.launch", return_value=result)
+        tool = (
+            BackendTool(BackendName.CLAUDE)
+            if language is None
+            else BackendTool(BackendName.CLAUDE, target_language=language)
+        )
+        await tool._invoke("prompt", "a.py")
+        assert launch.call_args.kwargs["target_language"] == (language or "en")
+        assert launch.call_args.args[1] == "prompt"

@@ -27,7 +27,10 @@ class AIToolFactory:
         Raises:
             ValueError: If tool type is not supported
         """
-        return BackendTool(normalize_tool_name(tool_type))
+        name = normalize_tool_name(tool_type)
+        if config is None:
+            return BackendTool(name)
+        return BackendTool(name, target_language=config.target_language)
 
     @staticmethod
     def detect_available() -> BackendName | None:

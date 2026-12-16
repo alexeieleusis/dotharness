@@ -31,6 +31,7 @@ def mock_config() -> VibeHealConfig:
     config.code_context_lines = 5  # Default value
     config.pre_commit_command = None  # Default: auto-detect
     config.pre_commit_timeout_seconds = 300
+    config.target_language = "en"
     return config
 
 

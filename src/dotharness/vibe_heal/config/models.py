@@ -15,6 +15,7 @@ from pydantic_settings import (
 )
 
 from dotharness.backends import BackendName
+from dotharness.language import resolve_target_language
 from dotharness.vibe_heal.ai_tools.base import normalize_tool_name
 from dotharness.vibe_heal.config.exceptions import InvalidConfigurationError
 from dotharness.vibe_heal.config.scanner_discovery import resolve_scanner_auth, resolve_scanner_host_url
@@ -40,6 +41,11 @@ class CodeHostSettings(BaseSettings):
         default=True,
         validation_alias="DOTHARNESS_VIBE_HEAL_DISCLAIMER",
         description="Append the generated-by disclaimer to text posted to the code host (false turns it off)",
+    )
+    target_language: str = Field(
+        default="en",
+        validation_alias="DOTHARNESS_TARGET_LANGUAGE",
+        description="Language the AI tool answers in: 'en' or 'es' (anything else falls back to 'en' with a warning)",
     )
 
     model_config = SettingsConfigDict(
@@ -121,6 +127,12 @@ class CodeHostSettings(BaseSettings):
 
         # Default behavior: use standard dotenv settings
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
+
+    @field_validator("target_language", mode="before")
+    @classmethod
+    def resolve_language(cls, v: Any) -> str:
+        """Resolve the language code; an invalid value falls back to ``en`` with a warning and never raises."""
+        return resolve_target_language(v, "DOTHARNESS_TARGET_LANGUAGE")
 
     @field_validator("code_host_options", mode="before")
     @classmethod

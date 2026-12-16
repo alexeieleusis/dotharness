@@ -31,6 +31,20 @@ Claude Code, opencode or Pi.
 | `vibe_heal config` | Show current configuration |
 | `vibe_heal version` | Show version information |
 
+## Language
+
+`DOTHARNESS_TARGET_LANGUAGE` sets the language the AI tool answers in. Set it in the environment, `.env.vibeheal` or `.env`.
+
+| Setting | Value |
+|---|---|
+| Key | `DOTHARNESS_TARGET_LANGUAGE` |
+| Values | `en`, `es` (case and surrounding whitespace are ignored) |
+| Default | `en` |
+
+With `en` or no value, prompts are sent unchanged. An invalid value falls back to `en` and logs one warning:
+`Invalid DOTHARNESS_TARGET_LANGUAGE '<value>': must be one of 'en' or 'es'; falling back to 'en'`.
+The generated-by disclaimer stays in English.
+
 ## Quick links
 
 - [Branch Cleanup Guide](branch-cleanup-guide.md) — full guide for the `cleanup`, `dedupe-branch` and `cleanup-pr` commands

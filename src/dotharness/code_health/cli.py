@@ -1,4 +1,7 @@
-"""Typer app for the ``code_health`` console script."""
+"""Typer app for the ``code_health`` console script.
+
+``code_health`` has no AI backend and builds no prompts, so the ``target_language`` setting does not affect it.
+"""
 
 import asyncio
 from pathlib import Path

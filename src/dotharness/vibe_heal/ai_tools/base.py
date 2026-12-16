@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from dotharness import backends
 from dotharness.ai_backend import BackendOptions, launch
 from dotharness.backends import BackendName
+from dotharness.language import DEFAULT_LANGUAGE
 from dotharness.vibe_heal.ai_tools.models import FixResult
 from dotharness.vibe_heal.ai_tools.profiles import PROFILES, BackendProfile
 
@@ -126,6 +127,7 @@ class BackendTool(AITool):
         tool_type: BackendName,
         timeout: int = DEFAULT_TIMEOUT_SECONDS,
         model: str | None = None,
+        target_language: str = DEFAULT_LANGUAGE,
     ) -> None:
         """Initialize the tool.
 
@@ -133,10 +135,12 @@ class BackendTool(AITool):
             tool_type: Registered backend to run
             timeout: Timeout in seconds for AI operations (default: 1200, decision D-6)
             model: Model for backends that take one (opencode and pi)
+            target_language: Language code the launcher asks the backend to answer in (default: en)
         """
         self.tool_type = tool_type
         self.timeout = timeout
         self.model = model
+        self.target_language = target_language
 
     @property
     def _executable(self) -> str:
@@ -237,6 +241,7 @@ class BackendTool(AITool):
             cwd=Path.cwd(),
             timeout=self.timeout,
             backend_options=self._backend_options(),
+            target_language=self.target_language,
         )
         if result.timed_out:
             return FixResult(
