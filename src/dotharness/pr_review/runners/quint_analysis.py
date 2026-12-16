@@ -223,27 +223,10 @@ def analyse(
         result.timed_out = tc.timed_out
         return result
 
-    for inv in invariants:
-        res = timed(f"invariant:{inv}", build_invariant_argv(quint, spec, inv, cfg.max_samples))
-        if res.timed_out:
-            result.timed_out = True
-            return result
-        violated = parse_violation(res.returncode, res.output)
-        result.invariants.append(
-            InvariantOutcome(
-                inv, violated, res.output if violated else None, error=res.returncode != 0 and not violated
-            )
-        )
-
-    for obs in witnesses:
-        res = timed(f"witness:{obs}", build_witness_argv(quint, spec, obs))
-        if res.timed_out:
-            result.timed_out = True
-            return result
-        reached = witness_reached(res.returncode, res.output)
-        result.witnesses.append(
-            WitnessOutcome(obs, reached, error=not reached and not witness_not_reached(res.returncode, res.output))
-        )
+    if _run_invariants(quint, spec, invariants, cfg, timed, result) or _run_witnesses(
+        quint, spec, witnesses, timed, result
+    ):
+        return result
 
     if cfg.verify:
         if not java_available:
@@ -251,6 +234,36 @@ def analyse(
         else:
             result.verify = _verify(quint, spec, invariants, cfg, timed, result)
     return result
+
+
+def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult) -> bool:
+    """Run invariant checks; return True if the deadline was hit."""
+    for inv in invariants:
+        res = timed(f"invariant:{inv}", build_invariant_argv(quint, spec, inv, cfg.max_samples))
+        if res.timed_out:
+            result.timed_out = True
+            return True
+        violated = parse_violation(res.returncode, res.output)
+        result.invariants.append(
+            InvariantOutcome(
+                inv, violated, res.output if violated else None, error=res.returncode != 0 and not violated
+            )
+        )
+    return False
+
+
+def _run_witnesses(quint, spec, witnesses, timed, result: AnalysisResult) -> bool:
+    """Run witness checks; return True if the deadline was hit."""
+    for obs in witnesses:
+        res = timed(f"witness:{obs}", build_witness_argv(quint, spec, obs))
+        if res.timed_out:
+            result.timed_out = True
+            return True
+        reached = witness_reached(res.returncode, res.output)
+        result.witnesses.append(
+            WitnessOutcome(obs, reached, error=not reached and not witness_not_reached(res.returncode, res.output))
+        )
+    return False
 
 
 def _verify(quint, spec, invariants, cfg, timed, result: AnalysisResult) -> str:
