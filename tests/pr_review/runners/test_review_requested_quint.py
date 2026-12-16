@@ -1,0 +1,163 @@
+"""review_requested wiring for the Quint pass: one call site, marker-derived "done", and byte-identical behaviour when
+Quint is inactive (G4, G5, FR-8.2..8.4, FR-12.2, NF3, NF5). run_quint_pass itself is covered in test_quint_review.py."""
+
+import logging
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from dotharness.pr_review.config import QuintAvailability
+from dotharness.pr_review.runners import quint_review, review_requested
+from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, FatalGitError
+from dotharness.pr_review.runners.quint_review import QuintPassResult
+from tests.pr_review.runners.runner_support import REPO
+from tests.pr_review.runners.test_review_requested import _cfg, _full_run_mocks, _pr, _setup_knowledge
+
+_RR = "dotharness.pr_review.runners.review_requested"
+_AVAILABLE = QuintAvailability(
+    active=True, binary="/bin/quint", skills_dir=Path("/vendor/quint/skills"), java_available=True
+)
+_UNAVAILABLE = QuintAvailability(active=False, reason="quint binary not found")
+
+
+class Quint:
+    def __init__(self, *, marked, availability):
+        self.marker = AsyncMock(side_effect=lambda host, repo, marker, number, user: number in marked)
+        self.check = MagicMock(return_value=availability)
+        self.build_backend = MagicMock()
+        self.run_pass = AsyncMock()
+        self.mocks = None
+
+
+async def _cycle(tmp_path, *, enabled=True, marked=(), availability=_AVAILABLE, error=None, prs=None):
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = False
+    cfg.quint.enabled = enabled
+    q = Quint(marked=set(marked), availability=availability)
+
+    async def run_pass(quint, backend_for, **kwargs):
+        if error:
+            raise error
+        backend_for("quint_triage")
+        return QuintPassResult("reported", True)
+
+    q.run_pass.side_effect = run_pass
+    prs = prs or [_pr(1, url="u", head_reference="feat")]
+    with (
+        # Every older pass is done, so Quint is the only reason to process a PR.
+        _full_run_mocks(prs=prs, skip_pr=True) as mocks,
+        patch(f"{_RR}.has_pr_level_pass_comment", q.marker),
+        patch(f"{_RR}.check_quint_availability", q.check),
+        patch(f"{_RR}.build_backend", q.build_backend),
+        patch.object(quint_review, "run_quint_pass", q.run_pass),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    q.mocks = mocks
+    return q
+
+
+async def test_disabled_reads_and_calls_nothing_for_quint(tmp_xdg, tmp_path):
+    q = await _cycle(tmp_path, enabled=False)
+    q.marker.assert_not_called()
+    q.check.assert_not_called()
+    q.build_backend.assert_not_called()
+    q.run_pass.assert_not_called()
+    q.mocks.fetch_checkout.assert_not_called()
+    q.mocks.backend.return_value.run.assert_not_called()
+
+
+async def test_disabled_passes_done_has_no_quint_lookup(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = False
+    assert cfg.quint.enabled is False
+    with (
+        patch(f"{_RR}.has_pr_level_pass_comment") as lookup,
+        patch(f"{_RR}.has_design_review_comment", return_value=True),
+        patch(f"{_RR}.has_traceability_review_comment", return_value=True),
+        patch(f"{_RR}._should_skip_pr", return_value=True),
+    ):
+        _, done = await review_requested._passes_done(_pr(1), cfg, MagicMock(), REPO, "bot")
+    assert done.quint is True
+    assert done.all_done
+    lookup.assert_not_called()
+
+
+def test_all_done_includes_quint_and_defaults_to_done():
+    assert review_requested.PrLevelPassesDone(True, True, True).quint is True
+    assert not review_requested.PrLevelPassesDone(True, True, True, True, False).all_done
+
+
+async def test_unmarked_pr_runs_the_pass_once_with_adapter_kwargs(tmp_xdg, tmp_path):
+    q = await _cycle(tmp_path)
+    q.run_pass.assert_awaited_once()
+    args, kwargs = q.run_pass.call_args
+    assert args[0].enabled is True
+    assert kwargs["pr_number"] == 1
+    assert kwargs["changed_files"] == ["src/foo.py"]
+    assert kwargs["skills_dir"] == Path("/vendor/quint/skills")
+    assert kwargs["binary"] == "/bin/quint"
+    assert kwargs["java_available"] is True
+    assert kwargs["pr_title"] == "T"
+    assert kwargs["base_branch"] == "main"
+    assert kwargs["pr_context"] == "PR #1 quint review"
+    assert q.marker.call_args.args[2] == QUINT_REVIEW_MARKER
+    q.mocks.fetch_checkout.assert_called_once()
+    # backend_for resolves a Quint phase through build_backend, not the review backend.
+    assert q.build_backend.call_args.args[1] == "quint_triage"
+    q.mocks.backend.return_value.run.assert_not_called()
+
+
+async def test_marked_pr_is_done_with_no_availability_check_or_checkout(tmp_xdg, tmp_path):
+    q = await _cycle(tmp_path, marked={1})
+    q.run_pass.assert_not_called()
+    q.check.assert_not_called()
+    q.mocks.fetch_checkout.assert_not_called()
+
+
+async def test_unavailable_skips_silently_without_checkout_or_backend(tmp_xdg, tmp_path, caplog):
+    prs = [_pr(n, url=f"u{n}", head_reference=f"b{n}") for n in (1, 2)]
+    with caplog.at_level(logging.INFO):
+        q = await _cycle(tmp_path, availability=_UNAVAILABLE, prs=prs)
+    q.check.assert_called_once()  # once per cycle, not per PR
+    q.run_pass.assert_not_called()
+    q.build_backend.assert_not_called()
+    q.mocks.fetch_checkout.assert_not_called()
+    assert "quint binary not found" in caplog.text
+
+
+async def test_exception_is_logged_and_next_pr_still_runs(tmp_xdg, tmp_path, caplog):
+    prs = [_pr(n, url=f"u{n}", head_reference=f"b{n}") for n in (1, 2)]
+    with caplog.at_level(logging.ERROR):
+        q = await _cycle(tmp_path, error=RuntimeError("boom"), prs=prs)
+    assert q.run_pass.await_count == 2
+    assert "quint review error" in caplog.text
+
+
+async def test_fatal_git_error_propagates_from_the_call_site(tmp_path):
+    cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
+    with (
+        patch(f"{_RR}._quint_call", AsyncMock(side_effect=FatalGitError("boom"))),
+        pytest.raises(FatalGitError),
+    ):
+        await review_requested._run_quint_pass(1, _cfg(tmp_path), {}, str(tmp_path), {}, "bot", cycle)
+
+
+async def test_quint_failure_does_not_affect_earlier_passes(tmp_xdg, tmp_path):
+    """The call site has its own boundary after the conventions pass: design still ran, the PR is restored."""
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.convention_docs.enabled = False
+    cfg.quint.enabled = True
+    with (
+        _full_run_mocks(skip_pr=True) as mocks,
+        patch(f"{_RR}.has_pr_level_pass_comment", AsyncMock(return_value=False)),
+        patch(f"{_RR}.check_quint_availability", return_value=_AVAILABLE),
+        patch(f"{_RR}.build_backend"),
+        patch(f"{_RR}._run_design_review", AsyncMock()) as design,
+        patch.object(quint_review, "run_quint_pass", AsyncMock(side_effect=RuntimeError("x"))),
+    ):
+        await review_requested._run_locked(cfg, pr_url=None)
+    design.assert_awaited_once()
+    mocks.restore.assert_called_once()

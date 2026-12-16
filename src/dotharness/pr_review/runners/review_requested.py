@@ -1,8 +1,10 @@
+import asyncio
 import logging
 import os
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -18,9 +20,11 @@ from dotharness.code_host import (
 from dotharness.code_host.prompts import render_prompt
 from dotharness.lock import acquire_lock
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.config import HarnessConfig, QuintAvailability, check_quint_availability
 from dotharness.pr_review.conventions import base_ref_resolves, discover_convention_docs, load_convention_text
+from dotharness.pr_review.runners import quint_review
 from dotharness.pr_review.runners.common import (
+    QUINT_REVIEW_MARKER,
     FatalGitError,
     IdentifiedGitFailure,
     backend_env,
@@ -30,6 +34,7 @@ from dotharness.pr_review.runners.common import (
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
+    check_pr_level_pass_comment_status,
     failure_summary,
     get_change_request,
     get_changed_files,
@@ -41,6 +46,7 @@ from dotharness.pr_review.runners.common import (
     git_fetch_and_checkout,
     git_restore,
     has_inline_review_comments,
+    has_pr_level_pass_comment,
     has_review_summary_comment,
     host_current_user,
     open_host,
@@ -61,7 +67,7 @@ from dotharness.pr_review.runners.common.pass_state import (
     get_pass_flagged_locations,
     has_pass_comment,
 )
-from dotharness.pr_review.runners.phase_backend import start_phase
+from dotharness.pr_review.runners.phase_backend import build_backend, start_phase
 from dotharness.pr_review.runners.regret_review import (
     RecordingBackend,
     RegretCandidate,
@@ -119,10 +125,12 @@ async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
         target_language=config.target_language,
     )
     wdir = str(config.repo.working_dir)
+    quint_gate = _QuintGate(config, host, repo, env)
 
     for pr in prs:
         pr_number = pr.number
         files_summary_done, pr_level_done = await _passes_done(pr, config, host, repo, current_user)
+        pr_level_done, quint = await quint_gate.resolve(pr_level_done)
         if files_summary_done and pr_level_done.all_done:
             # The correctness pipeline and all (independently tracked) PR-level passes
             # already succeeded for this PR revision — nothing left to do.
@@ -141,6 +149,7 @@ async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
                 current_user,
                 not files_summary_done,
                 pr_level_done,
+                quint,
             )
         except FatalGitError as exc:
             failed.append(pr_number)
@@ -211,10 +220,12 @@ class PrLevelPassesDone:
     # "Marker posted, disabled, or no convention doc to review" (see _passes_done). Defaults to
     # True so a pass-less construction keeps meaning "nothing left for this pass".
     conventions: bool = True
+    # "Marker posted, or Quint is inactive / unavailable this cycle". Same default reasoning as conventions.
+    quint: bool = True
 
     @property
     def all_done(self) -> bool:
-        return self.design and self.traceability and self.regret and self.conventions
+        return self.design and self.traceability and self.regret and self.conventions and self.quint
 
 
 async def _select_prs(
@@ -256,9 +267,69 @@ async def _passes_done(
     conventions_done = (
         await _conventions_done(pr, config, host, repo, current_user) if config.convention_docs.enabled else True
     )
-    return files_summary_done, PrLevelPassesDone(
-        design=design_done, traceability=traceability_done, regret=regret_done, conventions=conventions_done
+    # Quint is config-gated like regret: inactive means True with no marker lookup (G4). The marker comment is the
+    # only "done" signal (FR-8.2); there is no state key in this runner.
+    quint_done = (
+        await has_pr_level_pass_comment(host, repo, QUINT_REVIEW_MARKER, pr_number, current_user)
+        if config.quint.enabled
+        else True
     )
+    return files_summary_done, PrLevelPassesDone(
+        design=design_done,
+        traceability=traceability_done,
+        regret=regret_done,
+        conventions=conventions_done,
+        quint=quint_done,
+    )
+
+
+@dataclass(frozen=True)
+class _QuintCycle:
+    """What the Quint pass needs for this cycle; built only when Quint is enabled, available and a PR needs it."""
+
+    availability: QuintAvailability
+    backend_for: quint_review.BackendFor
+    variables: Mapping[str, str]
+
+
+class _QuintGate:
+    """Resolves, at most once per cycle and only when a PR is still missing its Quint marker, whether the pass can
+    run. Unavailable (FR-2.1) is logged once and treated as done for the gate, so the PR is not checked out each
+    cycle just for a skipped pass; no comment, no state. Inactive never gets here: nothing is read or built."""
+
+    def __init__(self, config: HarnessConfig, host: CodeHost, repo: RepositoryRef, env: dict) -> None:
+        self._config, self._host, self._repo, self._env = config, host, repo, env
+        self._resolved = False
+        self._cycle: _QuintCycle | None = None
+
+    async def resolve(self, done: PrLevelPassesDone) -> tuple[PrLevelPassesDone, _QuintCycle | None]:
+        if done.quint or not self._config.quint.enabled:
+            return done, None
+        if not self._resolved:
+            self._resolved = True
+            self._cycle = await self._build()
+        if self._cycle is None:
+            return replace(done, quint=True), None
+        return done, self._cycle
+
+    async def _build(self) -> _QuintCycle | None:
+        config, host, repo, env = self._config, self._host, self._repo, self._env
+        try:
+            availability = await asyncio.to_thread(check_quint_availability, config.quint)
+            if not availability.active:
+                quint_review.log_skipped_unavailable(availability.reason or "quint unavailable")
+                return None
+            variables = await host.discussion.prompt_variables()
+            credentials = await backend_env(config, host, env)
+        except Exception:
+            logger.exception("quint review: could not prepare the pass; skipping it this cycle")
+            return None
+        identity_check = repo_identity_check(config, host, repo)
+
+        def backend_for(phase: str) -> Backend:
+            return build_backend(config, phase, credentials, identity_check=identity_check)
+
+        return _QuintCycle(availability, backend_for, variables)
 
 
 async def _conventions_done(
@@ -299,6 +370,7 @@ async def _process_pr(
     current_user: str,
     run_files_summary: bool,
     pr_level_done: PrLevelPassesDone,
+    quint: _QuintCycle | None = None,
 ) -> None:
     pr_number = pr.number
     logger.info("PR #%d: starting", pr_number)
@@ -330,6 +402,7 @@ async def _process_pr(
                 run_files_summary,
                 pr_level_done,
                 ctx,
+                quint,
             )
     except FatalGitError as exc:
         await reraise_git_failure_if_clean(exc, wdir, env, original_sha)
@@ -351,6 +424,7 @@ async def _run_isolated_passes(
     run_files_summary: bool,
     pr_level_done: PrLevelPassesDone,
     ctx: dict,
+    quint: _QuintCycle | None = None,
 ) -> None:
     """The older passes share one try (a raise in one skips the rest of them, unchanged); the
     conventions pass has its own boundary, so it runs even after an earlier pass raised and its own
@@ -420,6 +494,50 @@ async def _run_isolated_passes(
             raise
         except Exception:
             logger.exception("PR #%d: conventions review error", pr_number)
+    if quint is not None and not pr_level_done.quint:
+        await _run_quint_pass(pr_number, config, ctx, wdir, env, current_user, quint)
+
+
+async def _run_quint_pass(
+    number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
+) -> None:
+    """Own error boundary: FatalGitError propagates, anything else is logged and the pass retries next cycle."""
+    try:
+        await _quint_call(number, config, ctx, wdir, env, current_user, quint)
+    except FatalGitError:
+        raise
+    except Exception:
+        logger.exception("PR #%d: quint review error", number)
+
+
+async def _quint_call(
+    number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
+) -> None:
+    """The one call into quint_review. Done-ness is the marker comment (posted by the module for a result, a skip or
+    the D-15 failure); anything else leaves the PR unmarked and the pass retries next cycle. No state is written."""
+    host, repo = ctx["host"], ctx["repo"]
+
+    async def post_comment(body: str) -> None:
+        await host.discussion.post_comment(repo, number, body)
+
+    await quint_review.run_quint_pass(
+        config.quint,
+        quint.backend_for,
+        knowledge_dir=Path(config.harness.knowledge_dir) / "pr-review",
+        pr_number=number,
+        changed_files=ctx["files"],
+        pr_context=f"PR #{number} quint review",
+        clone_dir=wdir,
+        skills_dir=cast(Path, quint.availability.skills_dir),
+        java_available=quint.availability.java_available,
+        path_exists=quint_review.git_path_exists(wdir, env),
+        post_comment=post_comment,
+        has_comment=lambda: check_pr_level_pass_comment_status(host, repo, QUINT_REVIEW_MARKER, number, current_user),
+        host_variables=quint.variables,
+        pr_title=_change_request(ctx, number).title,
+        base_branch=ctx["base_branch"],
+        binary=quint.availability.binary,
+    )
 
 
 async def _gather_pr_context(
