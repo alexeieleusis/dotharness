@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from dotharness.pr_review.config import SubDir
+from dotharness.vibe_heal.sonarqube.properties_handler import extract_property
 
 
 def get_vibe_heal_context(subdirs: list[SubDir], working_dir: str, branch: str) -> str:
@@ -48,17 +49,9 @@ def _read_sonar_project_key(props_path: Path) -> str | None:
     if not props_path.exists():
         return None
     try:
-        for line in props_path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                continue
-            if stripped.startswith("sonar.projectKey="):
-                value = stripped.split("=", 1)[1].strip()
-                if not value:
-                    return None
-                if "/" in value or "\\" in value or ".." in value:
-                    return None
-                return value
-    except Exception:  # noqa: S110
-        pass
-    return None
+        value = extract_property(props_path.read_text(encoding="utf-8"), "sonar.projectKey")
+    except Exception:
+        return None
+    if not value or "/" in value or "\\" in value or ".." in value:
+        return None
+    return value
