@@ -32,7 +32,7 @@ KNOWLEDGE_SHA256 = {
     "patterns/react/QUICK_START_MIGRATION.md": "224268e0946dfae44cdfa8ad77fd7d2ede0b050b2a4871f770e7442632a7df57",
     "patterns/react/QUICK_START_NEW_COMPONENT.md": "f9c235561fd6e3b2ce009f108f71a429dd579427e05b84f816728a3f295e2911",
     "patterns/react/README.md": "b19283ab885bb7fe651e61ffcf61a7aeb5a91b2743a2768f0c083a437af917c6",
-    "pr-review/address-comment.md": "d7d87fda908ab79a785cd5da9e313d12f4d84d6914972e06f226492e75f49ae9",
+    "pr-review/address-comment.md": "a3ed6434a208e8a7d4c19acdd6cacde2af46fa63f967de970384b2ef8eaf8f91",
     "pr-review/address-comments.md": "b3a1070f3afa169190a380e5fbcf3f01b43ff4f05e55086717291b8789e4e206",
     "pr-review/ci-fix-prompt.md": "62f84678b671cf36f618c39f9af37c21caf797d626254c0da64004af74cd18a5",
     "pr-review/focused-review.md": "500535797e9c6702e718a4adbcc3c7137d1b3568ecfed5f7b553e33ec145da1a",
