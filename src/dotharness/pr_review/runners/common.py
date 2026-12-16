@@ -78,8 +78,13 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+# -- Shared timeouts -----------------------------------------------------------------------------------------
+
 TIMEOUT_GIT = 60
 TIMEOUT_FETCH_COMMENTS = 120
+
+
+# -- Env-file resolution -------------------------------------------------------------------------------------
 
 
 def resolve_env_file(repo: RepoConfig, subdir: SubDir) -> Path | None:
@@ -114,6 +119,9 @@ PR_COMMENTS_SCRIPT_PATH = PR_COMMENTS_SCRIPT
 """The reference host's script. Runners ask the active host (``host.discussion.comments_script()``); this is the default."""
 
 
+# -- Repository identity check -------------------------------------------------------------------------------
+
+
 def repo_identity_check(config: HarnessConfig, host: CodeHost, repo: RepositoryRef) -> IdentityCheck:
     """The check that a backend's working directory is the clone of ``config.repo.name`` (R-GUARD-2).
 
@@ -128,6 +136,8 @@ def repo_identity_check(config: HarnessConfig, host: CodeHost, repo: RepositoryR
 
     return check
 
+
+# -- Review-comment markers ----------------------------------------------------------------------------------
 
 FOCUSED_REVIEW_MARKER = "[focused-review-bot]"
 INLINE_REVIEW_MARKER = "<!-- dotharness-review-inline -->"
@@ -152,6 +162,9 @@ _PR_LEVEL_PASS_MARKERS = (
 # requirement-traceability-requirements.md §7.2/§11.2: the early-comment window is a
 # hardcoded constant this iteration, not a harness.toml field.
 TRACEABILITY_COMMENT_WINDOW_SECONDS = 300
+
+
+# -- Subprocess shim and git failure model -------------------------------------------------------------------
 
 
 class FatalGitError(Exception):
@@ -248,6 +261,9 @@ async def run_cmd(
     if check and result.returncode != 0:
         raise subprocess.CalledProcessError(result.returncode, cmd, stdout, stderr)
     return subprocess.CompletedProcess(cmd, result.returncode, stdout, stderr)
+
+
+# -- Git working-tree mutation (checkout, restore, clean, rebase) --------------------------------------------
 
 
 async def git_detach_and_record(cwd: str, env: dict) -> str:
@@ -485,6 +501,9 @@ async def _preserve_unpushed_commits(branch: str, cwd: str, env: dict, pr_number
         )
 
 
+# -- Host scaffold, environment and identity -----------------------------------------------------------------
+
+
 @dataclass(frozen=True)
 class HostScaffold:
     """What every ``_run_locked`` builds once: the host, the resolved repository and the child-process environment."""
@@ -720,6 +739,9 @@ async def call_or(
 # capability stops.
 
 
+# -- Change-request reads ------------------------------------------------------------------------------------
+
+
 async def get_change_request(host: CodeHost, repo: RepositoryRef, number: int) -> ChangeRequest | None:
     """Change request ``number``, or None (logged) when the host could not read it.
 
@@ -738,6 +760,9 @@ async def pr_from_url(host: CodeHost, repo: RepositoryRef, url: str) -> ChangeRe
     """The change request a ``.../<number>`` URL names, or None (logged) when the read failed."""
     number = int(url.rstrip("/").split("/")[-1])
     return await get_change_request(host, repo, number)
+
+
+# -- Reviewer-request preservation ---------------------------------------------------------------------------
 
 
 async def get_requested_reviewers(host: CodeHost, repo: RepositoryRef, number: int) -> list[str]:
@@ -816,6 +841,9 @@ async def preserve_reviewer_request(
     finally:
         if was_requested:
             await add_reviewer(host, repo, pr_number, login)
+
+
+# -- Pass-completion state (marker predicates, has_*/check_*_status, flagged locations) ----------------------
 
 
 def is_review_summary_comment(body: str) -> bool:
@@ -1070,6 +1098,9 @@ async def build_early_comment_context(
     return "\n\n".join(c.body for c in comments if c.body)
 
 
+# -- Traceability: linked-ticket resolution ------------------------------------------------------------------
+
+
 async def _ticket_from_work_item(host: CodeHost, item: WorkItem, source: str) -> LinkedTicket:
     return LinkedTicket(
         number=item.number,
@@ -1309,6 +1340,9 @@ async def post_no_linked_ticket_comment(host: CodeHost, repo: RepositoryRef, pr_
     return True
 
 
+# -- PR-level pass skeleton ----------------------------------------------------------------------------------
+
+
 async def run_pr_level_pass(
     pr_number: int,
     backend: Backend,
@@ -1382,6 +1416,9 @@ async def run_pr_level_pass(
     return True
 
 
+# -- Author filtering and PR metadata reads ------------------------------------------------------------------
+
+
 def author_matches(login: str, authors_config: str | list) -> bool:
     if authors_config == "*":
         return True
@@ -1445,6 +1482,9 @@ async def get_pr_description(host: CodeHost, repo: RepositoryRef, pr_number: int
     return f"## PR Description\n**Title:** {pr.title}\n\n{pr.body or ''}".strip()
 
 
+# -- Git read-only queries -----------------------------------------------------------------------------------
+
+
 async def is_ancestor(candidate_sha: str, descendant_sha: str, wdir: str, env: dict) -> bool:
     result = await run_cmd(
         ["git", "merge-base", "--is-ancestor", candidate_sha, descendant_sha],
@@ -1497,6 +1537,9 @@ async def get_file_diff(file_path: str, base_branch: str, wdir: str, env: dict, 
     if result.returncode != 0:
         return ""
     return result.stdout.decode("utf-8")
+
+
+# -- Vibe-heal context ---------------------------------------------------------------------------------------
 
 
 def get_vibe_heal_context(subdirs: list[SubDir], working_dir: str, branch: str) -> str:
@@ -1555,6 +1598,9 @@ def _read_sonar_project_key(props_path: Path) -> str | None:
     except Exception:  # noqa: S110
         pass
     return None
+
+
+# -- Comment cache and review-thread merge -------------------------------------------------------------------
 
 
 async def fetch_pr_comments(pr_number: int, script_path: Path, wdir: str, env: dict) -> list[dict]:
