@@ -16,6 +16,7 @@ from tests.pr_review.runners.runner_support import make_change_request, make_sca
 from tests.pr_review.runners.test_self_review import _cfg, _setup_knowledge
 
 _SR = "dotharness.pr_review.runners.self_review"
+_QR = "dotharness.pr_review.runners.quint_review"
 _SLUG = "acme-frontend"
 _AVAILABLE = QuintAvailability(
     active=True, binary="/bin/quint", skills_dir=Path("/vendor/quint/skills"), java_available=True
@@ -87,8 +88,8 @@ async def _cycle(tmp_path, number, *, enabled=True, availability=_AVAILABLE, res
         patch(f"{_SR}.get_change_request", return_value=make_change_request(number)),
         patch(f"{_SR}.get_changed_files", return_value=["a.py"]),
         patch(f"{_SR}.Backend") as backend,
-        patch(f"{_SR}.check_quint_availability", c.check),
-        patch(f"{_SR}.build_backend", c.build_backend),
+        patch(f"{_QR}.check_quint_availability", c.check),
+        patch(f"{_QR}.build_backend", c.build_backend),
         patch.object(quint_review, "run_quint_pass", c.run_pass),
     ):
         await self_review._run_locked(cfg)

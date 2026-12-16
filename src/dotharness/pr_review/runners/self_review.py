@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 import subprocess
@@ -20,7 +19,7 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.lock import acquire_lock
 from dotharness.pr_review import state
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import HarnessConfig, QuintAvailability, check_quint_availability
+from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import discover_convention_docs, load_convention_text
 from dotharness.pr_review.runners import quint_review
 from dotharness.pr_review.runners.common import (
@@ -65,7 +64,7 @@ from dotharness.pr_review.runners.common.pass_state import (
     get_pass_flagged_locations,
     has_pass_comment,
 )
-from dotharness.pr_review.runners.phase_backend import build_backend, start_phase
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.runners.regret_review import (
     RecordingBackend,
     RegretCandidate,
@@ -489,13 +488,7 @@ async def _run_conventions_review(
         state.add_conventions_reviewed_pr(config.repo_slug, number)
 
 
-@dataclass(frozen=True)
-class _QuintCycle:
-    """What the Quint pass needs for this cycle; built only when Quint is enabled and available."""
-
-    availability: QuintAvailability
-    backend_for: quint_review.BackendFor
-    variables: Mapping[str, str]
+_QuintCycle = quint_review.QuintCycle
 
 
 async def _run_quint_pass(
@@ -506,32 +499,26 @@ async def _run_quint_pass(
     is posted. Everything else retries next cycle. Own error handling: an exception here never reaches other passes."""
     if quint is None:
         return
-    try:
-        await _quint_call(number, config, ctx, wdir, current_user, env, quint)
-    except Exception:
-        logger.exception("PR #%d: quint review error", number)
+    result = await quint_review.run_quint_pass_guarded(
+        number, lambda: _quint_call(number, config, ctx, wdir, current_user, env, quint)
+    )
+    if result is not None and result.marked:
+        state.add_quint_reviewed_pr(config.repo_slug, number)
 
 
 async def _quint_call(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle
-) -> None:
-    result = await quint_review.run_quint_pass_for_pr(
-        config.quint,
-        str(config.harness.knowledge_dir),
-        quint_review.PrPassInputs(
-            number=number,
-            ctx=ctx,
-            wdir=wdir,
-            env=env,
-            current_user=current_user,
-            pr_title=_change_request(ctx, number).title,
-            availability=quint.availability,
-            backend_for=quint.backend_for,
-            variables=quint.variables,
-        ),
+) -> quint_review.QuintPassResult:
+    inputs = quint_review.PrPassInputs.from_cycle(
+        quint,
+        number=number,
+        ctx=ctx,
+        wdir=wdir,
+        env=env,
+        current_user=current_user,
+        pr_title=_change_request(ctx, number).title,
     )
-    if result.marked:
-        state.add_quint_reviewed_pr(config.repo_slug, number)
+    return await quint_review.run_quint_pass_for_pr(config.quint, str(config.harness.knowledge_dir), inputs)
 
 
 async def _build_traceability_prompt(
@@ -976,19 +963,14 @@ async def _quint_cycle(
 ) -> _QuintCycle | None:
     """None when Quint is disabled, nothing is outstanding, or it is unavailable (logged once, no state change:
     FR-2.1). Disabled touches nothing: no availability check, no submodule sync, no credential read."""
-    if not config.quint.enabled or not outstanding:
+    if not outstanding:
         return None
-    availability = await asyncio.to_thread(check_quint_availability, config.quint)
-    if not availability.active:
-        quint_review.log_skipped_unavailable(availability.reason or "quint unavailable")
-        return None
-    credentials = await _agent_credentials(host, env)
-    identity_check = repo_identity_check(config, host, repo)
 
-    def backend_for(phase: str) -> Backend:
-        return build_backend(config, phase, {**config.harness.env, **credentials}, identity_check=identity_check)
+    async def load_inputs() -> tuple[Mapping[str, str], Mapping[str, str]]:
+        credentials = await _agent_credentials(host, env)
+        return {**credentials}, variables
 
-    return _QuintCycle(availability, backend_for, variables)
+    return await quint_review.prepare_quint_cycle(config, host, repo, load_inputs)
 
 
 async def _run_locked(config: HarnessConfig) -> None:

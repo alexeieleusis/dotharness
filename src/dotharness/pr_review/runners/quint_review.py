@@ -30,14 +30,16 @@ from pathlib import Path
 from typing import Any, cast
 
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import QuintAvailability, QuintConfig
+from dotharness.pr_review.config import QuintAvailability, QuintConfig, check_quint_availability
 from dotharness.pr_review.runners import quint_analysis
 from dotharness.pr_review.runners.common import (
     QUINT_REVIEW_MARKER,
     check_pr_level_pass_comment_status,
+    repo_identity_check,
     run_cmd,
     run_pr_level_pass,
 )
+from dotharness.pr_review.runners.phase_backend import build_backend
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
 from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-exported: tests and callers use these via this module)
     CONSOLIDATE_TEMPLATE,
@@ -803,6 +805,58 @@ async def run_quint_pass(
 
 
 @dataclass(frozen=True)
+class QuintCycle:
+    """What the Quint pass needs for one runner cycle; built only when Quint is enabled and available."""
+
+    availability: QuintAvailability
+    backend_for: BackendFor
+    variables: Mapping[str, str]
+
+
+async def prepare_quint_cycle(
+    config: Any,
+    host: Any,
+    repo: Any,
+    load_inputs: Callable[[], Awaitable[tuple[Mapping[str, str], Mapping[str, str]]]],
+) -> QuintCycle | None:
+    """Build the cycle shared by the PR runners, or None (skip logged once, FR-2.1) when Quint is disabled or unavailable.
+
+    ``load_inputs`` returns ``(credentials, prompt_variables)``; it runs only after the availability check, so a
+    disabled or unavailable Quint reads no credential. Errors from it propagate: each runner decides how to treat them.
+    """
+    if not config.quint.enabled:
+        return None
+    availability = await asyncio.to_thread(check_quint_availability, config.quint)
+    if not availability.active:
+        log_skipped_unavailable(availability.reason or "quint unavailable")
+        return None
+    credentials, variables = await load_inputs()
+    identity_check = repo_identity_check(config, host, repo)
+
+    def backend_for(phase: str) -> Backend:
+        return build_backend(config, phase, {**config.harness.env, **credentials}, identity_check=identity_check)
+
+    return QuintCycle(availability, backend_for, variables)
+
+
+async def run_quint_pass_guarded(
+    number: int,
+    call: Callable[[], Awaitable[QuintPassResult]],
+    *,
+    reraise: tuple[type[BaseException], ...] = (),
+) -> QuintPassResult | None:
+    """Run ``call`` inside the shared error boundary: ``reraise`` types propagate, anything else is logged and returns
+    None so the pass retries next cycle and never reaches other passes."""
+    try:
+        return await call()
+    except reraise:
+        raise
+    except Exception:
+        logger.exception("PR #%d: quint review error", number)
+        return None
+
+
+@dataclass(frozen=True)
 class PrPassInputs:
     """What a PR-level runner supplies to :func:`run_quint_pass_for_pr`: the PR, its checkout and this cycle's Quint setup."""
 
@@ -815,6 +869,22 @@ class PrPassInputs:
     availability: QuintAvailability
     backend_for: BackendFor
     variables: Mapping[str, str]
+
+    @classmethod
+    def from_cycle(
+        cls, cycle: QuintCycle, *, number: int, ctx: dict, wdir: str, env: dict, current_user: str, pr_title: str
+    ) -> PrPassInputs:
+        return cls(
+            number=number,
+            ctx=ctx,
+            wdir=wdir,
+            env=env,
+            current_user=current_user,
+            pr_title=pr_title,
+            availability=cycle.availability,
+            backend_for=cycle.backend_for,
+            variables=cycle.variables,
+        )
 
 
 async def run_quint_pass_for_pr(quint: QuintConfig, knowledge_root: str, inputs: PrPassInputs) -> QuintPassResult:

@@ -15,6 +15,7 @@ from tests.pr_review.runners.runner_support import REPO
 from tests.pr_review.runners.test_review_requested import _cfg, _full_run_mocks, _pr, _setup_knowledge
 
 _RR = "dotharness.pr_review.runners.review_requested"
+_QR = "dotharness.pr_review.runners.quint_review"
 _AVAILABLE = QuintAvailability(
     active=True, binary="/bin/quint", skills_dir=Path("/vendor/quint/skills"), java_available=True
 )
@@ -49,8 +50,8 @@ async def _cycle(tmp_path, *, enabled=True, marked=(), availability=_AVAILABLE, 
         # Every older pass is done, so Quint is the only reason to process a PR.
         _full_run_mocks(prs=prs, skip_pr=True) as mocks,
         patch(f"{_RR}.has_pr_level_pass_comment", q.marker),
-        patch(f"{_RR}.check_quint_availability", q.check),
-        patch(f"{_RR}.build_backend", q.build_backend),
+        patch(f"{_QR}.check_quint_availability", q.check),
+        patch(f"{_QR}.build_backend", q.build_backend),
         patch.object(quint_review, "run_quint_pass", q.run_pass),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -153,8 +154,8 @@ async def test_quint_failure_does_not_affect_earlier_passes(tmp_xdg, tmp_path):
     with (
         _full_run_mocks(skip_pr=True) as mocks,
         patch(f"{_RR}.has_pr_level_pass_comment", AsyncMock(return_value=False)),
-        patch(f"{_RR}.check_quint_availability", return_value=_AVAILABLE),
-        patch(f"{_RR}.build_backend"),
+        patch(f"{_QR}.check_quint_availability", return_value=_AVAILABLE),
+        patch(f"{_QR}.build_backend"),
         patch(f"{_RR}._run_design_review", AsyncMock()) as design,
         patch.object(quint_review, "run_quint_pass", AsyncMock(side_effect=RuntimeError("x"))),
     ):

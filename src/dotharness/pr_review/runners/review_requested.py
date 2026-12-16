@@ -1,4 +1,3 @@
-import asyncio
 import logging
 import os
 import subprocess
@@ -20,7 +19,7 @@ from dotharness.code_host import (
 from dotharness.code_host.prompts import render_prompt
 from dotharness.lock import acquire_lock
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import HarnessConfig, QuintAvailability, check_quint_availability
+from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import base_ref_resolves, discover_convention_docs, load_convention_text
 from dotharness.pr_review.runners import quint_review
 from dotharness.pr_review.runners.common import (
@@ -66,7 +65,7 @@ from dotharness.pr_review.runners.common.pass_state import (
     get_pass_flagged_locations,
     has_pass_comment,
 )
-from dotharness.pr_review.runners.phase_backend import build_backend, start_phase
+from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.runners.regret_review import (
     RecordingBackend,
     RegretCandidate,
@@ -282,13 +281,7 @@ async def _passes_done(
     )
 
 
-@dataclass(frozen=True)
-class _QuintCycle:
-    """What the Quint pass needs for this cycle; built only when Quint is enabled, available and a PR needs it."""
-
-    availability: QuintAvailability
-    backend_for: quint_review.BackendFor
-    variables: Mapping[str, str]
+_QuintCycle = quint_review.QuintCycle
 
 
 class _QuintGate:
@@ -313,22 +306,16 @@ class _QuintGate:
 
     async def _build(self) -> _QuintCycle | None:
         config, host, repo, env = self._config, self._host, self._repo, self._env
-        try:
-            availability = await asyncio.to_thread(check_quint_availability, config.quint)
-            if not availability.active:
-                quint_review.log_skipped_unavailable(availability.reason or "quint unavailable")
-                return None
+
+        async def load_inputs() -> tuple[Mapping[str, str], Mapping[str, str]]:
             variables = await host.discussion.prompt_variables()
-            credentials = await backend_env(config, host, env)
+            return await backend_env(config, host, env), variables
+
+        try:
+            return await quint_review.prepare_quint_cycle(config, host, repo, load_inputs)
         except Exception:
             logger.exception("quint review: could not prepare the pass; skipping it this cycle")
             return None
-        identity_check = repo_identity_check(config, host, repo)
-
-        def backend_for(phase: str) -> Backend:
-            return build_backend(config, phase, credentials, identity_check=identity_check)
-
-        return _QuintCycle(availability, backend_for, variables)
 
 
 async def _conventions_done(
@@ -501,34 +488,28 @@ async def _run_quint_pass(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
 ) -> None:
     """Own error boundary: FatalGitError propagates, anything else is logged and the pass retries next cycle."""
-    try:
-        await _quint_call(number, config, ctx, wdir, env, current_user, quint)
-    except FatalGitError:
-        raise
-    except Exception:
-        logger.exception("PR #%d: quint review error", number)
+    await quint_review.run_quint_pass_guarded(
+        number,
+        lambda: _quint_call(number, config, ctx, wdir, env, current_user, quint),
+        reraise=(FatalGitError,),
+    )
 
 
 async def _quint_call(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
-) -> None:
+) -> quint_review.QuintPassResult:
     """The one call into quint_review. Done-ness is the marker comment (posted by the module for a result, a skip or
     the D-15 failure); anything else leaves the PR unmarked and the pass retries next cycle. No state is written."""
-    await quint_review.run_quint_pass_for_pr(
-        config.quint,
-        str(config.harness.knowledge_dir),
-        quint_review.PrPassInputs(
-            number=number,
-            ctx=ctx,
-            wdir=wdir,
-            env=env,
-            current_user=current_user,
-            pr_title=_change_request(ctx, number).title,
-            availability=quint.availability,
-            backend_for=quint.backend_for,
-            variables=quint.variables,
-        ),
+    inputs = quint_review.PrPassInputs.from_cycle(
+        quint,
+        number=number,
+        ctx=ctx,
+        wdir=wdir,
+        env=env,
+        current_user=current_user,
+        pr_title=_change_request(ctx, number).title,
     )
+    return await quint_review.run_quint_pass_for_pr(config.quint, str(config.harness.knowledge_dir), inputs)
 
 
 async def _gather_pr_context(
