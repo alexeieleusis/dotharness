@@ -137,6 +137,12 @@ class _Deadline:
         return self._end - self._clock()
 
 
+def _typecheck_result(res: _Run) -> TypecheckResult:
+    return TypecheckResult(
+        res.returncode == 0 and not res.timed_out, res.output if res.returncode else "", res.timed_out
+    )
+
+
 def _run(argv: Sequence[str], deadline: _Deadline, cwd: Path, run=subprocess.run) -> _Run:
     remaining = deadline.remaining()
     if remaining <= 0:
@@ -184,9 +190,7 @@ def typecheck(spec: Path, cfg: QuintConfig, *, binary: str | None = None, run=su
     """Typecheck callable for the repair loop (FR-6.1)."""
     deadline = _Deadline(cfg.step_timeout_minutes * 60)
     res = _run(build_typecheck_argv(binary or quint_binary(cfg), spec), deadline, spec.parent, run)
-    return TypecheckResult(
-        res.returncode == 0 and not res.timed_out, res.output if res.returncode else "", res.timed_out
-    )
+    return _typecheck_result(res)
 
 
 def analyse(
@@ -213,9 +217,7 @@ def analyse(
         return res
 
     tc = timed("typecheck", build_typecheck_argv(quint, spec))
-    tc_result = TypecheckResult(
-        tc.returncode == 0 and not tc.timed_out, tc.output if tc.returncode else "", tc.timed_out
-    )
+    tc_result = _typecheck_result(tc)
     result = AnalysisResult(typecheck=tc_result, durations=durations)
     if not tc_result.passed:
         result.timed_out = tc.timed_out
