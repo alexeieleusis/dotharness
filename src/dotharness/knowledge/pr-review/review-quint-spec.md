@@ -22,10 +22,11 @@ You decide the scope, the level of abstraction, the invariants and the witnesses
 - Model only the behaviour of the file that the Task section describes, abstracting everything else (callers,
   libraries, services, the operating system) as environment actions or nondeterministic choices.
 - State properties as invariants: things that must hold in every reachable state, and that a bug in the changed
-  code could plausibly break.
+  code could plausibly break. Name every invariant `val inv<Name>` (for example `val invCounterNonNegative`): the
+  harness finds invariants only by the `inv` prefix, so an invariant named any other way is never checked.
 - For each interesting scenario you expect to be reachable, declare a witness. A witness is an observation
   definition: a named boolean declaration (for example `val observedDone = state == Done`) that the checker can ask
-  "is this ever reached?" about. Declare an observation definition for every witness.
+  "is this ever reached?" about. Name every witness `val observed<Name>`. Declare an observation definition for every witness.
 - Keep the model small enough to check quickly.
 
 ## Do not ask questions
