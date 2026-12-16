@@ -34,7 +34,6 @@ from dotharness.pr_review.runners.common import (
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
-    check_pr_level_pass_comment_status,
     failure_summary,
     get_change_request,
     get_changed_files,
@@ -515,32 +514,20 @@ async def _quint_call(
 ) -> None:
     """The one call into quint_review. Done-ness is the marker comment (posted by the module for a result, a skip or
     the D-15 failure); anything else leaves the PR unmarked and the pass retries next cycle. No state is written."""
-    host, repo = ctx["host"], ctx["repo"]
-
-    async def post_comment(body: str) -> None:
-        await host.discussion.post_comment(repo, number, body)
-
-    await quint_review.run_quint_pass(
+    await quint_review.run_quint_pass_for_pr(
         config.quint,
-        quint.backend_for,
-        quint_review.PassArgs(
-            knowledge_dir=Path(config.harness.knowledge_dir) / "pr-review",
-            pr_number=number,
-            changed_files=ctx["files"],
-            pr_context=f"PR #{number} quint review",
-            clone_dir=wdir,
-            skills_dir=cast(Path, quint.availability.skills_dir),
-            java_available=quint.availability.java_available,
-            path_exists=quint_review.git_path_exists(wdir, env),
-            post_comment=post_comment,
-            has_comment=lambda: check_pr_level_pass_comment_status(
-                host, repo, QUINT_REVIEW_MARKER, number, current_user
-            ),
-            host_variables=quint.variables,
+        config.harness.knowledge_dir,
+        quint_review.PrPassInputs(
+            number=number,
+            ctx=ctx,
+            wdir=wdir,
+            env=env,
+            current_user=current_user,
             pr_title=_change_request(ctx, number).title,
-            base_branch=ctx["base_branch"],
+            availability=quint.availability,
+            backend_for=quint.backend_for,
+            variables=quint.variables,
         ),
-        quint_review.QuintHooks(binary=quint.availability.binary),
     )
 
 

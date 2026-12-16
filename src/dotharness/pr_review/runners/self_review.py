@@ -24,7 +24,6 @@ from dotharness.pr_review.config import HarnessConfig, QuintAvailability, check_
 from dotharness.pr_review.conventions import discover_convention_docs, load_convention_text
 from dotharness.pr_review.runners import quint_review
 from dotharness.pr_review.runners.common import (
-    QUINT_REVIEW_MARKER,
     TEST_LAYER_FAILED,
     FatalGitError,
     LinkedTicket,
@@ -35,7 +34,6 @@ from dotharness.pr_review.runners.common import (
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
-    check_pr_level_pass_comment_status,
     check_review_summary_comment_status,
     get_change_request,
     get_changed_files,
@@ -517,32 +515,20 @@ async def _run_quint_pass(
 async def _quint_call(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle
 ) -> None:
-    host, repo = ctx["host"], ctx["repo"]
-
-    async def post_comment(body: str) -> None:
-        await host.discussion.post_comment(repo, number, body)
-
-    result = await quint_review.run_quint_pass(
+    result = await quint_review.run_quint_pass_for_pr(
         config.quint,
-        quint.backend_for,
-        quint_review.PassArgs(
-            knowledge_dir=Path(config.harness.knowledge_dir) / "pr-review",
-            pr_number=number,
-            changed_files=ctx["files"],
-            pr_context=f"PR #{number} quint review",
-            clone_dir=wdir,
-            skills_dir=cast(Path, quint.availability.skills_dir),
-            java_available=quint.availability.java_available,
-            path_exists=quint_review.git_path_exists(wdir, env),
-            post_comment=post_comment,
-            has_comment=lambda: check_pr_level_pass_comment_status(
-                host, repo, QUINT_REVIEW_MARKER, number, current_user
-            ),
-            host_variables=quint.variables,
+        config.harness.knowledge_dir,
+        quint_review.PrPassInputs(
+            number=number,
+            ctx=ctx,
+            wdir=wdir,
+            env=env,
+            current_user=current_user,
             pr_title=_change_request(ctx, number).title,
-            base_branch=ctx["base_branch"],
+            availability=quint.availability,
+            backend_for=quint.backend_for,
+            variables=quint.variables,
         ),
-        quint_review.QuintHooks(binary=quint.availability.binary),
     )
     if result.marked:
         state.add_quint_reviewed_pr(config.repo_slug, number)

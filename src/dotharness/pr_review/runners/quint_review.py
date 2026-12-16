@@ -30,9 +30,14 @@ from pathlib import Path
 from typing import Any, cast
 
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import QuintConfig
+from dotharness.pr_review.config import QuintAvailability, QuintConfig
 from dotharness.pr_review.runners import quint_analysis
-from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, run_cmd, run_pr_level_pass
+from dotharness.pr_review.runners.common import (
+    QUINT_REVIEW_MARKER,
+    check_pr_level_pass_comment_status,
+    run_cmd,
+    run_pr_level_pass,
+)
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
 from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-exported: tests and callers use these via this module)
     CONSOLIDATE_TEMPLATE,
@@ -775,3 +780,49 @@ async def run_quint_pass(
         verify_completed=pilot.verify_completed,
     )
     return result
+
+
+@dataclass(frozen=True)
+class PrPassInputs:
+    """What a PR-level runner supplies to :func:`run_quint_pass_for_pr`: the PR, its checkout and this cycle's Quint setup."""
+
+    number: int
+    ctx: dict
+    wdir: str
+    env: dict
+    current_user: str
+    pr_title: str
+    availability: QuintAvailability
+    backend_for: BackendFor
+    variables: Mapping[str, str]
+
+
+async def run_quint_pass_for_pr(quint: QuintConfig, knowledge_root: str, inputs: PrPassInputs) -> QuintPassResult:
+    """Build the :class:`PassArgs` shared by the PR runners from a gathered PR context and run the pass."""
+    host, repo, number = inputs.ctx["host"], inputs.ctx["repo"], inputs.number
+
+    async def post_comment(body: str) -> None:
+        await host.discussion.post_comment(repo, number, body)
+
+    return await run_quint_pass(
+        quint,
+        inputs.backend_for,
+        PassArgs(
+            knowledge_dir=Path(knowledge_root) / "pr-review",
+            pr_number=number,
+            changed_files=inputs.ctx["files"],
+            pr_context=f"PR #{number} quint review",
+            clone_dir=inputs.wdir,
+            skills_dir=cast(Path, inputs.availability.skills_dir),
+            java_available=inputs.availability.java_available,
+            path_exists=git_path_exists(inputs.wdir, inputs.env),
+            post_comment=post_comment,
+            has_comment=lambda: check_pr_level_pass_comment_status(
+                host, repo, QUINT_REVIEW_MARKER, number, inputs.current_user
+            ),
+            host_variables=inputs.variables,
+            pr_title=inputs.pr_title,
+            base_branch=inputs.ctx["base_branch"],
+        ),
+        QuintHooks(binary=inputs.availability.binary),
+    )
