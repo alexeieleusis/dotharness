@@ -112,7 +112,7 @@ class QuintConfig:
     verify_max_steps: int = 15
     keep: bool = False
     budget_minutes: int = 80
-    step_timeout_minutes: int = 20
+    step_timeout_minutes: float = 20
 
 
 @dataclass

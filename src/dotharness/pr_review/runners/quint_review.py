@@ -543,7 +543,7 @@ class _QuintPass:
     def limited(self) -> QuintConfig:
         """Config whose step timeout is capped by what is left of the pass budget (so Quint children get killed)."""
         step = min(self.quint.step_timeout_minutes, self.remaining() / 60)
-        return cast(QuintConfig, replace(self.quint, step_timeout_minutes=max(step, 0.0)))
+        return replace(self.quint, step_timeout_minutes=max(step, 0.0))
 
     def typecheck(self, path: Path) -> TypecheckResult:
         return self.typecheck_fn(path, self.limited(), binary=self.binary)
@@ -702,7 +702,7 @@ async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], te
             raise await p.exhausted("spec")
         raise p.failed("spec", _FAIL_ALL_SPECS)
 
-    paths = [o.spec for o in good]
+    paths = [o.spec for o in good if o.spec is not None]
     required = list(dict.fromkeys(n for path in paths for names in p.discover(path) for n in names))
     outcome = await p.timed(
         "consolidate",

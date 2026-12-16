@@ -1036,11 +1036,11 @@ async def test_spec_timeout_is_per_file_so_other_files_still_run(tmp_path):
     class SlowFirst(SpecBackend):
         calls = 0
 
-        async def run(self, prompt, cwd, opencode_dir=None, context=None):
+        async def run(self, instructions, cwd, opencode_dir=None, context=None):
             SlowFirst.calls += 1
             if SlowFirst.calls == 1:
                 await asyncio.sleep(5)
-            return await super().run(prompt, cwd, opencode_dir, context)
+            return await super().run(instructions, cwd, opencode_dir, context)
 
     h = SpecEnv(tmp_path, backend=SlowFirst())
     q = QuintConfig(step_timeout_minutes=0.01)
