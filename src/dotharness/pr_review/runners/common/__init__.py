@@ -1,16 +1,5 @@
 import logging
-import subprocess
-from collections.abc import Awaitable, Callable
 
-from dotharness.code_host import (
-    CodeHost,
-    CodeHostError,
-    Comment,
-    RepositoryRef,
-    ReviewThread,
-    UnsupportedCapabilityError,
-)
-from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.runners.common.change_requests import (
     author_matches,
     get_change_request,
@@ -78,6 +67,30 @@ from dotharness.pr_review.runners.common.markers import (
     is_review_summary_comment,
     is_traceability_review_comment,
 )
+from dotharness.pr_review.runners.common.pass_state import (
+    _is_author,
+    _matching_comments,
+    _matching_inline_comments,
+    _read_or_none,
+    check_conventions_review_comment_status,
+    check_design_review_comment_status,
+    check_pr_level_pass_comment_status,
+    check_regret_review_comment_status,
+    check_review_summary_comment_status,
+    check_traceability_review_comment_status,
+    fetch_review_threads,
+    get_conventions_review_flagged_locations,
+    get_design_review_flagged_locations,
+    get_pr_level_flagged_locations,
+    get_traceability_review_flagged_locations,
+    has_conventions_review_comment,
+    has_design_review_comment,
+    has_inline_review_comments,
+    has_pr_level_pass_comment,
+    has_regret_review_comment,
+    has_review_summary_comment,
+    has_traceability_review_comment,
+)
 from dotharness.pr_review.runners.common.policy import (
     _CR_GET,
     _T,
@@ -88,6 +101,7 @@ from dotharness.pr_review.runners.common.policy import (
     call_with_policy,
     unsupported_policy,
 )
+from dotharness.pr_review.runners.common.pr_level_pass import run_pr_level_pass
 from dotharness.pr_review.runners.common.process import TIMEOUT_GIT, log_called_process_output, run_cmd
 from dotharness.pr_review.runners.common.reviewers import (
     add_reviewer,
@@ -153,7 +167,11 @@ __all__ = [
     "_build_prior_findings_section",
     "_first_line",
     "_git_clean_working_dir_impl",
+    "_is_author",
+    "_matching_comments",
+    "_matching_inline_comments",
     "_preserve_unpushed_commits",
+    "_read_or_none",
     "_read_sonar_project_key",
     "_read_vibe_heal_review",
     "_rebase_in_progress",
@@ -171,21 +189,32 @@ __all__ = [
     "build_traceability_review_prompt",
     "call_or",
     "call_with_policy",
+    "check_conventions_review_comment_status",
+    "check_design_review_comment_status",
+    "check_pr_level_pass_comment_status",
+    "check_regret_review_comment_status",
+    "check_review_summary_comment_status",
+    "check_traceability_review_comment_status",
     "count_diff_lines",
     "env_file_args",
     "env_file_error",
     "failure_summary",
     "fetch_pr_comments",
+    "fetch_review_threads",
     "find_last_reply_if_marked",
     "find_reply_with_marker",
     "get_change_request",
     "get_changed_files",
+    "get_conventions_review_flagged_locations",
+    "get_design_review_flagged_locations",
     "get_file_diff",
     "get_head_sha",
     "get_pr_base_branch",
     "get_pr_description",
     "get_pr_head_sha",
+    "get_pr_level_flagged_locations",
     "get_requested_reviewers",
+    "get_traceability_review_flagged_locations",
     "get_vibe_heal_context",
     "git_abort_rebase",
     "git_clean_if_dirty",
@@ -194,7 +223,14 @@ __all__ = [
     "git_fetch_and_checkout",
     "git_is_dirty",
     "git_restore",
+    "has_conventions_review_comment",
+    "has_design_review_comment",
+    "has_inline_review_comments",
+    "has_pr_level_pass_comment",
+    "has_regret_review_comment",
+    "has_review_summary_comment",
     "has_test_and_non_test_files",
+    "has_traceability_review_comment",
     "host_current_user",
     "host_prompt_variables",
     "host_selection",
@@ -221,281 +257,10 @@ __all__ = [
     "resolve_env_file",
     "resolve_linked_tickets",
     "run_cmd",
+    "run_pr_level_pass",
     "skipped_prs_message",
     "unsupported_policy",
     "was_review_requested",
 ]
 
 logger = logging.getLogger(__name__)
-
-# -- Pass-completion state (marker predicates, has_*/check_*_status, flagged locations) ----------------------
-
-
-def _is_author(comment: Comment, login: str) -> bool:
-    return comment.author is not None and comment.author.login == login
-
-
-async def _read_or_none(read: Callable[[], Awaitable[_T]], what: str, pr_number: int) -> _T | None:
-    """Result of a host read, or None (logged) when the host could not answer, so a failed read stays distinct
-    from an empty result. An unsupported capability stops (no policy row, default "stop")."""
-    try:
-        return await read()
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError as e:
-        logger.warning("PR #%d: reading %s failed: %s", pr_number, what, e)
-        return None
-
-
-async def _matching_comments(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str, predicate: Callable[[str], bool]
-) -> list[Comment] | None:
-    """Returns the current_user's change-request-level comments matching predicate (possibly empty), or None
-    if the host call itself failed (e.g. rate limit, transient 5xx) and the result is inconclusive."""
-    comments = await _read_or_none(lambda: host.discussion.comments(repo, pr_number), "comments", pr_number)
-    if comments is None:
-        return None
-    return [c for c in comments if _is_author(c, current_user) and predicate(c.body or "")]
-
-
-async def _matching_inline_comments(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str, predicate: Callable[[str], bool]
-) -> list[tuple[Comment, ReviewThread]] | None:
-    """The current_user's inline review comments matching predicate, each with its thread (possibly empty),
-    or None if the host call itself failed."""
-    threads = await _read_or_none(lambda: host.discussion.review_threads(repo, pr_number), "review threads", pr_number)
-    if threads is None:
-        return None
-    return [(c, t) for t in threads for c in t.comments if _is_author(c, current_user) and predicate(c.body or "")]
-
-
-async def has_review_summary_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
-    return bool(await check_review_summary_comment_status(host, repo, pr_number, current_user))
-
-
-async def check_review_summary_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_review_summary_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    matches = await _matching_comments(host, repo, pr_number, current_user, is_review_summary_comment)
-    return None if matches is None else bool(matches)
-
-
-async def has_inline_review_comments(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
-    return bool(await _matching_inline_comments(host, repo, pr_number, current_user, is_inline_review_comment))
-
-
-async def has_pr_level_pass_comment(
-    host: CodeHost, repo: RepositoryRef, marker: str, pr_number: int, current_user: str
-) -> bool:
-    """Shared by every PR-level pass (design review, requirement-traceability review,
-    ...) whose completion signal is "did I already post an issue-level PR comment
-    containing this marker" — extracted per requirement-traceability-requirements.md §7.6,
-    closing the reuse pointer design-review-requirements.md §11.5 left here. A PR-level
-    pass always posts exactly one PR-level comment per successful run (findings, or a
-    "nothing to report" quiet path), so checking issue-level comments alone is enough —
-    no need to also check the inline review comments the way
-    has_inline_review_comments does."""
-    return bool(await check_pr_level_pass_comment_status(host, repo, marker, pr_number, current_user))
-
-
-async def check_pr_level_pass_comment_status(
-    host: CodeHost, repo: RepositoryRef, marker: str, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_pr_level_pass_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    matches = await _matching_comments(host, repo, pr_number, current_user, lambda body: marker in body)
-    return None if matches is None else bool(matches)
-
-
-async def has_design_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
-    """This is the design pass's *only* idempotency signal in review-requested (no
-    persisted state there); self-review uses it only as defense-in-depth alongside its
-    own persisted design_reviewed_prs state."""
-    return await has_pr_level_pass_comment(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_design_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_design_review_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
-
-
-async def has_traceability_review_comment(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool:
-    """Mirrors has_design_review_comment exactly (see requirement-traceability-requirements.md
-    §7.4/§7.5): review-requested's only idempotency signal for this pass; self-review's
-    defense-in-depth check alongside its own persisted traceability_reviewed_prs state.
-    Also covers the "no linked ticket found" outcome, which is terminal (§7.3/§11.1) —
-    any comment carrying this marker, including that one, counts as done."""
-    return await has_pr_level_pass_comment(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_traceability_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_traceability_review_comment: None means the check itself
-    was inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
-
-
-async def has_regret_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
-    """Mirrors has_design_review_comment / has_traceability_review_comment exactly
-    (regret-review-requirements.md §7.4/§7.6): review-requested's only idempotency signal
-    for this pass (no persisted state there); self-review's defense-in-depth check
-    alongside its own persisted regret_reviewed_prs state (§7.3)."""
-    return await has_pr_level_pass_comment(host, repo, REGRET_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_regret_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_regret_review_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, REGRET_REVIEW_MARKER, pr_number, current_user)
-
-
-async def has_conventions_review_comment(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool:
-    """True when the current user already posted this PR's conventions-review marker comment."""
-    return await has_pr_level_pass_comment(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_conventions_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_conventions_review_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
-
-
-async def get_pr_level_flagged_locations(
-    host: CodeHost, repo: RepositoryRef, marker: str, pr_number: int, current_user: str
-) -> list[tuple[str, int]]:
-    """Shared by every PR-level pass's flagged-locations fetch (design review,
-    requirement-traceability review, ...), mirroring has_pr_level_pass_comment's
-    extraction (requirement-traceability-requirements.md §7.6). (path, line) pairs
-    already flagged by a prior inline comment containing marker on this PR. Reads the
-    inline review threads directly and is meant to be called on every invocation, not
-    just when deciding whether to skip the pass: a pass posts inline findings and the
-    closing PR-level comment as separate calls, so a crash in between leaves the
-    PR-level marker comment absent while inline comments already exist. Feeding those
-    locations back into the prompt lets a retry avoid re-flagging them. Returns an empty
-    list on an inconclusive API failure, rather than blocking the run — worst case a
-    retry re-flags an already-posted location instead of the whole pass silently never
-    running."""
-    matches = await _matching_inline_comments(host, repo, pr_number, current_user, lambda body: marker in body)
-    if not matches:
-        return []
-    return [(t.anchor.path, t.anchor.line) for _c, t in matches if t.anchor is not None and t.anchor.path]
-
-
-async def get_design_review_flagged_locations(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> list[tuple[str, int]]:
-    return await get_pr_level_flagged_locations(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
-
-
-async def get_conventions_review_flagged_locations(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> list[tuple[str, int]]:
-    return await get_pr_level_flagged_locations(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
-
-
-async def get_traceability_review_flagged_locations(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> list[tuple[str, int]]:
-    return await get_pr_level_flagged_locations(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
-
-
-# -- PR-level pass skeleton ----------------------------------------------------------------------------------
-
-
-async def run_pr_level_pass(
-    pr_number: int,
-    backend: Backend,
-    wdir: str,
-    is_done: bool,
-    build_prompt: Callable[..., Awaitable[str]],
-    has_comment_fn: Callable[[], Awaitable[bool | None]],
-    label: str,
-    short_circuit: Callable[[], Awaitable[bool | None]] | None = None,
-    pre_pass: Callable[[], Awaitable[str | None]] | None = None,
-) -> bool | None:
-    """Shared orchestration skeleton for every PR-level pass (design review, requirement-
-    traceability review, ...): noop-if-already-done → optional short-circuit (e.g.
-    traceability's "no linked ticket" outcome, which needs no backend invocation) →
-    build prompt → run backend → re-verify the completion marker actually landed. Both
-    runners' `_run_design_review`/`_run_traceability_review` were structurally identical
-    copies of this skeleton (only the instructions file, flagged-locations getter, prompt
-    builder, and traceability's ticket short-circuit differed) — extracted here so a 5th
-    PR-level pass (dotharness#4) doesn't have to copy it a 5th time.
-
-    `has_comment_fn` may return None for an inconclusive check (API failure) as opposed to
-    a confirmed absence — that distinction is preserved in this function's own return value
-    (None vs False) rather than collapsed, since self_review.py's callers must not persist
-    "done" state on an inconclusive check the same way they must not on a confirmed miss,
-    but still want to log the two cases differently. review_requested.py's checkers never
-    return None (no persisted state to protect there), so that branch is simply never hit
-    for its callers.
-
-    `pre_pass` is an optional explicit step that runs after the noop/short-circuit checks and
-    before `build_prompt` (e.g. the design review's test-layer backend pass). Its result is
-    passed to `build_prompt` as the single positional argument; without it `build_prompt` is
-    called with no arguments, so `build_prompt` itself stays a pure prompt assembler.
-
-    Returns True if the pass is confirmed complete (already done, short-circuited to
-    success, or backend ran and the marker was confirmed), False if it's confirmed not
-    complete, or None if a post-backend completion check was inconclusive.
-    """
-    if is_done:
-        logger.info("PR #%d: %s already posted, skipping", pr_number, label)
-        return True
-    if short_circuit is not None:
-        outcome = await short_circuit()
-        if outcome is not None:
-            return outcome
-    prompt = await (build_prompt() if pre_pass is None else build_prompt(await pre_pass()))
-    try:
-        result = await backend.run(prompt, cwd=wdir, context=f"PR #{pr_number} {label}")
-        if result.returncode != 0:
-            logger.error("PR #%d: %s backend exited %d", pr_number, label, result.returncode)
-            return False
-    except subprocess.TimeoutExpired:
-        logger.exception("PR #%d: %s backend timed out", pr_number, label)
-        return False
-    comment_status = await has_comment_fn()
-    if comment_status is None:
-        logger.warning(
-            "PR #%d: could not confirm %s comment status (comment check failed) — "
-            "treating as unconfirmed rather than assuming it's missing",
-            pr_number,
-            label,
-        )
-        return None
-    if not comment_status:
-        logger.error(
-            "PR #%d: %s backend exited 0 but no %s comment found — treating as failure",
-            pr_number,
-            label,
-            label,
-        )
-        return False
-    return True
-
-
-# -- Comment cache and review-thread merge -------------------------------------------------------------------
-
-
-async def fetch_review_threads(host: CodeHost, repo: RepositoryRef, pr_number: int) -> list[ReviewThread] | None:
-    """Every review thread of a PR (all pages, with ids, resolved state and comments), or None if the host
-    could not answer. An unsupported capability stops."""
-    threads = await _read_or_none(
-        lambda: host.discussion.review_threads(repo, pr_number), "review thread state", pr_number
-    )
-    return None if threads is None else list(threads)

@@ -21,6 +21,7 @@ from dotharness.pr_review.runners.common import (
     has_conventions_review_comment,
     is_review_summary_comment,
     local_identity_check,
+    pass_state,
     repo_identity_check,
     run_cmd,
 )
@@ -543,14 +544,14 @@ def test_conventions_marker_is_pr_level_and_not_a_summary_comment():
 
 async def test_conventions_helpers_delegate_with_the_marker():
     host, repo = MagicMock(), RepositoryRef("acme/app")
-    with patch.object(common, "has_pr_level_pass_comment", AsyncMock(return_value=True)) as has:
+    with patch.object(pass_state, "has_pr_level_pass_comment", AsyncMock(return_value=True)) as has:
         assert await has_conventions_review_comment(host, repo, 5, "bot") is True
     has.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
     for value in (True, False, None):
-        with patch.object(common, "check_pr_level_pass_comment_status", AsyncMock(return_value=value)) as check:
+        with patch.object(pass_state, "check_pr_level_pass_comment_status", AsyncMock(return_value=value)) as check:
             assert await check_conventions_review_comment_status(host, repo, 5, "bot") is value
         check.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
-    with patch.object(common, "get_pr_level_flagged_locations", AsyncMock(return_value=[("a.py", 1)])) as flagged:
+    with patch.object(pass_state, "get_pr_level_flagged_locations", AsyncMock(return_value=[("a.py", 1)])) as flagged:
         assert await get_conventions_review_flagged_locations(host, repo, 5, "bot") == [("a.py", 1)]
     flagged.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
 
