@@ -536,6 +536,8 @@ async def _quint_call(
         post_comment=post_comment,
         has_comment=lambda: check_pr_level_pass_comment_status(host, repo, QUINT_REVIEW_MARKER, number, current_user),
         host_variables=quint.variables,
+        pr_title=_change_request(ctx, number).title,
+        base_branch=ctx["base_branch"],
         binary=quint.availability.binary,
     )
     if result.marked:

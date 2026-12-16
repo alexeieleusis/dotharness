@@ -107,6 +107,9 @@ async def test_quint_only_outstanding_pr_runs_pass_and_is_marked(tmp_xdg, tmp_pa
     assert kwargs["skills_dir"] == Path("/vendor/quint/skills")
     assert kwargs["binary"] == "/bin/quint"
     assert kwargs["java_available"] is True
+    assert kwargs["pr_title"] == "T"
+    assert kwargs["base_branch"] == "main"
+    assert kwargs["pr_context"] == "PR #80 quint review"
     assert state.get_quint_reviewed_prs(_SLUG) == {80}
     # The backend factory handed over resolves phases through build_backend, never the self_review backend.
     assert c.build_backend.call_args.args[1] == "quint_triage"

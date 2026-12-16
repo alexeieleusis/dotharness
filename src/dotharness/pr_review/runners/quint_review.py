@@ -208,9 +208,30 @@ def git_path_exists(cwd: str, env: dict[str, str]) -> PathExists:
     return exists
 
 
-def render_triage_prompt(knowledge_dir: Path) -> str:
+MAX_LISTED_FILES = 500
+
+
+def describe_pr(pr_number: int, pr_title: str, base_branch: str, changed_files: Sequence[str]) -> str:
+    """The "Pull request" section appended to every Quint agent prompt: number, title, base branch and the changed
+    files (capped at :data:`MAX_LISTED_FILES`). The diff itself is not inlined; the agent reads it from the checkout."""
+    listed = [f"- {f}" for f in changed_files[:MAX_LISTED_FILES]] or ["- (none)"]
+    if len(changed_files) > MAX_LISTED_FILES:
+        listed.append(f"- ... and {len(changed_files) - MAX_LISTED_FILES} more")
+    lines = ["## Pull request", "", f"- Number: #{pr_number}"]
+    if pr_title:
+        lines.append(f"- Title: {pr_title}")
+    if base_branch:
+        lines.append(f"- Base branch: {base_branch} (the diff is `git diff {base_branch}...HEAD` in the checkout)")
+    return "\n".join([*lines, "- Changed files:", *listed, ""])
+
+
+def _with_pr(prompt: str, pr_section: str) -> str:
+    return f"{prompt.rstrip()}\n\n{pr_section}" if pr_section else prompt
+
+
+def render_triage_prompt(knowledge_dir: Path, pr_section: str = "") -> str:
     """The triage prompt from ``knowledge_dir`` (the directory holding the ``review-*.md`` templates)."""
-    return render_prompt((knowledge_dir / TRIAGE_TEMPLATE).read_text(encoding="utf-8"), {})
+    return _with_pr(render_prompt((knowledge_dir / TRIAGE_TEMPLATE).read_text(encoding="utf-8"), {}), pr_section)
 
 
 async def triage(
@@ -223,6 +244,7 @@ async def triage(
     cwd: str,
     path_exists: PathExists,
     post_comment: PostComment,
+    pr_section: str = "",
 ) -> TriageResult:
     """Run the triage step (FR-3.1 to FR-3.6).
 
@@ -234,7 +256,7 @@ async def triage(
         return TriageSkip("no changed file matches the configured paths", eligible=False)
     backend = backend_for(TRIAGE_PHASE)
     try:
-        completed = await backend.run(render_triage_prompt(knowledge_dir), cwd, context=pr_context)
+        completed = await backend.run(render_triage_prompt(knowledge_dir, pr_section), cwd, context=pr_context)
     except subprocess.TimeoutExpired as e:
         raise TriageError(_ERR_TRIAGE_CALL_TIMED_OUT) from e
     if completed.returncode != 0:
@@ -350,20 +372,21 @@ def spec_path_for(temp_dir: Path, index: int, source_path: str) -> Path:
 
 
 def render_spec_prompt(
-    knowledge_dir: Path, selected: SelectedFile, *, spec: Path, clone_dir: str, skills_dir: Path
+    knowledge_dir: Path, selected: SelectedFile, *, spec: Path, clone_dir: str, skills_dir: Path, pr_section: str = ""
 ) -> str:
     """The template plus a Task section naming the file, its behaviour, the output path and the skills (FR-4.2)."""
     template = render_prompt((knowledge_dir / SPEC_TEMPLATE).read_text(encoding="utf-8"), {})
     skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
     changed = "changed by the PR" if selected.changed else "not changed by the PR (context)"
-    return (
+    return _with_pr(
         f"{template.rstrip()}\n\n## Task\n\n"
         f"- File to model: `{selected.path}` ({changed})\n"
         f"- Why it is part of the model: {selected.why}\n"
         f"- Behaviour to capture: {selected.behaviour}\n"
         f"- Repository checkout (read-only): {clone_dir}\n"
         f"- Write the spec to exactly this path: {spec}\n"
-        f"- Skills, by absolute path:\n{skills}\n"
+        f"- Skills, by absolute path:\n{skills}\n",
+        pr_section,
     )
 
 
@@ -387,8 +410,11 @@ async def _spec_one(
     temp_dir: Path,
     typecheck: Typecheck,
     repair_loop: RepairLoop,
+    pr_section: str,
 ) -> SpecOutcome:
-    prompt = render_spec_prompt(knowledge_dir, selected, spec=spec, clone_dir=clone_dir, skills_dir=skills_dir)
+    prompt = render_spec_prompt(
+        knowledge_dir, selected, spec=spec, clone_dir=clone_dir, skills_dir=skills_dir, pr_section=pr_section
+    )
     try:
         completed = await backend.run(prompt, str(temp_dir), context=pr_context)
     except subprocess.TimeoutExpired:
@@ -425,6 +451,7 @@ async def write_specs(
     temp_dir: Path,
     typecheck: Typecheck,
     repair_loop: RepairLoop = typecheck_with_repair,
+    pr_section: str = "",
 ) -> list[SpecOutcome]:
     """Write one spec per selected file, up to ``quint.max_files``, then repair-loop each once (FR-4.1, FR-4.3).
 
@@ -449,6 +476,7 @@ async def write_specs(
                 temp_dir=temp_dir,
                 typecheck=typecheck,
                 repair_loop=repair_loop,
+                pr_section=pr_section,
             )
         )
     return outcomes
@@ -497,18 +525,25 @@ def missing_names(model: Path, names: Sequence[str]) -> list[str]:
 
 
 def render_consolidate_prompt(
-    knowledge_dir: Path, specs: Sequence[Path], *, model: Path, clone_dir: str, skills_dir: Path
+    knowledge_dir: Path,
+    specs: Sequence[Path],
+    *,
+    model: Path,
+    clone_dir: str,
+    skills_dir: Path,
+    pr_section: str = "",
 ) -> str:
     """The template plus a Task section naming the input specs, the output path and the skills (FR-5.1)."""
     template = render_prompt((knowledge_dir / CONSOLIDATE_TEMPLATE).read_text(encoding="utf-8"), {})
     skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
     inputs = "\n".join(f"- {spec}" for spec in specs)
-    return (
+    return _with_pr(
         f"{template.rstrip()}\n\n## Task\n\n"
         f"- Input specs, one per changed file (read-only):\n{inputs}\n"
         f"- Repository checkout (read-only): {clone_dir}\n"
         f"- Write the merged model to exactly this path: {model}\n"
-        f"- Skills, by absolute path:\n{skills}\n"
+        f"- Skills, by absolute path:\n{skills}\n",
+        pr_section,
     )
 
 
@@ -533,6 +568,7 @@ async def consolidate_specs(
     typecheck: Typecheck,
     required_names: Sequence[str] = (),
     repair_loop: RepairLoop = typecheck_with_repair,
+    pr_section: str = "",
 ) -> ConsolidateOutcome:
     """Merge the per-file ``specs`` into one typechecking model in ``temp_dir`` with one backend call (FR-5.1).
 
@@ -546,7 +582,9 @@ async def consolidate_specs(
         return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_NO_INPUT)
     model = consolidated_path(temp_dir)
     backend = backend_for(CONSOLIDATE_PHASE)
-    prompt = render_consolidate_prompt(knowledge_dir, specs, model=model, clone_dir=clone_dir, skills_dir=skills_dir)
+    prompt = render_consolidate_prompt(
+        knowledge_dir, specs, model=model, clone_dir=clone_dir, skills_dir=skills_dir, pr_section=pr_section
+    )
     try:
         completed = await backend.run(prompt, str(temp_dir), context=pr_context)
     except subprocess.TimeoutExpired:
@@ -672,10 +710,12 @@ def describe_analysis(
     return "\n".join(out)
 
 
-def render_report_prompt(knowledge_dir: Path, host_variables: Mapping[str, str], analysis_text: str) -> str:
-    """The report template rendered with the host's variables, then the analysis section."""
+def render_report_prompt(
+    knowledge_dir: Path, host_variables: Mapping[str, str], analysis_text: str, pr_section: str = ""
+) -> str:
+    """The report template rendered with the host's variables, then the PR section (when given), then the analysis."""
     template = render_prompt((knowledge_dir / REPORT_TEMPLATE).read_text(encoding="utf-8"), host_variables)
-    return f"{template.rstrip()}\n\n{analysis_text}"
+    return _with_pr(template, pr_section) + ("\n" if pr_section else "\n\n") + analysis_text
 
 
 def _attempts(repairs: Sequence[RepairResult]) -> list[bool]:
@@ -785,6 +825,7 @@ class PassArgs:
     post_comment: PostComment
     has_comment: Callable[[], Awaitable[bool | None]]
     host_variables: Mapping[str, str]
+    pr_section: str = ""
 
 
 async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
@@ -802,6 +843,7 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
                 cwd=a.clone_dir,
                 path_exists=a.path_exists,
                 post_comment=a.post_comment,
+                pr_section=a.pr_section,
             ),
         )
     except TriageError as e:
@@ -815,7 +857,10 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
     model = await _spec_and_consolidate(p, files, temp_dir)
     analysis = await _analyse(p, model)
     prompt = render_report_prompt(
-        a.knowledge_dir, a.host_variables, describe_analysis(files, extract_assumptions(model), analysis, model)
+        a.knowledge_dir,
+        a.host_variables,
+        describe_analysis(files, extract_assumptions(model), analysis, model),
+        a.pr_section,
     )
 
     async def build_prompt() -> str:
@@ -853,6 +898,7 @@ async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], te
             skills_dir=a.skills_dir,
             temp_dir=temp_dir,
             typecheck=p.typecheck,
+            pr_section=a.pr_section,
         ),
     )
     pilot.repairs += [o.repair for o in specs if o.repair is not None]
@@ -876,6 +922,7 @@ async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], te
             temp_dir=temp_dir,
             typecheck=p.typecheck,
             required_names=required,
+            pr_section=a.pr_section,
         ),
     )
     if outcome.repair is not None:
@@ -926,6 +973,8 @@ async def run_quint_pass(
     post_comment: PostComment,
     has_comment: Callable[[], Awaitable[bool | None]],
     host_variables: Mapping[str, str],
+    pr_title: str = "",
+    base_branch: str = "",
     binary: str | None = None,
     typecheck_fn: Callable[..., TypecheckResult] = quint_analysis.typecheck,
     analyse_fn: Callable[..., AnalysisResult] = quint_analysis.analyse,
@@ -940,7 +989,9 @@ async def run_quint_pass(
     posts :data:`FAILURE_COMMENT` with the marker via ``post_comment`` and ends the pass with ``marked=True``. Each
     step is limited to ``step_timeout_minutes`` and the pass to ``budget_minutes`` (FR-9.3): a backend step is
     cancelled, which kills its process, and the analysis helper kills its own Quint child. Partial results are
-    reported only for the analyse step (O-A33-3). Nothing here writes to the clone; scratch files live in a temp dir.
+    reported only for the analyse step (O-A33-3). ``pr_title`` and ``base_branch`` (both optional) join the PR number
+    and changed files in a "Pull request" section appended to every agent prompt; ``pr_context`` stays a log label
+    only. Nothing here writes to the clone; scratch files live in a temp dir.
     """
     args = PassArgs(
         knowledge_dir,
@@ -954,6 +1005,7 @@ async def run_quint_pass(
         post_comment,
         has_comment,
         host_variables,
+        describe_pr(pr_number, pr_title, base_branch, changed_files),
     )
     state = _QuintPass(quint, backend_for, args, clock, binary, typecheck_fn, analyse_fn, discover)
     try:

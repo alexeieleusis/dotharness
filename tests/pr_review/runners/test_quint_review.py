@@ -776,6 +776,25 @@ async def test_happy_path_runs_steps_in_order_and_reports(tmp_path, caplog):
     assert len(pilot_lines(caplog)) == 1
 
 
+async def test_every_step_prompt_carries_the_pr_section(tmp_path):
+    env = PassEnv(tmp_path)
+    await env.go(pr_title="Fix the retry", base_branch="main")
+    for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
+        prompt, _, ctx = env.by_phase[phase].inner.runs[0]
+        assert "## Pull request" in prompt and "#7" in prompt and "Title: Fix the retry" in prompt
+        assert "- src/a.py" in prompt and "- src/b.py" in prompt and "git diff main...HEAD" in prompt
+        assert "Fix the retry" not in (ctx or "")
+
+
+def test_pr_section_is_optional_and_capped(tmp_path):
+    assert qr.render_triage_prompt(KNOWLEDGE) == qr.render_triage_prompt(KNOWLEDGE, "")
+    assert "Title" not in qr.describe_pr(3, "", "", ["a"]) and "Base branch" not in qr.describe_pr(3, "", "", ["a"])
+    many = [f"f{i}" for i in range(qr.MAX_LISTED_FILES + 3)]
+    assert qr.describe_pr(3, "t", "main", many).count("\n- f") == qr.MAX_LISTED_FILES
+    assert "... and 3 more" in qr.describe_pr(3, "t", "main", many)
+    assert "## Pull request" not in qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "x"}, "ANALYSIS")
+
+
 async def test_violation_trace_reaches_the_report_prompt_only_when_produced(tmp_path):
     bad = good_analysis(invariants=[InvariantOutcome("inv1", True, "[State 0] boom-trace")])
     env = PassEnv(tmp_path, analysis=bad)
