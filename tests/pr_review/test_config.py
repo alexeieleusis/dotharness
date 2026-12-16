@@ -770,7 +770,7 @@ async def test_fetch_pr_comments_uses_per_call_output_file_not_shared_cache(tmp_
         out.write_text(json.dumps({"inline_comments": [{"id": "MINE"}]}))
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
-    monkeypatch.setattr(common, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(common.comment_cache, "run_cmd", fake_run_cmd)
     comments = await common.fetch_pr_comments(12, Path("pr-comments.py"), str(tmp_path), {})
     assert [c["id"] for c in comments] == ["MINE"]
     assert seen["out"] != shared

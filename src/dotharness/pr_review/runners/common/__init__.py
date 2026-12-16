@@ -1,14 +1,11 @@
 import asyncio
-import json
 import logging
 import os
 import subprocess
 import sys
-import tempfile
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from pathlib import Path
 
 from dotharness.code_host import (
@@ -22,12 +19,18 @@ from dotharness.code_host import (
     RepositoryRef,
     ReviewThread,
     UnsupportedCapabilityError,
-    WorkItem,
     create_code_host,
 )
-from dotharness.code_host.reference import PR_COMMENTS_SCRIPT
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.runners.common.comment_cache import (
+    PR_COMMENTS_SCRIPT_PATH,
+    TIMEOUT_FETCH_COMMENTS,
+    fetch_pr_comments,
+    find_last_reply_if_marked,
+    find_reply_with_marker,
+    merge_thread_state,
+)
 from dotharness.pr_review.runners.common.env_file import env_file_args, env_file_error, resolve_env_file
 from dotharness.pr_review.runners.common.markers import (
     _PR_LEVEL_PASS_MARKERS,
@@ -52,17 +55,19 @@ from dotharness.pr_review.runners.common.policy import (
     call_with_policy,
     unsupported_policy,
 )
+from dotharness.pr_review.runners.common.process import TIMEOUT_GIT, log_called_process_output, run_cmd
+from dotharness.pr_review.runners.common.traceability import (
+    TRACEABILITY_COMMENT_WINDOW_SECONDS,
+    build_early_comment_context,
+    post_no_linked_ticket_comment,
+    resolve_linked_tickets,
+)
 from dotharness.pr_review.runners.common.vibe_heal import (
     _read_sonar_project_key,
     _read_vibe_heal_review,
     get_vibe_heal_context,
 )
-from dotharness.pr_review.runners.linked_ticket_parse import (
-    _ISSUE_REF_RE,
-    LINEAR_LINKBACK_MARKER,
-    _match_identity_and_number,
-    _parse_linear_linkback_comment,
-)
+from dotharness.pr_review.runners.linked_ticket_parse import LINEAR_LINKBACK_MARKER
 from dotharness.pr_review.runners.review_sections import (
     TEST_LAYER_FAILED,
     LinkedTicket,
@@ -80,7 +85,7 @@ from dotharness.pr_review.runners.review_sections import (
     parse_test_layer_reply,
 )
 from dotharness.repo_guard import IdentityCheck, assert_repo_identity
-from dotharness.subprocess_runner import run
+from dotharness.subprocess_runner import run  # noqa: F401  (patch seam: ``common.run``)
 
 # Names re-exported from the modules this one was split into; callers and tests still import them from here.
 __all__ = [
@@ -89,8 +94,12 @@ __all__ = [
     "FOCUSED_REVIEW_MARKER",
     "INLINE_REVIEW_MARKER",
     "LINEAR_LINKBACK_MARKER",
+    "PR_COMMENTS_SCRIPT_PATH",
     "REGRET_REVIEW_MARKER",
     "TEST_LAYER_FAILED",
+    "TIMEOUT_FETCH_COMMENTS",
+    "TIMEOUT_GIT",
+    "TRACEABILITY_COMMENT_WINDOW_SECONDS",
     "TRACEABILITY_REVIEW_MARKER",
     "UNSUPPORTED_CAPABILITY_POLICY",
     "_CR_GET",
@@ -105,6 +114,7 @@ __all__ = [
     "_read_vibe_heal_review",
     "build_conventions_review_prompt",
     "build_design_review_prompt",
+    "build_early_comment_context",
     "build_file_review_section",
     "build_summary_prompt",
     "build_test_layer_section",
@@ -114,6 +124,9 @@ __all__ = [
     "count_diff_lines",
     "env_file_args",
     "env_file_error",
+    "fetch_pr_comments",
+    "find_last_reply_if_marked",
+    "find_reply_with_marker",
     "get_vibe_heal_context",
     "has_test_and_non_test_files",
     "is_design_review_comment",
@@ -121,22 +134,17 @@ __all__ = [
     "is_review_summary_comment",
     "is_test_file_path",
     "is_traceability_review_comment",
+    "log_called_process_output",
+    "merge_thread_state",
     "parse_test_layer_reply",
+    "post_no_linked_ticket_comment",
     "resolve_env_file",
+    "resolve_linked_tickets",
+    "run_cmd",
     "unsupported_policy",
 ]
 
 logger = logging.getLogger(__name__)
-
-# -- Shared timeouts -----------------------------------------------------------------------------------------
-
-TIMEOUT_GIT = 60
-TIMEOUT_FETCH_COMMENTS = 120
-
-
-PR_COMMENTS_SCRIPT_PATH = PR_COMMENTS_SCRIPT
-"""The reference host's script. Runners ask the active host (``host.discussion.comments_script()``); this is the default."""
-
 
 # -- Repository identity check -------------------------------------------------------------------------------
 
@@ -156,14 +164,7 @@ def repo_identity_check(config: HarnessConfig, host: CodeHost, repo: RepositoryR
     return check
 
 
-# -- Review-comment markers ----------------------------------------------------------------------------------
-
-# requirement-traceability-requirements.md §7.2/§11.2: the early-comment window is a
-# hardcoded constant this iteration, not a harness.toml field.
-TRACEABILITY_COMMENT_WINDOW_SECONDS = 300
-
-
-# -- Subprocess shim and git failure model -------------------------------------------------------------------
+# -- Git failure model -------------------------------------------------------------------------------------
 
 
 class FatalGitError(Exception):
@@ -219,47 +220,6 @@ def failure_summary(exc: BaseException) -> str:
         link = link.__cause__ or link.__context__
     lines = str(exc).strip().splitlines()
     return lines[0] if lines else repr(exc)
-
-
-def log_called_process_output(e: subprocess.CalledProcessError, log_func: Callable[..., None], label: str) -> None:
-    if e.stdout:
-        log_func("%s stdout: %s", label, e.stdout.decode("utf-8", errors="replace"))
-    if e.stderr:
-        log_func("%s stderr: %s", label, e.stderr.decode("utf-8", errors="replace"))
-
-
-def _argv(cmd: list[str] | str, shell: bool) -> list[str]:
-    """Map ``Popen``'s ``(args, shell)`` pair onto the exec-style argv the shared runner takes (POSIX)."""
-    if shell:
-        return ["/bin/sh", "-c", cmd] if isinstance(cmd, str) else ["/bin/sh", "-c", *cmd]
-    return [cmd] if isinstance(cmd, str) else list(cmd)
-
-
-async def run_cmd(
-    cmd: list[str] | str,
-    cwd: str,
-    env: dict,
-    timeout: int,  # NOSONAR python:S7483 - the shared runner must kill the process group on timeout
-    check: bool = True,
-    shell: bool = False,
-) -> subprocess.CompletedProcess:
-    """Run ``cmd`` through ``dotharness.subprocess_runner.run`` with the old ``subprocess`` contract.
-
-    Process-group kill and the SIGTERM-then-SIGKILL policy live in the shared runner. This wrapper only maps
-    its ``RunResult`` back: bytes stdout/stderr, ``TimeoutExpired`` on timeout, ``CalledProcessError`` when
-    ``check`` and the exit code is non-zero, ``FileNotFoundError`` when the program cannot be started.
-    Nothing is logged, so no argv or env leaks.
-    """
-    result = await run(_argv(cmd, shell), cwd=cwd, env=env, timeout=timeout)
-    if result.not_found:
-        raise FileNotFoundError(result.stderr)
-    stdout = result.stdout.encode()
-    stderr = result.stderr.encode()
-    if result.timed_out:
-        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout or None, stderr=stderr or None)
-    if check and result.returncode != 0:
-        raise subprocess.CalledProcessError(result.returncode, cmd, stdout, stderr)
-    return subprocess.CompletedProcess(cmd, result.returncode, stdout, stderr)
 
 
 # -- Git working-tree mutation (checkout, restore, clean, rebase) --------------------------------------------
@@ -922,299 +882,6 @@ async def get_traceability_review_flagged_locations(
     return await get_pr_level_flagged_locations(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
 
 
-def _window_end(created_at: datetime) -> datetime:
-    """``created_at`` + TRACEABILITY_COMMENT_WINDOW_SECONDS, truncated to whole seconds (the host's comment
-    timestamps carry no finer resolution), so a comment at exactly the end of the window still counts."""
-    return (created_at + timedelta(seconds=TRACEABILITY_COMMENT_WINDOW_SECONDS)).replace(microsecond=0)
-
-
-async def _fetch_early_window_comments(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, pr_created_at: datetime, cache: dict | None = None
-) -> list[Comment] | None:
-    """All change-request-level comments on pr_number posted at or before the end of the
-    early-comment window, regardless of author. Shared by build_early_comment_context and
-    resolve_linked_tickets' comment-scan fallback (§7.2). When both are needed for the
-    same PR in the same pass invocation, callers pass the same `cache` dict to each call
-    so there's exactly one fetch, not two. Returns None on a fetch failure (as
-    opposed to a confirmed-empty window), so callers can fail open without confusing "API
-    call failed" with "no comments in the window". An unsupported capability stops."""
-    if cache is not None and "early_window_comments" in cache:
-        return cache["early_window_comments"]
-    try:
-        comments = list(await host.discussion.comments(repo, pr_number))
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError:
-        logger.exception("PR #%d: reading the early comments failed", pr_number)
-        result = None
-    else:
-        window_end = _window_end(pr_created_at)
-        result = [c for c in comments if c.created_at <= window_end]
-    if cache is not None:
-        cache["early_window_comments"] = result
-    return result
-
-
-async def build_early_comment_context(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, pr_created_at: datetime, cache: dict | None = None
-) -> str:
-    """Concatenated bodies of every change-request-level comment (any author, including bots)
-    posted within TRACEABILITY_COMMENT_WINDOW_SECONDS of pr_created_at
-    (requirement-traceability-requirements.md §7.2). Included in the traceability prompt
-    regardless of how the linked ticket was resolved — a clarifying comment posted right
-    after opening is useful context even for a natively-linked ticket. Returns "" if there
-    are none, or if the fetch itself fails (fails open — a missing early-comment fetch
-    degrades the pass's context, not its correctness). Pass the same `cache` dict given to
-    resolve_linked_tickets to reuse its comment-scan fallback's fetch instead of repeating
-    it."""
-    comments = await _fetch_early_window_comments(host, repo, pr_number, pr_created_at, cache)
-    if not comments:
-        return ""
-    return "\n\n".join(c.body for c in comments if c.body)
-
-
-# -- Traceability: linked-ticket resolution ------------------------------------------------------------------
-
-
-async def _ticket_from_work_item(host: CodeHost, item: WorkItem, source: str) -> LinkedTicket:
-    return LinkedTicket(
-        number=item.number,
-        repo=await host.repository.display_name(item.repository),
-        title=item.title,
-        body=item.body,
-        source=source,
-    )
-
-
-async def _resolve_native_linked_tickets(
-    host: CodeHost, repo: RepositoryRef, pr: ChangeRequest
-) -> list[LinkedTicket] | None:
-    """Primary mechanism (§7.2 step 1): the work items the host records as closed by the change request
-    (``WorkItems.linked_work_items``; each may live in a different repository from the change request's own).
-    Items the host confirms absent are not returned. Returns None — rather than the confirmed-empty `[]` — if the
-    read failed inconclusively (rate limit, transient 5xx), so resolve_linked_tickets can tell "no ticket" apart
-    from "don't know yet" instead of treating a transient API hiccup as proof there's no linked ticket. An
-    unsupported capability stops (policy ``traceability``)."""
-    try:
-        items = await host.work_items.linked_work_items(repo, pr.number)
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError:
-        logger.exception("PR #%d: reading the linked work items failed", pr.number)
-        return None
-    tickets: list[LinkedTicket] = []
-    seen: set[tuple[RepositoryRef, int]] = set()
-    for item in items:
-        key = (item.repository, item.number)
-        if key in seen:
-            continue
-        seen.add(key)
-        tickets.append(await _ticket_from_work_item(host, item, "closing_keyword"))
-    return tickets
-
-
-_MAX_BODY_ISSUE_REFS = 5
-
-
-async def _resolve_ref_repo(
-    host: CodeHost, repo: RepositoryRef, identity: str | None, resolved: dict[str, RepositoryRef | None]
-) -> RepositoryRef | None:
-    """The repository a reference names, or None when it can't be resolved. Results are cached in ``resolved``
-    per identity. ``UnsupportedCapabilityError`` propagates (stop policy); other ``CodeHostError`` means None."""
-    if identity is None:
-        return repo
-    if identity in resolved:
-        return resolved[identity]
-    try:
-        found: RepositoryRef | None = await host.repository.resolve(identity)
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError:
-        found = None
-    resolved[identity] = found
-    return found
-
-
-async def _get_work_item_or_none(host: CodeHost, ticket_repo: RepositoryRef, number: int):
-    """``WorkItems.get`` where any ``CodeHostError`` means None; ``UnsupportedCapabilityError`` propagates."""
-    try:
-        return await host.work_items.get(ticket_repo, number)
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError:
-        return None
-
-
-def _refs_budget_spent(attempted: set, max_refs: int | None) -> bool:
-    return max_refs is not None and len(attempted) >= max_refs
-
-
-async def _resolve_comment_ref_repo(
-    host: CodeHost,
-    repo: RepositoryRef,
-    identity: str | None,
-    resolved: dict,
-    *,
-    same_repo_only: bool,
-    own_name: str | None,
-) -> tuple[RepositoryRef | None, str | None]:
-    """The ticket repository a single issue reference names, or None when the reference must be
-    dropped: a foreign identity under ``same_repo_only`` (dropped by text before any host call,
-    so the body can't drive unbounded resolves), a repository that can't be resolved, or — under
-    ``same_repo_only`` — one that resolved somewhere other than ``repo``. ``own_name`` is the
-    lazily-computed, lowercased ``Repository.display_name(repo)``; it is returned so the caller
-    can cache it across the references in one body."""
-    if same_repo_only and identity is not None:
-        own_name = own_name or (await host.repository.display_name(repo)).lower()
-        if identity.lower() != own_name:
-            return None, own_name
-    ticket_repo = await _resolve_ref_repo(host, repo, identity, resolved)
-    if ticket_repo is None or (same_repo_only and ticket_repo != repo):
-        return None, own_name
-    return ticket_repo, own_name
-
-
-async def _resolve_comment_issue_refs(
-    host: CodeHost,
-    repo: RepositoryRef,
-    body: str,
-    seen: set[tuple[RepositoryRef | str, int | str]],
-    *,
-    source: str = "comment",
-    same_repo_only: bool = False,
-    max_refs: int | None = None,
-) -> list[LinkedTicket]:
-    """Scans a single comment body (or, with source="body", the PR body) for issue references and resolves each via
-    ``WorkItems.get``, split out of _resolve_comment_linked_tickets purely to keep that
-    function's branching complexity down. A match that is absent, names a pull request rather
-    than an issue, or fails to resolve for any other reason (rate limit, transient 5xx) is
-    dropped rather than treated as a ticket — unlike the native
-    mechanism, a regex match in free-text comments is already a guess, so an API failure
-    here doesn't warrant the same inconclusive-vs-absent distinction resolve_linked_tickets
-    makes for closing-keyword references. An unsupported capability stops. A reference
-    that names another repository is resolved with ``Repository.resolve`` on the text
-    of the reference. `seen` is shared and mutated across every
-    comment in the scan, so a ticket already found (by this or the Linear-linkback path)
-    isn't re-fetched or duplicated. `source` is the tag stamped on each returned ticket.
-    `same_repo_only` drops refs naming any repository other than `repo` before any host call (the identity
-    text is compared case-insensitively with ``Repository.display_name(repo)``, so foreign identities are
-    never resolved) — used for the author-controlled PR body so it can't steer cross-repo
-    reads with the harness token. `max_refs` bounds the number of distinct refs fetched."""
-    tickets: list[LinkedTicket] = []
-    attempted: set[tuple[RepositoryRef | str, int | str]] = set()
-    resolved: dict = {}  # per-call cache: one resolve per distinct identity in this body
-    own_name: str | None = None
-    for match in _ISSUE_REF_RE.finditer(body):
-        identity, number = _match_identity_and_number(match)
-        if number is None:
-            continue
-        ticket_repo, own_name = await _resolve_comment_ref_repo(
-            host, repo, identity, resolved, same_repo_only=same_repo_only, own_name=own_name
-        )
-        if ticket_repo is None:
-            continue
-        key = (ticket_repo, number)
-        if key in seen or key in attempted:
-            continue
-        if _refs_budget_spent(attempted, max_refs):
-            break
-        attempted.add(key)
-        item = await _get_work_item_or_none(host, ticket_repo, number)
-        if item is None:
-            continue
-        seen.add(key)
-        tickets.append(await _ticket_from_work_item(host, item, source))
-    return tickets
-
-
-async def _resolve_comment_linked_tickets(
-    host: CodeHost, repo: RepositoryRef, pr: ChangeRequest, cache: dict | None = None
-) -> list[LinkedTicket]:
-    """Fallback mechanism (§7.2 step 2), only ever called when native linking finds
-    nothing: scan every early-window comment (any author, including bots — §1 decision 4)
-    for a Linear linkback (_parse_linear_linkback_comment) or an issue reference
-    (_resolve_comment_issue_refs). A comment recognized as a Linear linkback is not also
-    scanned for issue references, since it's bot-authored structured output, not
-    free text a manual `#N` mention could appear in."""
-    comments = await _fetch_early_window_comments(host, repo, pr.number, pr.created_at, cache)
-    if not comments:
-        return []
-    tickets: list[LinkedTicket] = []
-    seen: set[tuple[RepositoryRef | str, int | str]] = set()
-    for comment in comments:
-        body = comment.body or ""
-        linear_ticket = _parse_linear_linkback_comment(body)
-        if linear_ticket is not None:
-            key = (linear_ticket.repo, linear_ticket.number)
-            if key not in seen:
-                seen.add(key)
-                tickets.append(linear_ticket)
-            continue
-        tickets.extend(await _resolve_comment_issue_refs(host, repo, body, seen))
-    return tickets
-
-
-async def resolve_linked_tickets(
-    host: CodeHost, repo: RepositoryRef, pr: ChangeRequest, cache: dict | None = None
-) -> list[LinkedTicket] | None:
-    """Resolve the ticket(s) this PR answers (requirement-traceability-requirements.md
-    §7.2, §4/G5 update): the host's own closing-keyword linking is tried first and, only if
-    it finds nothing, an early-comment scan is tried as a fallback — a `linear[bot]`
-    linkback comment first, then an issue reference (see
-    _resolve_comment_linked_tickets). If both find nothing, the PR body is scanned last
-    for issue references (source "body"; a missing body is treated as empty). Returns a
-    possibly-empty list of LinkedTicket, `source` being "closing_keyword", "comment",
-    "linear_linkback", or "body" — or None if the
-    native mechanism could not read the linked work items due to an API
-    failure rather than a confirmed absence (see
-    _resolve_native_linked_tickets). The body scan only resolves refs to this PR's own repo
-    (cross-repo refs in the author-controlled body are ignored) and fetches at most
-    _MAX_BODY_ISSUE_REFS distinct refs. Callers must treat None as "inconclusive, retry next
-    run" and never as "no linked ticket" — the comment-scan fallback is skipped in that
-    case rather than risked as a second source of false negatives (the body scan is
-    skipped too). Pass the same `cache`
-    dict to a later build_early_comment_context call for this PR so its comment-scan
-    fallback's fetch (if it ran) is reused instead of repeated."""
-    tickets = await _resolve_native_linked_tickets(host, repo, pr)
-    if tickets is None:
-        return None
-    if tickets:
-        return tickets
-    tickets = await _resolve_comment_linked_tickets(host, repo, pr, cache)
-    if tickets:
-        return tickets
-    # Fresh `seen`: equivalent to sharing the comment scan's, since that scan found nothing.
-    # The body is author-controlled: same-repo refs only, and a bounded number of fetches.
-    return await _resolve_comment_issue_refs(
-        host, repo, pr.body or "", set(), source="body", same_repo_only=True, max_refs=_MAX_BODY_ISSUE_REFS
-    )
-
-
-async def post_no_linked_ticket_comment(host: CodeHost, repo: RepositoryRef, pr_number: int) -> bool:
-    """Posts the §7.3 "no linked ticket found" PR-level comment directly — no backend
-    invocation, since there's nothing for a model to judge when resolve_linked_tickets
-    found nothing via native linking, the comment scan or the PR body scan. This outcome is terminal (§7.3/§11.1): once
-    posted, has_traceability_review_comment treats this PR as done forever. Returns True
-    if the comment was posted successfully. A failed post (including a timeout) is logged
-    and gives False: a write is never retried and has no fallback post. An unsupported
-    capability follows the ``traceability`` policy for ``Discussion.post_comment``
-    (unlisted: stop) and propagates."""
-    body = (
-        "# Requirement Traceability\n"
-        "No linked ticket found (no closing-keyword link, no issue reference in the PR body, "
-        "and none in the first 5 minutes of comments) — skipping scope/gap comparison.\n"
-        f"{TRACEABILITY_REVIEW_MARKER}"
-    )
-    try:
-        await host.discussion.post_comment(repo, pr_number, body)
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError as exc:
-        logger.error("PR #%d: failed to post 'no linked ticket found' comment: %s", pr_number, exc)  # noqa: TRY400
-        return False
-    return True
-
-
 # -- PR-level pass skeleton ----------------------------------------------------------------------------------
 
 
@@ -1417,59 +1084,6 @@ async def get_file_diff(file_path: str, base_branch: str, wdir: str, env: dict, 
 # -- Comment cache and review-thread merge -------------------------------------------------------------------
 
 
-async def fetch_pr_comments(pr_number: int, script_path: Path, wdir: str, env: dict) -> list[dict]:
-    """Run scripts/pr-comments.py fetch for pr_number and return its cached comments.
-
-    Returns a flat list of dicts, each tagged with a "type" key ("inline", "review", or
-    "issue"). Issue comments whose author ends in "[bot]" are excluded; inline and review comments are not. That
-    holds for the "[bot]" suffix only (other bot accounts pass through), and a bot comment our login reacted to with
-    a rocket arrives by another path (the address_comments runner's signal path, from typed host comments), not
-    from this fetch.
-    """
-    # A per-call temp file (not the shared ~/.harness/cache/pr-<n>-comments.json, which has no repo
-    # component) so concurrent runs on different repos with the same PR number can't read each other's data.
-    with tempfile.TemporaryDirectory(prefix="harness-pr-comments-") as tmp_dir:
-        output_file = Path(tmp_dir) / "comments.json"
-        result = await run_cmd(
-            ["python3", str(script_path), "fetch", "--pr", str(pr_number), "--output", str(output_file)],
-            cwd=wdir,
-            env=env,
-            timeout=TIMEOUT_FETCH_COMMENTS,
-            check=False,
-        )
-        if result.returncode != 0:
-            logger.warning("PR #%d: failed to fetch comments: %s", pr_number, result.stderr)
-            return []
-
-        if not output_file.exists():
-            logger.warning("PR #%d: comments output file not found after fetch", pr_number)
-            return []
-
-        data = json.loads(output_file.read_text(encoding="utf-8"))
-    comments: list[dict] = []
-
-    for c in data.get("inline_comments", []):
-        comments.append({"type": "inline", **c})
-
-    for c in data.get("review_comments", []):
-        comments.append({"type": "review", **c})
-
-    for c in data.get("issue_comments", []):
-        author = c.get("author", "")
-        if not author.endswith("[bot]"):
-            comments.append({"type": "issue", **c})
-
-    logger.debug(
-        "PR #%d: cache has %d inline / %d review / %d issue comment(s); %d actionable total",
-        pr_number,
-        len(data.get("inline_comments", [])),
-        len(data.get("review_comments", [])),
-        len(data.get("issue_comments", [])),
-        len(comments),
-    )
-    return comments
-
-
 async def fetch_review_threads(host: CodeHost, repo: RepositoryRef, pr_number: int) -> list[ReviewThread] | None:
     """Every review thread of a PR (all pages, with ids, resolved state and comments), or None if the host
     could not answer. An unsupported capability stops."""
@@ -1477,44 +1091,3 @@ async def fetch_review_threads(host: CodeHost, repo: RepositoryRef, pr_number: i
         lambda: host.discussion.review_threads(repo, pr_number), "review thread state", pr_number
     )
     return None if threads is None else list(threads)
-
-
-def merge_thread_state(comments: list[dict], threads: Sequence[ReviewThread]) -> None:
-    """Add thread_id, thread_resolved and is_minimized to each inline comment that is the
-    root comment of one of `threads` (matched on the host comment id, which is the id the
-    comments cache carries). Mutates the comment dicts in place. Other comments, and
-    threads whose root is not in `comments`, are left alone. No node_id is set: the host
-    comment id is not a GraphQL node id, so the prompt shows "?" and skips that mutation."""
-    by_root = {t.comments[0].id: (t, t.comments[0]) for t in threads if t.comments}
-    for comment in comments:
-        if comment.get("type") != "inline":
-            continue
-        found = by_root.get(str(comment.get("id")))
-        if found is None:
-            continue
-        thread, root = found
-        comment["thread_id"] = thread.id
-        comment["thread_resolved"] = thread.is_resolved
-        comment["is_minimized"] = root.is_hidden
-
-
-def find_reply_with_marker(comment: dict, marker: str = FOCUSED_REVIEW_MARKER) -> dict | None:
-    """Return the first reply on `comment` whose body contains `marker`, or None."""
-    for reply in comment.get("replies") or []:
-        if marker in reply.get("body", ""):
-            return reply
-    return None
-
-
-def find_last_reply_if_marked(comment: dict, marker: str = FOCUSED_REVIEW_MARKER) -> dict | None:
-    """Return `comment`'s LAST reply if it carries `marker`, or None.
-
-    Deliberately last-reply-only, unlike `find_reply_with_marker`'s first-match scan: once
-    anything is posted after the marker reply (our own completion note, a further human
-    comment), the thread is no longer gated — checking the last reply is what lets an
-    addressed thread stop re-triggering.
-    """
-    replies = comment.get("replies") or []
-    if replies and marker in replies[-1].get("body", ""):
-        return replies[-1]
-    return None

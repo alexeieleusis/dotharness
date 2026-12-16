@@ -266,7 +266,7 @@ def test_merge_thread_state_ignores_unknown_roots_and_non_inline_comments():
 
 
 async def test_fetch_pr_comments_returns_empty_on_script_failure(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.comment_cache.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=1, stdout=b"", stderr=b"boom")
         result = await fetch_pr_comments(1, tmp_path / "pr-comments.py", str(tmp_path), {})
     assert result == []
@@ -274,7 +274,7 @@ async def test_fetch_pr_comments_returns_empty_on_script_failure(tmp_path):
 
 async def test_fetch_pr_comments_returns_empty_when_cache_missing(tmp_path, monkeypatch):
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path / "home")
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.comment_cache.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
         result = await fetch_pr_comments(1, tmp_path / "pr-comments.py", str(tmp_path), {})
     assert result == []
@@ -295,7 +295,7 @@ async def test_fetch_pr_comments_tags_types_and_filters_bots(tmp_path):
         Path(cmd[cmd.index("--output") + 1]).write_text(json.dumps(data))
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
 
-    with patch("dotharness.pr_review.runners.common.run_cmd", side_effect=fake_run):
+    with patch("dotharness.pr_review.runners.common.comment_cache.run_cmd", side_effect=fake_run):
         result = await fetch_pr_comments(9, tmp_path / "pr-comments.py", str(tmp_path), {})
     types = {c["id"]: c["type"] for c in result}
     assert types[1] == "inline"
