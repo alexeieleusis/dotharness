@@ -288,6 +288,7 @@ async def write_specs(
     typecheck: Typecheck,
     repair_loop: RepairLoop = typecheck_with_repair,
     pr_section: str = "",
+    file_timeout: Callable[[], float] | None = None,
 ) -> list[SpecOutcome]:
     """Write one spec per selected file, up to ``quint.max_files``, then repair-loop each once (FR-4.1, FR-4.3).
 
@@ -295,26 +296,38 @@ async def write_specs(
     is told the one path it may write; the clone is only named as a read-only source (NG4, O-5). A failed or timed-out
     call, a missing spec, or a failed repair is recorded on that file's outcome and the remaining files still run
     (Q-1): the caller decides what the failures mean for the pass.
+
+    The step timeout applies to each file, not to the whole loop: ``file_timeout`` returns the seconds the next file may
+    take (default ``quint.step_timeout_minutes``), and a file that exceeds it is a failed outcome so the others still run.
     """
     selected = list(files)[: max(quint.max_files, 0)]
     backend = backend_for(SPEC_PHASE)
     outcomes: list[SpecOutcome] = []
     for index, item in enumerate(selected, start=1):
-        outcomes.append(
-            await _spec_one(
-                backend,
-                item,
-                spec_path_for(temp_dir, index, item.path),
-                knowledge_dir=knowledge_dir,
-                pr_context=pr_context,
-                clone_dir=clone_dir,
-                skills_dir=skills_dir,
-                temp_dir=temp_dir,
-                typecheck=typecheck,
-                repair_loop=repair_loop,
-                pr_section=pr_section,
+        limit = file_timeout() if file_timeout is not None else quint.step_timeout_minutes * 60
+        if limit <= 0:
+            outcomes.append(SpecOutcome(item, None, None, _ERR_SPEC_CALL_TIMED_OUT))
+            continue
+        try:
+            outcome = await asyncio.wait_for(
+                _spec_one(
+                    backend,
+                    item,
+                    spec_path_for(temp_dir, index, item.path),
+                    knowledge_dir=knowledge_dir,
+                    pr_context=pr_context,
+                    clone_dir=clone_dir,
+                    skills_dir=skills_dir,
+                    temp_dir=temp_dir,
+                    typecheck=typecheck,
+                    repair_loop=repair_loop,
+                    pr_section=pr_section,
+                ),
+                timeout=limit,
             )
-        )
+        except TimeoutError:
+            outcome = SpecOutcome(item, None, None, _ERR_SPEC_CALL_TIMED_OUT)
+        outcomes.append(outcome)
     return outcomes
 
 
@@ -657,9 +670,11 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
 async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], temp_dir: Path) -> Path:
     """Spec per file, then consolidate; returns the consolidated model or raises :class:`_Stop`."""
     a, pilot = p.args, p.pilot
-    specs = await p.timed(
-        "spec",
-        lambda: write_specs(
+    if p.remaining() <= 0:
+        raise p.unfinished("spec", _FAIL_BUDGET)
+    begin = p.clock()
+    try:
+        specs = await write_specs(
             p.quint,
             p.backend_for,
             knowledge_dir=a.knowledge_dir,
@@ -670,8 +685,13 @@ async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], te
             temp_dir=temp_dir,
             typecheck=p.typecheck,
             pr_section=a.pr_section,
-        ),
-    )
+            # The step timeout applies per file; the pass budget still caps each file.
+            file_timeout=lambda: min(p.quint.step_timeout_minutes * 60, p.remaining()),
+        )
+    finally:
+        pilot.durations["spec"] = p.clock() - begin
+    if p.remaining() <= 0 and not any(o.ok for o in specs):
+        raise p.unfinished("spec", _FAIL_BUDGET)
     pilot.repairs += [o.repair for o in specs if o.repair is not None]
     good = [o for o in specs if o.ok]
     if not good:

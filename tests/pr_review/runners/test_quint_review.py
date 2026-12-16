@@ -1028,3 +1028,20 @@ def test_log_skipped_unavailable_uses_the_fixed_vocabulary(caplog):
         qr.OUTCOME_SKIPPED_UNAVAILABLE,
         qr.OUTCOME_UNFINISHED,
     }
+
+
+@pytest.mark.asyncio
+async def test_spec_timeout_is_per_file_so_other_files_still_run(tmp_path):
+    class SlowFirst(SpecBackend):
+        calls = 0
+
+        async def run(self, prompt, cwd, opencode_dir=None, context=None):
+            SlowFirst.calls += 1
+            if SlowFirst.calls == 1:
+                await asyncio.sleep(5)
+            return await super().run(prompt, cwd, opencode_dir, context)
+
+    h = SpecEnv(tmp_path, backend=SlowFirst())
+    q = QuintConfig(step_timeout_minutes=0.01)
+    out = await h.go([sel("a.py"), sel("b.py")], quint=q)
+    assert [o.ok for o in out] == [False, True]
