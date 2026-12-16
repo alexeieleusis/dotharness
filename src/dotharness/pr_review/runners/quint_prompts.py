@@ -15,7 +15,7 @@ from dotharness.pr_review.runners import quint_analysis
 
 if TYPE_CHECKING:
     from dotharness.pr_review.runners.quint_analysis import AnalysisResult
-    from dotharness.pr_review.runners.quint_review import SelectedFile
+    from dotharness.pr_review.runners.quint_triage import SelectedFile
 
 TRIAGE_TEMPLATE = "review-quint-triage.md"
 MAX_LISTED_FILES = 500
