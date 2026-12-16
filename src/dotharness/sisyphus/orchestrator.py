@@ -21,7 +21,7 @@ from contextlib import nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NoReturn, Protocol, runtime_checkable
+from typing import Any, NoReturn
 
 from dotharness.backends.phases import format_phase
 from dotharness.code_host.errors import CodeHostError
@@ -29,7 +29,7 @@ from dotharness.code_host.limits import with_disclaimer
 from dotharness.fileio import TOMLDecodeError, atomic_write_json
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.build_complete_rules import missing_handoff_clause
-from dotharness.sisyphus.cleanup import DELETED, KEPT, PrInfo, cleanup_branch
+from dotharness.sisyphus.cleanup import DELETED, KEPT, cleanup_branch
 from dotharness.sisyphus.config import SisyphusConfig
 from dotharness.sisyphus.digest import (
     DigestReport,
@@ -46,6 +46,16 @@ from dotharness.sisyphus.git_output_rules import count_lines, parse_name_status,
 from dotharness.sisyphus.hostticket import HostTicketFetcher
 from dotharness.sisyphus.intake import AgentRunner, BoundaryViolation, resolve_brief_path, run_intake
 from dotharness.sisyphus.lock import clone_lock
+from dotharness.sisyphus.orchestrator_contracts import (  # re-exported
+    BodyLimitedPullRequestClient,
+    OrchestratorError,
+    OrchestratorOptions,
+    PullRequest,
+    PullRequestClient,
+    RunResult,
+    SubprocessRunner,
+    _Stop,
+)
 from dotharness.sisyphus.orchestrator_rules import (
     BRANCH_PREFIX,  # noqa: F401  # re-exported
     PACKAGE_MARKERS,  # noqa: F401  # re-exported
@@ -181,123 +191,15 @@ _STOP_CHECKPOINTS = {
 _UNTRACKED_FILES_ALL = "--untracked-files=all"
 
 
-class OrchestratorError(Exception):
-    """Raised for an unusable setup or an unexpected state that is not one of C1..C8."""
-
-
-SubprocessRunner = Callable[[Sequence[str], Path | None], Awaitable[CommandResult]]
-
-
 async def default_subprocess_runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
     """Real :class:`SubprocessRunner` for the CLI: :func:`run_command` without an env."""
     return await run_command(argv, cwd)
 
 
-@dataclass(frozen=True)
-class PullRequest:
-    number: int
-    url: str = ""
-
-
 logger = logging.getLogger(__name__)
 
 
-class PullRequestClient(Protocol):
-    """Code-host access for the open-PR stage. Raise :class:`CodeHostError` on unrecoverable failures.
-
-    Policy (ChangeRequests unsupported): ``find_pr`` and ``open_pr`` stop the run at C8; ``pr_state`` (branch cleanup)
-    degrades: the branch is kept with a note.
-    """
-
-    async def find_pr(self, branch: str) -> PullRequest | None:
-        """Return the open PR whose head is ``branch``, or ``None``."""
-        ...
-
-    async def open_pr(self, branch: str, base: str, title: str, body: str) -> PullRequest:
-        """Open one draft PR from ``branch`` into ``base``; a human marks it ready."""
-        ...
-
-    async def pr_state(self, ref: str) -> PrInfo | None:
-        """The PR's state and head SHA for a number or a branch (any state), or ``None`` if none."""
-        ...
-
-
-@runtime_checkable
-class BodyLimitedPullRequestClient(PullRequestClient, Protocol):
-    """A :class:`PullRequestClient` that also declares the largest PR body its host stores unchanged.
-
-    An optional capability, kept out of :class:`PullRequestClient` itself because a Protocol member is structurally
-    required and clients such as test fakes do not declare it. The orchestrator detects it with ``isinstance`` (the
-    Protocol is runtime-checkable), so the read is visible to the type checker; a client without it gets
-    :data:`prbody.MAX_BODY_CHARS`. The member is a read-only property: a pure declaration, no I/O.
-    """
-
-    @property
-    def max_body_chars(self) -> int: ...
-
-
-@dataclass(frozen=True)
-class OrchestratorOptions:
-    """Per-run inputs that are not in ``.sisyphus.toml``.
-
-    ``base_branch`` is the PR base, a required parameter with no default here (the CLI resolves
-    ``--base`` > ``[project].base_branch`` > the host default branch > ``main`` and passes the result in). ``default_branch`` is the
-    repository default branch when it differs from ``base_branch``; both are never pushed to.
-    ``spf_config_path`` defaults to ``<repo_dir>/.spec-prism-flow.toml``: the base each item's own config
-    (``<workspace_dir>/plan-<n>/.spec-prism-flow.toml``) is copied from, with ``plan.workspace_dir`` and
-    ``plan.phase_dir`` set for the item. ``phase_dir`` overrides the item's ``plan.phase_dir``.
-    ``resume_command`` is the exact command stored in the stop record (the CLI supplies it with the config
-    path and base); the library default has a placeholder for the config path.
-    ``base_source`` names the chain link that produced ``base_branch`` (named in the intake-base stop
-    message); the intake clone starts from ``base_branch`` too.
-    ``config_dir`` is the directory of ``.sisyphus.toml``; the pre-work stage looks there (after the repo root)
-    for vibe_heal configuration. It defaults to the repo directory.
-    """
-
-    base_branch: str
-    default_branch: str | None = None
-    base_source: str | None = None
-    spf_config_path: Path | None = None
-    phase_dir: Path | None = None
-    lock_dir: Path | None = None
-    resume_command: str | None = None
-    config_dir: Path | None = None
-
-
-@dataclass(frozen=True)
-class RunResult:
-    item: str
-    checkpoint: Checkpoint | None
-    detail: str
-    stages_run: tuple[str, ...]
-    stages_skipped: tuple[str, ...]
-    branch: str
-    pr: PullRequest | None
-    digest_path: Path | None
-    record: RunRecord
-    report: DigestReport
-
-    @property
-    def completed(self) -> bool:
-        return self.checkpoint is None
-
-
 FALLBACK_BASE = "main"  # last intake candidate when neither the base nor a local branch of that name exists
-
-
-class _Stop(Exception):
-    def __init__(
-        self,
-        checkpoint: Checkpoint,
-        detail: str,
-        questions: tuple[str, ...] = (),
-        leaf: str | None = None,
-    ) -> None:
-        super().__init__(detail)
-        self.checkpoint = checkpoint
-        self.detail = detail
-        self.questions = questions
-        self.leaf = leaf
 
 
 # ------------------------------------------------------------------ helpers
