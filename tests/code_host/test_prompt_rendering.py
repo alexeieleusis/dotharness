@@ -293,7 +293,7 @@ def test_focused_review_keeps_the_marker_requirement_and_orders_it_before_the_di
     template = _read(TEMPLATES / "focused-review.md")
     for variables in (PROMPT_VARIABLES, PROMPT_VARIABLES_NO_DISCLAIMER):
         rendered = render_prompt(template, variables)
-        assert "It MUST include the marker verbatim." in rendered
+        assert "Your reply MUST include the marker verbatim." in rendered
         assert rendered.count(FOCUSED_MARKER) == 3
         assert "at the end of the body" not in rendered
         assert "line at the end" not in rendered

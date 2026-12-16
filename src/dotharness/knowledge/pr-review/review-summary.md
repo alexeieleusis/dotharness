@@ -5,8 +5,8 @@
 You just completed a per-file code review of a pull request. Post the final summary.
 
 <!-- if host-disclaimer -->
-Add a blank line and then `<host-disclaimer>` at the end of every summary you post, so
-that it is the last text of the comment.
+Add a blank line and then `<host-disclaimer>` at the end of every summary you post.
+Make the disclaimer the last text of the comment.
 
 <!-- endif host-disclaimer -->
 Use:

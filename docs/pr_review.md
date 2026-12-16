@@ -1,10 +1,10 @@
 # pr_review
 
 Generic PR automation with configurable AI backends. `pr_review` is one of the tools in `dotharness`. It was migrated
-from what was formerly the standalone `harness` tool in I-3 (#165). See the
+from the formerly standalone `harness` tool in I-3 (#165). See the
 [migration ledger](migration-ledger.md) for module status.
 
-The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ on purpose: the config files keep the old
+The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ on purpose. The config files keep the old
 prefix so existing setups keep working.
 
 ## Pages

@@ -29,7 +29,7 @@ same rules as the added files. Do not refactor an existing file that is not in t
 
 ## First
 
-Read the pattern set guide. Read `<input_file>` and use only the entry whose `set` equals
+Read the pattern set guide. Read `<input_file>`. Use only the entry whose `set` equals
 `<refactor_set>`, for context. Never edit that file. Do not read any other handoff.
 
 ## What to do
@@ -53,7 +53,7 @@ parallel. Give each sub-agent the guide path, the file path and the rules in thi
 - Run every sub-agent in the foreground and wait for its report. Never use `run_in_background`. Never end your turn while a sub-agent is
   running. When your session ends, the sub-agent is killed mid-edit and its
   work is lost.
-- The stage is complete only when every change is committed, the handoff is saved and
+- The stage is complete only when every change is committed, the handoff is saved, and
   `git status` is clean. The orchestrator checks this and stops the item otherwise.
 - Commit only to the target branch. Never do any of the following:
   - push

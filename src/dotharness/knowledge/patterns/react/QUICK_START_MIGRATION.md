@@ -26,8 +26,8 @@
 
 - **Work incrementally** - Keep code working at each step
 - **Extract before rewrite** - Identify logic before reorganizing
-- **Test after each step** - Ensure existing functionality preserved
-- **Domain logic first** - Extract business logic before splitting hooks
+- **Test after each step** - Ensure that existing functionality still works
+- **Business logic first** - Extract business logic before splitting hooks
 - **Backward compatibility** - Component interface can stay the same during refactoring
 
 ---
@@ -500,7 +500,7 @@ If the component itself has non-trivial rendering logic or behavior worth pinnin
 
 - `feature-name.test.tsx` (optional) - RTL component test, `happy-dom`, for conditional rendering
 - `feature-name.component.spec.tsx` (optional) - real-browser interaction test, for behavior `happy-dom` can't fake (hover, focus, real layout)
-- `feature-name.screenshot.spec.tsx` (optional) - pixel-diff test against a baseline PNG, run through `pnpm run test:screenshot:docker` so baselines match CI
+- `feature-name.screenshot.spec.tsx` (optional) - pixel-diff test against a baseline PNG, run with `pnpm run test:screenshot:docker` so baselines match CI
 
 See [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy) for examples and a "which test type do I reach for" decision guide.
 
@@ -557,12 +557,12 @@ export const Default: Story = {
 - [ ] Write hook unit tests
 - [ ] Write integration test for main hook
 - [ ] Add a component test (`.test.tsx`) if rendering logic is non-trivial
-- [ ] Add interaction tests (`.component.spec.tsx`) for behavior a real browser is needed for
+- [ ] Add interaction tests (`.component.spec.tsx`) for behavior that needs a real browser
 - [ ] Add screenshot tests (`.screenshot.spec.tsx`) for visual regressions worth pinning
-- [ ] Evaluate if Storybook is worthwhile
+- [ ] Evaluate whether Storybook is worthwhile
 - [ ] Create stories if straightforward
 - [ ] Verify all tests pass
-- [ ] Verify existing functionality unchanged
+- [ ] Verify that existing functionality is unchanged
 - [ ] Remove old unused code
 
 ---
@@ -639,7 +639,7 @@ See [Migration Strategy § Principles](#principles) above for the principles beh
 3. **Mocking for Storybook too hard?**
 
    - Skip Storybook, focus on domain + hook tests
-   - Container/presentation split still valuable for architecture
+   - The container/presentation split is still valuable for architecture
 
 4. **Tests breaking during refactoring?**
    - Work in smaller steps
@@ -650,7 +650,7 @@ See [Migration Strategy § Principles](#principles) above for the principles beh
 
 ## Success Criteria
 
-✅ Domain logic extracted to pure functions
+✅ Business logic extracted to pure functions
 ✅ Domain tests comprehensive and passing
 ✅ Each hook has single responsibility
 ✅ Main hook is "boring" orchestrator

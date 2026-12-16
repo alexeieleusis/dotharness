@@ -1,16 +1,16 @@
 # Shared async layer: subprocess runner and AI backend launcher
 
 Status: implemented in #164 (I-2). Code: `src/dotharness/subprocess_runner.py`
-(`run`, `RunResult`) and `src/dotharness/ai_backend.py` (`launch`; the sync `launch_sync` adapter was removed in Phase 17).
+(`run`, `RunResult`) and `src/dotharness/ai_backend.py` (`launch`). The sync `launch_sync` adapter was removed in Phase 17.
 
 Launch logic for `claude` and `opencode` existed in five places that disagreed on flags,
 kill signals and prompt delivery. This document records the comparison, one decision per
 difference, and the contract for I-3, I-4 and I-5. Comparison inputs live under `tools/`
-and are read only: nothing under `tools/` is changed by #164.
+and are read only: #164 changes nothing under `tools/`.
 
 The layer later gained a `Backend` Protocol, a registry and the `pi` backend (#286). The
 comparison and decision tables below describe the original `claude` and `opencode` copies and are
-historical; "Backend registry and Pi (#286)" states the current contract and where it differs.
+historical. "Backend registry and Pi (#286)" states the current contract and where it differs.
 
 ## Copies compared
 
@@ -50,12 +50,15 @@ Argv per copy:
 | opencode without a permission flag (spec-prism-flow) | Adopted: `opencode` never receives `--dangerously-skip-permissions` (opencode 2.0 dropped it); `auto` is the only approval flag. | n/a |
 | Global opencode lock (pr-review `_OPENCODE_GLOBAL_LOCK_KEY`) | Dropped. | opencode 2.0 no longer needs it. |
 
-pr-review `Backend` behaviours kept, each optional by parameter: retries (`max_retries`),
-cwd-divergence monitor (`monitor_cwd`, uses `lsof`), `opencode plugin list` check
-(`check_plugins`), repo-identity guard (`expected_repo_name`), harness-repo guard
-(`harness_repo_root`), `PWD` pinned to `cwd`, and the wait for the process group to exit
-(with a warning when members survive, and a by-name check for escaped daemonised children
-after a timeout-kill).
+pr-review `Backend` behaviours kept, each optional by parameter:
+
+- retries (`max_retries`)
+- cwd-divergence monitor (`monitor_cwd`, uses `lsof`)
+- `opencode plugin list` check (`check_plugins`)
+- repo-identity guard (`expected_repo_name`)
+- harness-repo guard (`harness_repo_root`)
+- `PWD` pinned to `cwd`
+- the wait for the process group to exit (with a warning when members survive, and a by-name check for escaped daemonised children after a timeout-kill)
 
 Changes from pr-review worth knowing:
 
@@ -93,32 +96,32 @@ Status: implemented in #286. Code: `src/dotharness/backends/`.
 (raises `ValueError` listing the registered names), `names` (registration order) and `describe_names`
 (prose such as `'claude', 'opencode' or 'pi'` for messages). `ai_backend.BACKEND_NAMES` is
 `backends.names()` and `ai_backend.select_backend` is `backends.get(name).name`. The config validators of
-pr-review, spec-prism-flow and sisyphus and the vibe_heal factory read the registry too, so adding a backend does not
+pr-review, spec-prism-flow and sisyphus read the registry too. The vibe_heal factory reads it too, so adding a backend does not
 touch them. The steps are in "Adding a backend" in `docs/contributing.md`. `dotharness.backends.testing` holds a
 conformance suite that `tests/backends/test_backend_conformance.py` runs over every registered backend. A test asserts that
 `BackendName` and the registry agree. There is no plugin system and no interface version number: all backends live in this package.
 
 - `claude` and `opencode`: argv, defaults and guards are unchanged. The opencode guards (`watch_cwd`,
   `assert_no_opencode_plugins`) are now the opencode backend's `monitor_cwd` and `before_run` hooks.
-- `pi` (`PiOptions`: `model`, `thinking`, `no_session`, `no_context_files`, `no_tools`, all off by default; no
-  permission field because Pi has no permission system). `build_pi_command` always emits `pi --print`, maps each field to
+- `pi` (`PiOptions`: `model`, `thinking`, `no_session`, `no_context_files`, `no_tools`, all off by default).
+  No permission field because Pi has no permission system. `build_pi_command` always emits `pi --print`, maps each field to
   `--model`, `--thinking`, `--no-session`, `--no-context-files` and `--no-tools`, and puts the prompt after `--`. It has no
-  `before_run` or `monitor_cwd` hook, and `survivor_process_name` is `None`: a running Pi shows as plain `pi` in `ps`, so a
+  `before_run` or `monitor_cwd` hook, and `survivor_process_name` is `None`. A running Pi shows as plain `pi` in `ps`, so a
   by-name check would match unrelated sessions. There is no version floor.
-- Prompt file delivery: `prompt_reference` is `@<absolute path>` for Pi (Pi reads the file as its prompt), and
-  stays the sentence `Read <path> and follow the instructions exactly.` for claude and opencode (claude needs
+- Prompt file delivery: `prompt_reference` is `@<absolute path>` for Pi (Pi reads the file as its prompt).
+  For claude and opencode it stays the sentence `Read <path> and follow the instructions exactly.` Claude needs
   `--dangerously-skip-permissions` to read a file outside cwd through `@path`, and the `@path` form was not verified
-  for opencode). Prompt files stay under `~/.local/share/dotharness/tmp`.
+  for opencode. Prompt files stay under `~/.local/share/dotharness/tmp`.
 - Consumer profiles stay per consumer (they are not unified). Every Pi profile in pr-review, spec-prism-flow
   and sisyphus passes `PiOptions(no_session=True)`, so a run leaves no Pi session file. `repo.opencode_dir` is
   ignored for Pi: cwd scopes it.
-- Context files (decision D-14): the pr-review and spec-prism-flow Pi profiles do not set `no_context_files`, so Pi
+- Context files (decision D-14): the pr-review and spec-prism-flow Pi profiles do not set `no_context_files`. Pi
   reads the context files of the repository it runs in (such as `AGENTS.md`), as opencode does. Those files are
-  instructions for the model and come from the target repository, so a review of an untrusted repository lets that
+  instructions for the model and come from the target repository. So a review of an untrusted repository lets that
   repository influence the review prompt. Set `no_context_files` in the profile to stop this.
 - vibe_heal (decision D-12): vibe_heal runs every backend unrestricted. The Claude restrictions
   `--permission-mode acceptEdits` and `--allowedTools Edit,Read` were removed, and the profile sets `skip_permissions=True`
-  (print mode cannot read the prompt file outside cwd or apply edits otherwise), so the vibe_heal Claude argv is now
+  (print mode cannot read the prompt file outside cwd or apply edits otherwise). So the vibe_heal Claude argv is now
   `claude --dangerously-skip-permissions --print <prompt> --output-format json`. Pi runs `pi --print` with no tool limit (only `no_tools` could restrict it, and
   vibe_heal does not set it). Pi has no permission system, so it can run shell commands. This is an accepted risk.
 - The one generic vibe_heal tool, `BackendTool`, replaces `ClaudeCodeTool`, `OpenCodeTool` and `AIToolType`. `claude-code` is a
@@ -127,7 +130,7 @@ conformance suite that `tests/backends/test_backend_conformance.py` runs over ev
 
 ## Contract for I-3, I-4 and I-5
 
-The signatures below are from I-2; the registry changes only the `backend` and `backend_options` types (now any registered name and `BackendOptions`, which includes `PiOptions`).
+The signatures below are from I-2. The registry changes only the `backend` and `backend_options` types (now any registered name and `BackendOptions`, which includes `PiOptions`).
 
 ```python
 from dotharness.ai_backend import ClaudeOptions, OpencodeOptions, PiOptions, launch, launch_sync
@@ -157,7 +160,7 @@ async def launch(
 
 `launch_sync` has the same signature and calls `launch` through `asyncio.run`. It must not
 be called from a running event loop. It is documented for the sync tools (I-3, I-4, I-5)
-and is not wired into any of them yet.
+and none of them uses it yet.
 
 - Result: `RunResult(returncode, stdout, stderr, timed_out=False, not_found=False)`, the
   last attempt's. It never carries argv or env.
@@ -171,8 +174,8 @@ and is not wired into any of them yet.
   `skip_permissions=True, disable_slash_commands=True`. pr-review opencode =
   `standalone=True, auto=True, monitor_cwd=True, check_plugins=True`. vibe-heal claude =
   `print_flag="--print", output_format="json", permission_mode="acceptEdits",
-  allowed_tools="Edit,Read"` (the vibe-heal restrictions were removed in #286, see "Backend registry and Pi (#286)"; it now passes `skip_permissions=True, print_flag="--print", output_format="json"`).
-- Prompt file outside cwd: verified with a real `claude --print --permission-mode acceptEdits --allowedTools Edit,Read` run (cwd = a repo, prompt under `~/.local/share/dotharness/tmp`): the `Read` is not denied, because `--allowedTools Read` pre-approves it for any path. So no `add_dirs` parameter and no prompt file in cwd. I-3/I-4/I-5 copy the reference mappings as written. A caller that omits `Read` from `allowed_tools` and has no `skip_permissions` would be denied; the vibe-heal profile avoids that with `skip_permissions=True`. Opt-in live test: `DOTHARNESS_LIVE_CLAUDE=1 pytest tests/test_ai_backend.py -k outside_cwd`.
+  allowed_tools="Edit,Read"` (the vibe-heal restrictions were removed in #286, see "Backend registry and Pi (#286)". It now passes `skip_permissions=True, print_flag="--print", output_format="json"`).
+- Prompt file outside cwd: verified with a real `claude --print --permission-mode acceptEdits --allowedTools Edit,Read` run (cwd = a repo, prompt under `~/.local/share/dotharness/tmp`): the `Read` is not denied, because `--allowedTools Read` pre-approves it for any path. So no `add_dirs` parameter and no prompt file in cwd. I-3/I-4/I-5 copy the reference mappings as written. A caller that omits `Read` from `allowed_tools` and has no `skip_permissions` would be denied. The vibe-heal profile avoids that with `skip_permissions=True`. Opt-in live test: `DOTHARNESS_LIVE_CLAUDE=1 pytest tests/test_ai_backend.py -k outside_cwd`.
 - Cancelling the task kills the process group and removes the prompt file.
 - Neither argv nor env is logged or placed in exception text. Callers must keep to this.
 - Not provided: lock files, `gh`, config loading. `build_subprocess_env` lives in `subprocess_runner.py` (F-DUP-7).
@@ -237,22 +240,22 @@ Hardening map (every retained item from the old `Backend`):
 Decision OD-1: option (a). `dotharness.pr_review.runners.common.run_cmd` keeps its signature
 `run_cmd(cmd, cwd, env, timeout, check=True, shell=False)` but is a thin sync wrapper over `subprocess_runner.run`
 (through `asyncio.run`, so it must not be called from async code). Option (b) was rejected: it would keep a second
-`Popen`/`killpg` implementation, the duplication ticket #62 names, and the shared runner covers every old behaviour
+`Popen`/`killpg` implementation, the duplication ticket #62 names. The shared runner covers every old behaviour
 except the gaps listed below. `GRACE_PERIOD_SECONDS` is deleted. `src/dotharness/pr_review` contains no `os.killpg`
 and no `start_new_session` (AC-2).
 
 Mapping of `RunResult` back to the old contract:
 
 - Bytes vs text (OD-3): every caller of `run_cmd` received bytes (`.stdout.decode(...)`, `text(...)`). Callers are not
-  edited. The wrapper encodes the shared text result to UTF-8. Bytes that are not valid UTF-8 were already replaced
-  with U+FFFD by the shared layer, so such output is lossy where the old code returned the raw bytes.
+  edited. The wrapper encodes the shared text result to UTF-8. The shared layer already replaced bytes that are
+  not valid UTF-8 with U+FFFD, so such output is lossy where the old code returned the raw bytes.
 - `timed_out`: raises `subprocess.TimeoutExpired(cmd, timeout, output=<bytes or None>, stderr=<bytes or None>)`.
   `stderr` now ends with the shared `timed out after {timeout}s` line.
 - Non-zero exit with `check`: raises `subprocess.CalledProcessError(returncode, cmd, stdout, stderr)`. Without `check`,
   the `CompletedProcess` is returned. A child killed by a signal has a negative code, as before.
 - `not_found` (OD-2): the old `Popen` raised `FileNotFoundError` (an `OSError`) for a missing executable or a missing
-  `cwd`, not a `CalledProcessError`. The wrapper raises `FileNotFoundError(<error text>)`. The shared layer folds every
-  `OSError` into `not_found`, so a `PermissionError` on exec now also surfaces as `FileNotFoundError`. With
+  `cwd`, not a `CalledProcessError`. The wrapper raises `FileNotFoundError(<error text>)`. The shared layer maps every
+  `OSError` to `not_found`, so a `PermissionError` on exec now also surfaces as `FileNotFoundError`. With
   `shell=True` a missing command is still a shell exit code 127, as before.
 - `shell=True`: mapped to `["/bin/sh", "-c", cmd]` (a list `cmd` becomes `["/bin/sh", "-c", *cmd]`, as `Popen` does on
   POSIX). A `str` `cmd` without `shell` is a single program name, as with `Popen`.
@@ -280,7 +283,7 @@ Hardening map (every item found in the old `run_cmd`):
 
 ## I-3 packaging-sensitive paths and repo guard
 
-The old `tools/pr-review` code assumed it ran from a source checkout. Installed as a wheel, files move into
+The old `tools/pr-review` code assumed it ran from a source checkout. When installed as a wheel, the files move into
 `site-packages`, which may sit inside an unrelated git repository. This section records the decisions (D-1, D-2, D-3) and
 the `__file__` audit (baseline `cb0efc1`).
 
@@ -290,7 +293,7 @@ Decision: pr-review passes an explicit `harness_repo_root` whenever it can ident
 dotharness source checkout, and skips the harness-HEAD guard otherwise.
 
 - The shared `snapshot_harness_repo(cwd, root)` falls back to `git rev-parse --show-toplevel` from
-  `dotharness/repo_guard.py`'s own directory when `root` is None. Installed, that directory is in `site-packages`, so the
+  `dotharness/repo_guard.py`'s own directory when `root` is None. When installed, that directory is in `site-packages`, so the
   guard would pin an unrelated repository or silently watch nothing. pr-review therefore never relies on that default.
 - `pr_review.backend.find_harness_checkout()` returns the checkout root, or None. It is pure path inspection (no git, no
   subprocess): a parent of `backend.py` qualifies only when it has a `.git` entry (directory, or file for a worktree)
@@ -327,7 +330,7 @@ of the old module moved to `tests/test_repo_guard.py` (async, against the shared
 
 ### D-3 and the `Path(__file__)` audit
 
-Every `__file__`-relative lookup in `tools/pr-review` at `cb0efc1` (`git grep __file__`. Nothing else in the package uses
+The audit checked every `__file__`-relative lookup in `tools/pr-review` at `cb0efc1` (`git grep __file__`). Nothing else in the package uses
 `dirname`, `importlib.resources`, `inspect.getfile` or `.parents[`). D-3 answer: yes, there is one more production lookup
 beyond `_HARNESS_REPO_ROOT`, plus test-only lookups.
 
@@ -347,7 +350,7 @@ Not a `Path(__file__)` lookup but listed for completeness: `src/dotharness/repo_
 
 `PR_COMMENTS_SCRIPT_PATH` follow-up: resolved in phase 07 (commit 31843c4). `pr-comments.py` ships as package data at
 `src/dotharness/scripts/pr-comments.py` (hatch `packages = ["src/dotharness"]` includes it in the wheel. A wheel build lists
-`dotharness/scripts/pr-comments.py`), and the `Path(__file__)` expression in `runners/common.py` resolves to it, so
+`dotharness/scripts/pr-comments.py`). The `Path(__file__)` expression in `runners/common.py` resolves to it, so
 `address-comments`, `focused-review` and `regret-review` find it when installed.
 `tests/test_package_data.py::test_pr_comments_script_is_package_data_and_matches_runner_path` pins this.
 
@@ -375,7 +378,7 @@ Open defects #87-#92, #107-#117, #127, #136, #161 are out of scope (NG2).
 Shared layer after I-6 (module names fixed here, D-6): `subprocess_runner.py` (extended with the group-kill helper),
 `ai_backend.py`, `paths.py` (data directory), plus new modules created by the named phases: a `gh` wrapper, a file-lock
 module, an atomic-write helper, a TOML loader and the env builder. Each phase states the exact file name in its own
-handoff; the AC3 table below lists the allowed files by finding ID.
+handoff. The AC3 table below lists the allowed files by finding ID.
 
 Sonar duplication figure (D-9): not measurable here (no scanner access in this slice). It is recorded at the triage
 checkpoint (Phase 03) next to this manual inventory, which is the other input.
@@ -423,13 +426,13 @@ Wall-clock of one adapter call path, current tree, `["true"]`, mean of 30 calls 
 | `subprocess_runner.run` awaited in one loop | 13.0 | 13.6, 13.4 |
 | `pr_review.runners.common.run_cmd`, async since Phase 13 (awaited in one loop, no adapter) | 13.6, 13.6, 13.8 (re-measured at Phase 12 HEAD, same script) | 12.9, 13.6, 13.6 |
 
-The loop-per-call cost is about 0.5 ms, below the process spawn cost. Conversion is therefore not a speed fix. It removes the "must not be called from a running loop" restriction, the sync-to-async wrapper layer and makes concurrency possible; the owner decision is to convert (brief, open question 2). The "after" column was measured by Phase 12 with the same script (`["true"]`, 30 calls after one warm-up). The paths are unchanged in Phase 12, so the figures stay within noise (about 0.5 ms). `launch_sync`, `sisyphus/subproc.py` and `spec_prism_flow/prose_review.py` stayed until their last sync callers converted in Phases 16-17 (R6); Phase 12 converted only `vibe_heal/git/*` (R10).
+The loop-per-call cost is about 0.5 ms, below the process spawn cost. Conversion is therefore not a speed fix. It removes the "must not be called from a running loop" restriction, the sync-to-async wrapper layer and makes concurrency possible. The owner decision is to convert (brief, open question 2). The "after" column was measured by Phase 12 with the same script (`["true"]`, 30 calls after one warm-up). The paths are unchanged in Phase 12, so the figures stay within noise (about 0.5 ms). `launch_sync`, `sisyphus/subproc.py` and `spec_prism_flow/prose_review.py` stayed until their last sync callers converted in Phases 16-17 (R6). Phase 12 converted only `vibe_heal/git/*` (R10).
 
-Phase 16 (`sisyphus`, D-2): `subproc.run_command`, `agent.make_agent_runner` (over `launch`), `cleanup.cleanup_branch`, `prbody.build_body`, `intake.run_intake`, `pick` (`GhCli`, trackers, `pick_items`, label remover), the `orchestrator` run (`_Run` stages, `run_item`) and the injectable seams (`SubprocessRunner`, `AgentRunner`, `PullRequestClient`, `LabelRemover`, `TrackerClient`, `PullRequestLookup`, `Services.repo_info`/`pr_state`) are `async def`, one-for-one `await`, no new `gather`. Because the seams are injected through `Services`, the whole group converted together (same approach as Phase 13), including modules outside the leaf scope. `cli.py` keeps sync typer commands: `run`, `resume`, `intake`, `abandon` and `status` each call `asyncio.run` once; no other `asyncio.run` remains under `sisyphus/`. Timing (`["true"]`, 30 calls): 13.9-14.4 ms before versus 13.7-14.4 ms after, no regression within noise. Still blocking inside coroutines (unchanged behaviour, single task): the Linear `urllib` POST, `intake._git` and `run_token_cmd` (F-DUP-8). `launch_sync` stayed for `spec_prism_flow/prose_review.py` until Phase 17.
+Phase 16 (`sisyphus`, D-2): `subproc.run_command`, `agent.make_agent_runner` (over `launch`), `cleanup.cleanup_branch`, `prbody.build_body`, `intake.run_intake`, `pick` (`GhCli`, trackers, `pick_items`, label remover), the `orchestrator` run (`_Run` stages, `run_item`) and the injectable seams (`SubprocessRunner`, `AgentRunner`, `PullRequestClient`, `LabelRemover`, `TrackerClient`, `PullRequestLookup`, `Services.repo_info`/`pr_state`) are `async def`, one-for-one `await`, no new `gather`. Because the seams are injected through `Services`, the whole group converted together (same approach as Phase 13), including modules outside the leaf scope. `cli.py` keeps sync typer commands: `run`, `resume`, `intake`, `abandon` and `status` each call `asyncio.run` once. No other `asyncio.run` remains under `sisyphus/`. Timing (`["true"]`, 30 calls): 13.9-14.4 ms before versus 13.7-14.4 ms after, no regression within noise. Still blocking inside coroutines (unchanged behaviour, single task): the Linear `urllib` POST, `intake._git` and `run_token_cmd` (F-DUP-8). `launch_sync` stayed for `spec_prism_flow/prose_review.py` until Phase 17.
 
-Phase 17 (`spec_prism_flow`, D-2): `prose_review.review_document`, `requirements_stage.run_draft_requirements` and `draft_phases.run_draft_phases` are `async def`; `git_utils.git_toplevel` (its only caller was `prose_review`) is async too, since its internal `asyncio.run` would fail inside a running loop. `cli.py` keeps sync typer commands: `draft-requirements` and `draft-phases` each call `asyncio.run` once; the other commands have no async work. `launch_sync` and its `_as_sync` helper are deleted from `ai_backend.py` (R6); `grep -rn 'launch_sync' src` has no match and the only `asyncio.run` left under `src` outside `vibe_heal` are the boundary calls in the `pr_review`, `sisyphus` and `spec_prism_flow` `cli.py` files. Timing (`git_toplevel`, 30 calls, `bench17`): loop-per-call 13.6, 13.8, 13.6 ms versus awaited in one loop 13.8, 14.2, 13.5 ms, no regression within noise (the prose-review backend run itself is minutes, so the 0.5 ms loop cost is immaterial). Tests changed only to await the async API (`AsyncMock` for `launch`/`git_toplevel`, async fake reviews, async patch targets in `tests/spec_prism_flow/test_cli.py`); `test_launch_sync` was deleted with the function.
+Phase 17 (`spec_prism_flow`, D-2): `prose_review.review_document`, `requirements_stage.run_draft_requirements` and `draft_phases.run_draft_phases` are `async def`. `git_utils.git_toplevel` (its only caller was `prose_review`) is async too, since its internal `asyncio.run` would fail inside a running loop. `cli.py` keeps sync typer commands: `draft-requirements` and `draft-phases` each call `asyncio.run` once. The other commands have no async work. `launch_sync` and its `_as_sync` helper are deleted from `ai_backend.py` (R6). `grep -rn 'launch_sync' src` has no match and the only `asyncio.run` left under `src` outside `vibe_heal` are the boundary calls in the `pr_review`, `sisyphus` and `spec_prism_flow` `cli.py` files. Timing (`git_toplevel`, 30 calls, `bench17`): loop-per-call 13.6, 13.8, 13.6 ms versus awaited in one loop 13.8, 14.2, 13.5 ms, no regression within noise (the prose-review backend run itself is minutes, so the 0.5 ms loop cost is immaterial). Tests changed only to await the async API (`AsyncMock` for `launch`/`git_toplevel`, async fake reviews, async patch targets in `tests/spec_prism_flow/test_cli.py`). `test_launch_sync` was deleted with the function.
 
-Phase 13 (Phases 13 and 14 merged by owner decision): `run_cmd` is now `async def`, awaited directly (measured with `bench2`, the same `["true"]` x 30 calls after one warm-up, on the same host, three runs each side). The before runs are the Phase 12 HEAD sync adapter, the after runs are the awaited coroutine: 13.6-13.8 ms versus 12.9-13.6 ms per call. This is a no-regression result within noise (about 0.5 ms), plus the removed `asyncio.run`; no regression to flag. The pr_review `Backend.run` is `async def` over `launch`. The conversion covered `runners/common.py` and all runner leaves (merge, focused_review, review_prs, ci_checks, auto_approve, regret_review, address_comments, ci_fix, review_requested, self_review), the files no leaf owned (`auto_approve_github.py`, `auto_approve_size.py`, `prune_projects.py`, `local_review/{address,review,git,prompts}.py`) and `pr_review/backend.py`, about 240 functions. Conversion is one-for-one `await`: no new `gather`, same call order. Two blocking calls became awaitable equivalents: the page-retry `time.sleep` in `_fetch_page` is `await asyncio.sleep`, and `preserve_reviewer_request` is an `asynccontextmanager` (`async with`). `pr_review/cli.py` calls each runner entry point through one `asyncio.run(...)` per command; `run_all` runs all runners inside a single `asyncio.run` (Phase 15), keeping the sequential order and per-runner failure isolation. Wall-clock is unchanged from Phase 13 (one `asyncio.run` per runner replaced by one per invocation; no timing change measurable against fixtures).
+Phase 13 (Phases 13 and 14 merged by owner decision): `run_cmd` is now `async def`, awaited directly (measured with `bench2`, the same `["true"]` x 30 calls after one warm-up, on the same host, three runs each side). The before runs are the Phase 12 HEAD sync adapter, the after runs are the awaited coroutine: 13.6-13.8 ms versus 12.9-13.6 ms per call. This is a no-regression result within noise (about 0.5 ms), plus the removed `asyncio.run`. No regression to flag. The pr_review `Backend.run` is `async def` over `launch`. The conversion covered `runners/common.py` and all runner leaves (merge, focused_review, review_prs, ci_checks, auto_approve, regret_review, address_comments, ci_fix, review_requested, self_review), the files no leaf owned (`auto_approve_github.py`, `auto_approve_size.py`, `prune_projects.py`, `local_review/{address,review,git,prompts}.py`) and `pr_review/backend.py`, about 240 functions. Conversion is one-for-one `await`: no new `gather`, same call order. Two blocking calls became awaitable equivalents: the page-retry `time.sleep` in `_fetch_page` is `await asyncio.sleep`, and `preserve_reviewer_request` is an `asynccontextmanager` (`async with`). `pr_review/cli.py` calls each runner entry point through one `asyncio.run(...)` per command. `run_all` runs all runners inside a single `asyncio.run` (Phase 15), keeping the sequential order and per-runner failure isolation. Wall-clock is unchanged from Phase 13 (one `asyncio.run` per runner replaced by one per invocation. No timing change measurable against fixtures).
 
 | ID | Group | Evidence | Verdict |
 | --- | --- | --- | --- |
@@ -461,7 +464,12 @@ Phase 13 (Phases 13 and 14 merged by owner decision): `run_cmd` is now `async de
 
 ### e. CLI error and exit conventions
 
-Counts per CLI module (`grep -c`): `vibe_heal/cli.py` `sys.exit(` 41, `typer.Exit` 0; `pr_review/cli.py` `sys.exit(` 6, `typer.Exit` 1, `_fail(` 3; `spec_prism_flow/cli.py` `sys.exit(` 0, `typer.Exit` 2, `_fail(` 10; `sisyphus/cli.py` `sys.exit(` 0, `typer.Exit` 6, `_fail(` 15.
+Counts per CLI module (`grep -c`):
+
+- `vibe_heal/cli.py`: `sys.exit(` 41, `typer.Exit` 0
+- `pr_review/cli.py`: `sys.exit(` 6, `typer.Exit` 1, `_fail(` 3
+- `spec_prism_flow/cli.py`: `sys.exit(` 0, `typer.Exit` 2, `_fail(` 10
+- `sisyphus/cli.py`: `sys.exit(` 0, `typer.Exit` 6, `_fail(` 15
 
 Proposed convention: `def _fail(message) -> NoReturn` printing `Error: <message>` to stderr and raising `typer.Exit(1)`, as in `spec_prism_flow/cli.py`. `sisyphus/cli.py` returns the exception for `raise _fail(...)` and keeps its text.
 
@@ -474,7 +482,14 @@ Proposed convention: `def _fail(message) -> NoReturn` printing `Error: <message>
 
 ### f. Test layout and helpers
 
-Layout: 151 files under `tests/`; `tests/pr_review`, `tests/sisyphus`, `tests/spec_prism_flow`, `tests/vibe_heal` mirror the packages; root files `test_ai_backend.py`, `test_subprocess_runner.py`, `test_repo_guard.py`, `test_git_utils.py`, `test_paths.py`, `test_package_data.py`, `test_pr_comments_script.py`, `test_ledger_modules.py`; `tests/contracts/`. `pytest` runs with `--import-mode=importlib` and `asyncio_mode = "auto"` (`pyproject.toml`), so same-basename files across tool directories collect (`test_layout_sample.py` in two directories).
+Layout:
+
+- 151 files under `tests/`.
+- `tests/pr_review`, `tests/sisyphus`, `tests/spec_prism_flow`, `tests/vibe_heal` mirror the packages.
+- Root files `test_ai_backend.py`, `test_subprocess_runner.py`, `test_repo_guard.py`, `test_git_utils.py`, `test_paths.py`, `test_package_data.py`, `test_pr_comments_script.py`, `test_ledger_modules.py`.
+- `tests/contracts/`.
+
+`pytest` runs with `--import-mode=importlib` and `asyncio_mode = "auto"` (`pyproject.toml`), so same-basename files across tool directories collect (`test_layout_sample.py` in two directories).
 
 | ID | Evidence | Verdict |
 | --- | --- | --- |
@@ -494,13 +509,13 @@ Layout: 151 files under `tests/`; `tests/pr_review`, `tests/sisyphus`, `tests/sp
 
 ### h. CI, gates and coverage
 
-State: `ruff` rules YTT, S, B, A, C4, T10, SIM, I, C90, E, W, F, PGH, UP, RUF, TRY with ignores E501, E731, `target-version = "py311"`, `line-length = 120`; per-file ignore `tests/*` = S101, S603; `ty` `python-version = "3.11"`. `.github/workflows/dotharness-main.yml` matrix 3.11, 3.12, 3.13, 3.14; coverage uploaded from 3.12 only.
+State: `ruff` rules YTT, S, B, A, C4, T10, SIM, I, C90, E, W, F, PGH, UP, RUF, TRY with ignores E501, E731, `target-version = "py311"`, `line-length = 120`. Per-file ignore `tests/*` = S101, S603. `ty` `python-version = "3.11"`. `.github/workflows/dotharness-main.yml` matrix 3.11, 3.12, 3.13, 3.14. Coverage uploaded from 3.12 only.
 
-Gates run on this tree: `uv run ruff check` all passed; `uv run ruff format --check` 355 files already formatted; `uv run ty check` all passed; `uv run deptry src` no issues; `uv lock --locked` resolved; `uv run python -m pytest` 3448 passed, 2 skipped (about 4 min 47 s).
+Gates run on this tree: `uv run ruff check` all passed. `uv run ruff format --check` 355 files already formatted. `uv run ty check` all passed. `uv run deptry src` no issues. `uv lock --locked` resolved. `uv run python -m pytest` 3448 passed, 2 skipped (about 4 min 47 s).
 
-Measured project-wide coverage (`pytest --cov --cov-config=pyproject.toml --cov-report=xml`, `branch = true`, source `dotharness`): lines 13,279 of 14,373 covered, branches 3,853 of 4,382, combined (coverage.py `TOTAL`) 91.35 %, line-rate 0.9239, branch-rate 0.8793. **Recommended `fail_under = 91`** in `[tool.coverage.report]` (integer below 91.35). The Phase 18 sibling re-measures in CI before applying; if the CI figure is below 91.0 it uses the integer below that figure, and never lowers it afterwards.
+Measured project-wide coverage (`pytest --cov --cov-config=pyproject.toml --cov-report=xml`, `branch = true`, source `dotharness`): lines 13,279 of 14,373 covered, branches 3,853 of 4,382, combined (coverage.py `TOTAL`) 91.35 %, line-rate 0.9239, branch-rate 0.8793. **Recommended `fail_under = 91`** in `[tool.coverage.report]` (integer below 91.35). The Phase 18 sibling re-measures in CI before applying. If the CI figure is below 91.0 it uses the integer below that figure, and never lowers it afterwards.
 
-Phase 18 re-measurement (after the async conversion, full `make test`, 3471 passed, 2 skipped): lines 13,317 of 14,392, branches 3,867 of 4,394, combined (`TOTAL`) 91.47 %. Applied `fail_under = 91` in `[tool.coverage.report]` (integer below 91.47). Enforcement checked with a temporary `fail_under = 92` (coverage failed as expected; not committed). CI deptry aligned to `deptry src` (the `.` scan also covered `tests/`; `src` scope is unchanged).
+Phase 18 re-measurement (after the async conversion, full `make test`, 3471 passed, 2 skipped): lines 13,317 of 14,392, branches 3,867 of 4,394, combined (`TOTAL`) 91.47 %. Applied `fail_under = 91` in `[tool.coverage.report]` (integer below 91.47). Enforcement checked with a temporary `fail_under = 92` (coverage failed as expected. Not committed). CI deptry aligned to `deptry src` (the `.` scan also covered `tests/`. The `src` scope is unchanged).
 
 | ID | Evidence | Verdict |
 | --- | --- | --- |
@@ -529,9 +544,9 @@ Phase 18 re-measurement (after the async conversion, full `make test`, 3471 pass
 
 ### k. Triage table and approval checkpoint (R2, D-1)
 
-Verdict is exactly `apply now`, `defer` or `no action (justified)`. PR cites the implementing plan phase; one concern per
+Verdict is exactly `apply now`, `defer` or `no action (justified)`. PR cites the implementing plan phase. One concern per
 PR, titles and bodies cite finding IDs, base branch `sisyphus/164-c86e8a65` (D-5, PR rules: `docs/contributing.md`). #80 and
-#82 are folded in as findings (D-4). The Sonar duplication figure (D-9) was not obtainable in this pass (no scanner access);
+#82 are folded in as findings (D-4). The Sonar duplication figure (D-9) was not obtainable in this pass (no scanner access).
 Sonar stays the duplicate tracker and no ledger status or column is added.
 
 | Finding | Verdict | Estimated PR |
@@ -601,12 +616,12 @@ Facts and leftovers only. Nothing here is resolved, deleted or fixed by I-6.
   `[tool.ty.src]` `exclude`), `.pre-commit-config.yaml` (`exclude: ^(tools|vendor)/`), `sonar-project.properties`
   (`sonar.exclusions`), `codecov.yml` (`sisyphus` flag path `tools/sisyphus/`) and the CI `deptry` command (F-DEP-4, F-DEP-2).
 - R7.2 Old workflows: `.github/workflows/main.yml`, `sisyphus-main.yml`, `spec-prism-flow-main.yml`, `docs.yml` (F-CI-3).
-- R7.3 `.orig` files: the only tracked `*.orig` is `tools/pr-review/docs/commands/auto-approve.md.orig`; none under `src/`.
+- R7.3 `.orig` files: the only tracked `*.orig` is `tools/pr-review/docs/commands/auto-approve.md.orig`. None under `src/`.
   Not migrated (NG5).
-- R7.4 Install and entry-point differences. Old tools: `dotharness-pr-review` with script `harness = "harness.cli:cli"`;
-  `sisyphus` with `sisyphus = "sisyphus.cli:main"`; `spec-prism-flow` with `spec-prism-flow = "spec_prism_flow.cli:cli"`
+- R7.4 Install and entry-point differences. Old tools: `dotharness-pr-review` with script `harness = "harness.cli:cli"`.
+  `sisyphus` with `sisyphus = "sisyphus.cli:main"`. `spec-prism-flow` with `spec-prism-flow = "spec_prism_flow.cli:cli"`
   (hyphenated command). dotharness: one distribution with `[project.scripts]` `vibe_heal`, `pr_review`, `spec_prism_flow`,
-  `sisyphus`, all `dotharness.cli:<name>` (underscored commands; `harness` and `spec-prism-flow` are not provided).
+  `sisyphus`, all `dotharness.cli:<name>` (underscored commands. `harness` and `spec-prism-flow` are not provided).
   `sisyphus` declares `requires-python = ">=3.11,<4.0"` against `>=3.11` elsewhere. Wheel install is covered by Phase 19.
 - R7.5 Deferred findings by ID: F-NAME-3, F-DEP-4, F-CLI-3, F-TEST-1, F-TEST-2, F-DOC-3, F-DOC-5, F-CI-3, and under D-3 and
   NG7 the security findings F-SEC-1 (#136) and F-SEC-2. Open defects #87-#92, #107-#117, #127, #136, #161 stay deferred (D-3).

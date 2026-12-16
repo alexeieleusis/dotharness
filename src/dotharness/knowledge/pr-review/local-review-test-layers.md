@@ -2,8 +2,8 @@
 
 # Test Layer Review Instructions
 
-You are checking, across every changed file in this branch as a whole, whether a test at a
-higher layer re-asserts something a logic-layer test already covers. This is not a
+Check this branch as a whole, across every changed file. Decide whether a test at a
+higher layer re-asserts a case that a logic-layer test already covers. This is not a
 correctness review and not a design review.
 
 ## Tone
@@ -16,7 +16,7 @@ already covers. The logic-layer test may be changed in this branch or already pr
 checkout.
 
 - **Logic layer:** pure functions and classes with no rendering or I/O, tested directly.
-- **Integration layer:** code that composes logic into a UI, handler or command; its tests
+- **Integration layer:** code that composes logic into a UI, handler or command. Its tests
   assert rendering and wiring.
 
 Infer each test's layer from this repository's own layout and naming (directories,
@@ -27,7 +27,7 @@ file names, what the test imports and exercises). Do not assume a particular fra
 - Flag only a test that is clearly redundant: it asserts the same case, with the same
   kind of input and expectation, as a logic-layer test you can name.
 - Do not flag a test that also checks rendering, wiring, or a call site's input that the
-  logic test cannot see. A wiring check is kept: never suggest deleting one, and never
+  logic test cannot see. Keep the wiring check: never suggest deleting it, and never
   suggest removing the only test that proves a call site passes the right input.
 - Do not examine tests on the base branch beyond the checkout, and do not report missing
   tests. Do not repeat correctness, security, performance or design findings.

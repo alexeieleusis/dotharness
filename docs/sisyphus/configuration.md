@@ -40,8 +40,8 @@ default is listed.
 | `code_host` | bool | absent (a code host is used) |
 
 `base_branch` is the PR base branch, also the branch the intake clone starts from. Precedence: `sisyphus run --base <branch>`,
-then `[project].base_branch`, then the repository default branch as the code host declares it, then `main` (the
-final fallback, used when the host cannot be read). A repository whose default branch is `main` and that sets
+then `[project].base_branch`, then the repository default branch as the code host declares it. The final fallback is
+`main`, used when the host cannot be read. A repository whose default branch is `main` and that sets
 no key behaves as before. A repository whose default is `develop` now gets `develop` with no configuration.
 
 Set the key explicitly when the host default may not be your integration branch. The hazard is a stale
@@ -49,7 +49,7 @@ legacy `main` that is still the host default while the team works on another bra
 target `main`. Set `base_branch` to the real branch. Also set it if you work on your own stacked branch (a branch whose PR targets
 another unmerged branch).
 
-The key is per tool. `pr_review` has `[repo].base_branch` and `vibe_heal` has `DOTHARNESS_BASE_BRANCH`; they are
+The key is per tool. `pr_review` has `[repo].base_branch` and `vibe_heal` has `DOTHARNESS_BASE_BRANCH`. The keys are
 not shared. For a repository that uses several tools, set the same short name (for example `develop`, not
 `origin/develop`) in each. A mismatch is not detected.
 
@@ -77,7 +77,7 @@ Declares the single tracker. Exactly one tracker is allowed.
 | `assignee` | string | none |
 | `pick_state` | string (linear, or the producer for `file`) | none |
 | `pick_label` | string, a label or tag (host, or the producer for `file`). For host Sisyphus reads it to pick and writes it: it removes the label or tag when the item settles | `sisyphus` when `kind = "host"` (or `"github"`), else none |
-| `remove_label_when_settled` | bool, removes the label or tag when the item settles (host only, needs `pick_label`; rejected for `linear`, ignored for `file`) | depends on the host: on for `kind = "host"` (or `"github"`) when the host can remove a label, off when it cannot, else none |
+| `remove_label_when_settled` | bool, removes the label or tag when the item settles (host only, needs `pick_label`. Rejected for `linear`, ignored for `file`) | depends on the host: on for `kind = "host"` (or `"github"`) when the host can remove a label, off when it cannot, else none |
 | `dir` | string (file only, required for `file`) | none |
 
 A `[source.linear]`, `[source.github]` or `[source.file]` table is rejected (as "two trackers" when `[source.work_item]` is
@@ -92,11 +92,11 @@ expands `~` in it. Sisyphus itself ignores `assignee`, `pick_state` and `pick_la
 For a host-backed kind, intake fetches the ticket through the code host and writes `<workspace_dir>/tickets/<enc>.md`
 before the agent runs. The brief is redrafted when the ticket changes (comments, body, labels, state). A fetch failure
 leaves the item retryable (no checkpoint, no fallback to agent-side retrieval). Comments need the code host's
-`Capability.DISCUSSION`; it is not checked at startup, and a code host without it fails the intake mid-run. `147` and
+`Capability.DISCUSSION`. It is not checked at startup, and a code host without it fails the intake mid-run. `147` and
 `#147` are the same item (canonical `#147`). `linear` stays agent-fetched through MCP. `dir` for `file` has no default
 and must not be `<workspace_dir>/tickets`: if the workspace later switches to a host-backed kind, the `_23147.md`
 stems would pass the file tracker's reference check and be listed. The code does not guard against this. The commands
-that take a reference are `intake`, `resume` and `abandon`; `run` takes none.
+that take a reference are `intake`, `resume` and `abandon`. `run` takes none.
 
 For `kind = "host"` (or its alias `"github"`), Sisyphus both reads and writes `pick_label`. With `remove_label_when_settled` on (the
 default when the host can remove a label), it removes the label from the issue when the item settles. The item settles when the finish trigger has opened the
@@ -115,7 +115,7 @@ attempted or reported. An explicit `true` there prints one startup warning and i
 | `options` | table | `{}` |
 
 `name` selects the code host. It must be a non-empty string. Without it, Sisyphus uses the reference host.
-`options` holds the settings of that host and is passed to it as given. `options` without `name` is a config error.
+`options` holds the settings of that host and is passed to the host as given. `options` without `name` is a config error.
 The loader checks only the types. It does not run `token_cmd`.
 
 `token_cmd` runs once at startup, with no shell. Its stdout is the token. The reference host passes the token to
@@ -132,13 +132,13 @@ declare one of them. The table shows what Sisyphus does at each call site.
 |---|---|---|---|
 | `pick_items` candidate listing and linked/open-PR check (`host` kind, or its alias `github`) | WorkItems | stop | design (DEC-22) |
 | Label removal (finish and `abandon`) | WorkItems | warn (digest note or one stderr line, never a stop) | design (DEC-22) |
-| `find_pr`, `open_pr` in the open-PR stage | ChangeRequests | stop (a host error is a C8 stop); with `[project] code_host = false` the stage is skipped and no host call is made | inferred |
+| `find_pr`, `open_pr` in the open-PR stage | ChangeRequests | stop (a host error is a C8 stop). With `[project] code_host = false` the stage is skipped and no host call is made | inferred |
 | `pr_state` in branch cleanup | ChangeRequests | degrade (a failed lookup keeps the branch with a note) | inferred |
 | `status --check-prs` state lookup | ChangeRequests | warn (one `warning:` line to stderr, item shown) | inferred |
 | default-branch lookup for intake | Repository | degrade (any failure returns `None`) | inferred |
 
 For the first row, Sisyphus checks the capability at startup. With `kind = "host"` (or `"github"`) and no `WorkItems` capability,
-the command stops before any host call with exit code 1 and this message, which names the spelling you wrote: `config error: [source.work_item] kind =
+the command stops before any host call with exit code 1. This message names the spelling you wrote: `config error: [source.work_item] kind =
 "host" needs a code host with the WorkItems capability, which the configured host does not declare`.
 
 #### Timeouts
@@ -155,7 +155,7 @@ This is a documented deviation from the design goal G1. A read timeout raises `C
 | `backend` | string, `claude`, `opencode` or `pi` | none (required whenever an agent phase runs) |
 | `phases` | table of phase entries, one `[agent.phases.<key>]` table per phase | none |
 
-`pi` runs `pi --print --no-session` (no permission system, so it can run any tool). The registered names are the single source of the accepted values; see "Adding a backend" in `docs/contributing.md`.
+`pi` runs `pi --print --no-session` (no permission system, so it can run any tool). The registered names are the single source of the accepted values. See "Adding a backend" in `docs/contributing.md`.
 
 #### `[agent.phases]`
 
@@ -260,12 +260,12 @@ Optional.
 | `enabled` | bool | `true` |
 | `pattern_set` | string | none |
 
-- `enabled = false` records the `refactor` stage as skipped. It shows as `stages_skipped` in the digest. It also
-  skips the health step (the closing `vibe_heal cleanup-pr` pass, see [Usage](usage.md#health-step)). There is no
+- `enabled = false` records the `refactor` stage as skipped. It shows as `stages_skipped` in the digest. Setting
+  `enabled = false` also skips the health step (the closing `vibe_heal cleanup-pr` pass, see [Usage](usage.md#health-step)). There is no
   separate key for it.
 - The health step runs only when vibe_heal is configured. vibe_heal needs SonarQube and `sonar-scanner`. A large
   repository may need a longer scanner timeout: set `SCANNER_TIMEOUT_SECONDS` in the env file (the
-  `.env.vibeheal.example` default is 300; Sisyphus does not check it).
+  `.env.vibeheal.example` default is 300. Sisyphus does not check it).
 - `pattern_set` names a directory under `knowledge/patterns/`. The packaged sets are `generic`, `fastapi` and
   `react`.
 - An unknown `pattern_set` name is a `ConfigError` at load time, and the message lists the valid names (the
@@ -280,7 +280,7 @@ Optional.
 ### `[build]`
 
 Optional. This table is not part of `.sisyphus.toml`. The gate reads it from `.spec-prism-flow.toml` (default
-`<repo_dir>/.spec-prism-flow.toml`; each item works on its own copy). Sisyphus does not validate it at load time.
+`<repo_dir>/.spec-prism-flow.toml`. Each item works on its own copy). Sisyphus does not validate it at load time.
 A malformed `build.commands` or `[[build.gate]]` entry is an error naming the file and key. It is raised the first time
 the gate plan is built — the refactor or prework stage, when that stage has commits — and the open-PR stage validates
 again before creating a PR.
@@ -291,7 +291,7 @@ again before creating a PR.
 | `gate` | array of tables (`[[build.gate]]`) | none |
 
 The gate plan runs in three places: the refactor stage (after each group's commits, and over the health step's
-commits), the prework stage (once, when the pre-work branch has commits) and the open-PR stage (at HEAD). It covers
+commits), the prework stage (once, when the pre-work branch has commits) and the open-PR stage (at HEAD). The gate plan covers
 the *touched package directories*. A touched package
 directory is the nearest ancestor of a changed file (starting at the file's own directory) that holds a package
 marker: `Makefile`, `pyproject.toml`, `package.json`, `Cargo.toml` or `go.mod`. A changed file with no marked
@@ -354,7 +354,7 @@ After:
 run = "make check"
 ```
 
-An entry without `packages` applies to every touched directory, so this reproduces the old behaviour one-to-one. Add
+An entry without `packages` applies to every touched directory, so an entry without `packages` reproduces the old behaviour one-to-one. Add
 `packages` to narrow an entry to some directories. Keep `build.commands` only for commands that belong at the root.
 
 There is no `[build.dirs]` table and no config key that chooses where `build.commands` runs.

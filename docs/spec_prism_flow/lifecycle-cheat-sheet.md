@@ -1,10 +1,11 @@
 # Lifecycle cheat sheet: idea → phase corpus
 
-`plan` turns a rough idea into an agent-sized phase corpus. The build side
-(`build run`, `build status`) is not migrated into `dotharness`. The corpus is built by
-sisyphus, or by a coding agent that follows `build-execution-prompt.md`. Everything below
-assumes a `.spec-prism-flow.toml` already exists for the target project. `plan.workspace_dir`
-and `plan.phase_dir` are required. See [requirements.md §10](requirements.md#10-tool-shape).
+`plan` builds an agent-sized phase corpus from a rough idea. The build side
+(`build run`, `build status`) is not migrated into `dotharness`. Either sisyphus or
+a coding agent that follows `build-execution-prompt.md` builds the corpus.
+Everything below assumes a `.spec-prism-flow.toml` already exists for the target
+project. `plan.workspace_dir` and `plan.phase_dir` are required.
+See [requirements.md §10](requirements.md#10-tool-shape).
 
 ## Step 0: Get a brief (before `plan init`)
 
@@ -16,7 +17,7 @@ Ask a coding agent to do these steps:
    [`requirements-doc-drafting-prompt.md`].
    Tell the agent to check the code. The brief must record what the code already implements,
    its shortcomings, and its constraints. The agent must resolve open questions from the
-   repository where it can. It must leave only the real questions for you.
+   repository wherever it can. It must leave only the real questions for you.
 3. Save the brief as `BRIEF.md` in the project's workspace directory.
 
 You answer the remaining open questions. The agent adds each answer to the brief as a
@@ -26,7 +27,7 @@ when you confirm that no open question blocks the requirements document.
 
 ## Drive this yourself
 
-You are the agent that drives `plan`, end to end. Do not read the commands below as a
+You drive `plan` end to end. Do not read the commands below as a
 manual checklist for a human to type. The human in the loop does three things:
 
 - Writes the brief.
@@ -41,13 +42,13 @@ Delegate each step to its own sub-agent. Do not run the whole pipeline in one co
 Spawn a sub-agent to draft `requirements.md`. `draft-phases` just needs to be run and
 its output reviewed. It writes the phase files itself from the leaf docs, so there is
 nothing to draft. Spawn a sub-agent to run `plan review` and fix what it flags. Each
-sub-agent reasons over one file only. It does not carry the whole plan's context forward
-from stage to stage.
+sub-agent reasons over one file only. It does not pass the whole plan's context from
+stage to stage.
 
 Use `plan-generation-prompt.md` (packaged at `src/dotharness/knowledge/spec-prism-flow/`)
 to run this without pre-filled parameters. Point a coding-agent session at that file
 directly. It resolves the project, its config, and its brief on its own. It asks the
-human only when it genuinely cannot.
+human only when it cannot.
 
 The build side is not part of `spec_prism_flow`. To implement the phase corpus, use
 `build-execution-prompt.md` (packaged at `src/dotharness/knowledge/spec-prism-flow/`). It
@@ -74,9 +75,9 @@ sub-agent its prompt file and the project's config or `BRIEF.md`.
   that changes a later phase. In both cases, the build sub-agent stops and returns to you. It
   does not guess. If it cannot tell whether a deviation affects a later phase, it asks. When
   you answer, it continues.
-  A deviation made only of tests for the phase's own behaviour does not stop the build. The
-  sub-agent records those tests in `Context for later phases`. The definition is in
-  `build-execution-prompt.md`.
+  A deviation that consists only of tests for the phase's own behavior does not stop the
+  build. The sub-agent records those tests in `Context for later phases`. The definition is
+  in `build-execution-prompt.md`.
 - **Done.** Each sub-agent reports when it finishes. The build report lists every commit,
   every deviation, and every question raised.
 
@@ -87,8 +88,8 @@ finish. Return to me when an open question arises."
 
 ### How the handoff actually works
 
-You can only delegate to a sub-agent once you know what each stage is actually waiting
-for. Every drafting step — `draft-overview`, `draft-requirements`, and
+You can only delegate to a sub-agent once you know what each stage is
+waiting for. Every drafting step — `draft-overview`, `draft-requirements`, and
 each tree node `decompose` visits — blocks on the same protocol
 (`spec_prism_flow/handoff.py`):
 
@@ -96,20 +97,20 @@ each tree node `decompose` visits — blocks on the same protocol
    nothing to the clipboard or the tmux paste buffer.
 2. It prints the exact expected output path, then blocks on
    `Agent finished writing output? [y/N]`.
-3. You must read that prompt, do the drafting, and write the file at the exact expected
-   path before you answer "y".
+3. You must read that prompt and do the drafting. Then write the file at the exact
+   expected path before you answer "y".
 
 If you answer "y" before the output file exists, the command does not just re-prompt. It
-raises `HandoffError: Expected output file not found` and stops the whole command
-outright. Watch for each `Prompt written to:` / `Expected output at:` pair. Read the
-prompt **file** at the path printed after `Prompt written to:`. Write the output file. Only then send "y" to the
-subprocess's stdin.
+raises `HandoffError: Expected output file not found` and stops the whole command.
+Watch for each `Prompt written to:` / `Expected output at:` pair. Read the prompt
+**file** at the path printed after `Prompt written to:`. Write the output file. Only
+then send "y" to the subprocess's stdin.
 
 `decompose` runs this protocol once per tree node, not once for the whole command. Each
 oversized node can cost two handoffs:
 
 - The natural split/leaf attempt.
-- A `{node}_forced` retry. It runs when the Leaf verdict comes back oversized (over 15 files or over 1500 words) and depth has not hit `--depth-cap` yet (default 4 — `DEFAULT_DEPTH_CAP` in `decompose.py`).
+- A `{node}_forced` retry. It runs when the Leaf verdict is oversized (over 15 files or over 1500 words) and depth has not hit `--depth-cap` yet (default 4 — `DEFAULT_DEPTH_CAP` in `decompose.py`).
 
 Undersized leaves are accepted, so a small project can end as a single phase. For any
 requirements doc that is not tiny, expect a couple dozen prompt/output round trips before
@@ -171,9 +172,9 @@ spec_prism_flow plan review
 ```
 
 `decompose` recursively splits `requirements.md` into a tree of chunks. It is an
-`unfoldr` corecursion: each branch stops independently once it is small enough to be
-one agent-sized leaf, or when a depth cap forces human review instead. `draft-phases`
-then turns each **leaf only** into a five-section phase file (`Scope`, `Requirements`,
+`unfoldr` corecursion. Each branch stops independently once it is small enough to be one
+agent-sized leaf, or when a depth cap forces human review instead. `draft-phases`
+then writes each **leaf only** as a five-section phase file (`Scope`, `Requirements`,
 `Acceptance criteria`, `Manual test checklist`, `Depends on`). It flags any leaf
 outside the sizing bands (~5–10 files, ~150k–200k token session budget) and never
 silently ships it. `plan review` is the exit gate. It checks:

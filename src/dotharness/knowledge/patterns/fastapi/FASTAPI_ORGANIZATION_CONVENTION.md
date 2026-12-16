@@ -1,6 +1,6 @@
 # FastAPI Organization Convention
 
-**The comprehensive FastAPI reference. Read the quick guides first. Come here for the "why".**
+**The full FastAPI reference. Read the quick guides first. Come here for the "why".**
 
 This is the FastAPI version of the [generic convention](../generic/CODE_ORGANIZATION_CONVENTION.md). The principles are identical. This document adds idioms, a role mapping, and gotchas.
 
@@ -237,7 +237,7 @@ The service types its parameters against the Protocol. Production passes the SQL
 - Expose **domain operations** (`add`, `get`, `list_for_customer`), not session handles, query builders or ORM objects.
 - **Translate** ORM rows to domain dataclasses (`_to_domain(row)`) and back (`_to_row(order)`) inside the adapter. ORM models never cross the boundary.
 - **Map external failures** to a few meaningful exceptions (`NotFound`, `Conflict`, `Unavailable`), e.g. `IntegrityError` -> `Conflict`.
-- **Who commits?** The unit of work owns the commit. The service calls it explicitly inside the request path. It maps `IntegrityError` -> `Conflict` ([Session and transaction scoping](#session-and-transaction-scoping)). Repositories `add`/`flush` only.
+- **Who commits?** The unit of work owns the commit. The service calls it explicitly inside the request path. The unit of work maps `IntegrityError` -> `Conflict` ([Session and transaction scoping](#session-and-transaction-scoping)). Repositories `add`/`flush` only.
 - Retries, timeouts, circuit breakers belong in gateways for remote APIs, configured via settings.
 
 ### Sync vs. async adapters
@@ -565,7 +565,7 @@ Run each test in a transaction rolled back at the end (session fixture with `beg
 
 - Repositories use the injected session and `add`/`flush`. **They do not commit**. A use-case that spans two repositories is one transaction by construction.
 - Do not share a session across requests, threads or background tasks. Background work builds its own session.
-- **Do not commit in the dependency's teardown.** Code after `yield` may run after the response has started (behavior varies by FastAPI version), so a commit failure there cannot change the status code and it bypasses the adapter's error mapping. The client could get a 2xx (or a bare 500) for data that was never persisted. Even if you make `add` flush so violations surface earlier, the final commit can still fail. Keep the explicit commit.
+- **Do not commit in the dependency's teardown.** Code after `yield` may run after the response has started (behavior varies by FastAPI version). A commit failure there cannot change the status code, and the failure bypasses the adapter's error mapping. The client could get a 2xx (or a bare 500) for data that was never persisted. Even if you make `add` flush so violations surface earlier, the final commit can still fail. Keep the explicit commit.
 - Mind lazy loading: with `AsyncSession`, touching an unloaded relationship outside the session raises. Load what you need inside the repository and translate to domain values before returning (this also fixes ORM leakage). Set `expire_on_commit=False` if returned objects are read after commit.
 
 ### ORM models leaking into responses
@@ -605,7 +605,7 @@ Typical cause: `models` <-> `schemas` <-> `services` <-> `routers` importing eac
 - **Router-level `Depends` run even if unused** by the handler. Use them for auth/cross-cutting only.
 - **`response_model` plus returning a Response** bypasses filtering.
 - **Sub-dependencies with `yield`**: exit order is reverse of setup. Don't rely on it for business logic.
-- **Module-level `app = FastAPI(...)` with side effects at import** (DB connections) breaks tests. Build in `lifespan`/providers.
+- **Module-level `app = FastAPI(...)` with side effects at import** (DB connections) breaks tests. Build them inside `lifespan`/providers instead.
 - **Settings**: use `pydantic-settings` in `core/config.py`, provided via a cached `get_settings` dependency (overridable). Don't read `os.environ` in domain/service.
 - **BackgroundTasks** run after the response, in the same process. Failures are not visible to the client. Use a real queue for anything that must not be lost.
 - **Naming a route function the same as a service function** shadows imports. Import the module (`from app.orders import service`) rather than names.

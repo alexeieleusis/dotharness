@@ -1,8 +1,8 @@
 # Component Organization Patterns - Quick References
 
-**Condensed guides for efficient day-to-day development.**
+**Condensed guides for day-to-day development.**
 
-These quick references extract the essential patterns from the comprehensive [Component Organization Convention](./COMPONENT_ORGANIZATION_CONVENTION.md) document.
+These quick references extract the main patterns from the [Component Organization Convention](./COMPONENT_ORGANIZATION_CONVENTION.md).
 
 ---
 
@@ -29,7 +29,7 @@ These quick references extract the essential patterns from the comprehensive [Co
 
 **What you'll learn:**
 
-- Differences between creating new vs migrating
+- Differences between creating a new component and migrating an existing one
 - Incremental refactoring steps
 - How to extract business logic from existing code
 - Common pitfalls and how to avoid them
@@ -61,7 +61,7 @@ These quick references extract the essential patterns from the comprehensive [Co
 3. **Main hook is boring** (just wiring)
 4. **Container is boring** (calls hook, renders presentation)
 5. **Domain tests are highest priority** (then hooks, then integration, then component/interaction/screenshot)
-6. **Storybook is optional** (skip if mocking is complex) and is used as a **manual verification/QA catalog** for components, not an automated test suite - automated interaction coverage lives in `.component.spec.tsx` files and pixel-level regression in `.screenshot.spec.tsx` files (see [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy))
+6. **Storybook is optional** (skip if mocking is complex). Use Storybook as a **manual verification/QA catalog** for components, not as an automated test suite. Automated interaction coverage lives in `.component.spec.tsx` files, and pixel-level regression coverage lives in `.screenshot.spec.tsx` files. See [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy).
 
 **Remember:** If you know these 6 principles, you can derive the rest.
 
@@ -108,7 +108,7 @@ Read [COMPONENT_ORGANIZATION_CONVENTION.md](./COMPONENT_ORGANIZATION_CONVENTION.
 - **Need detailed examples** - Multiple complete implementations
 - **Writing your own patterns** - Understanding the principles deeply
 
-**Context usage:** the quick references are each roughly 4-6x shorter than the full convention doc - start there for 90% of cases and only pull in the full doc when you need the "why," not just the "how."
+**Context usage:** each quick reference is roughly 4-6x shorter than the full convention document. Start with a quick reference for 90% of cases. Read the full document only when you need the "why," not just the "how."
 
 ---
 
@@ -118,8 +118,8 @@ These quick references are **derived from** the main convention document. When t
 
 1. Review changes in [COMPONENT_ORGANIZATION_CONVENTION.md](./COMPONENT_ORGANIZATION_CONVENTION.md)
 2. Update quick references if patterns change
-3. Keep quick references focused on "how" (actionable)
-4. Keep main doc focused on "why" (explanatory)
+3. Keep quick references focused on "how" (what to do)
+4. Keep the main document focused on "why" (the reasons behind the pattern)
 
 ---
 
@@ -131,4 +131,4 @@ These quick references are living documents. If you find:
 - Sections that are too verbose
 - Patterns that could be clearer
 
-Please update them! The goal is **maximum utility with minimum context usage**.
+Please update them! The goal is **useful quick references with low context usage**.

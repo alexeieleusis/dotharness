@@ -3,8 +3,8 @@
 `ci-fix` fixes CI overnight on your own open pull requests. For each PR you
 authored whose required checks have failed, it reproduces the failure locally.
 It makes the smallest fix. It then pushes the fix to the PR's own branch to
-make CI green. A PR with merge conflicts against its base is rebased onto
-the base branch instead (see [What it does](#what-it-does)).
+make CI green. If a PR has merge conflicts against its base, it rebases that
+PR onto the base branch instead (see [What it does](#what-it-does)).
 It is off until you set `[ci_fix].enabled = true`
 (`enabled = false` by default).
 
@@ -25,9 +25,9 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
 - `--verbose` — Enables DEBUG-level logging. Mirrors log output to stdout.
   Logs always go to `~/.local/share/dotharness/logs/ci-fix/<date>.log`.
 - `--dry-run` — Does every read and runs the failing-check commands locally.
-  Makes no commit and no push. Attempt counters are unchanged. For a PR with
-  merge conflicts it only logs that a rebase would run. It does not check out
-  or rebase, and writes no digest line for it.
+  Makes no commit and no push. It leaves the attempt counters unchanged. For
+  a PR with merge conflicts it only logs that a rebase would run. It does not
+  check out or rebase, and writes no digest line for it.
 - `--pr N` — Processes only PR number `N`. This is how Sisyphus calls it.
 
 When `[ci_fix].enabled` is `false` (the default), the command does nothing and
@@ -49,16 +49,16 @@ exits 0. It does not even take the lock.
 6. Fetches `origin` and checks out the PR branch with
    `git_fetch_and_checkout`, in a dedicated clone or worktree.
 7. Runs that command locally.
-8. Makes the smallest fix. The fixing agent is instructed by the fix prompt
-   file (see [The fix prompt](#the-fix-prompt)).
+8. Makes the smallest fix. The fix prompt file instructs the fixing agent
+   (see [The fix prompt](#the-fix-prompt)).
 9. Runs the command again.
 10. Pushes to the PR's own branch only if the command passes locally.
 11. Restores state with `git_restore`.
 
 A PR with merge conflicts against its base (CI failing or green) takes the
-rebase path instead of steps 3 to 10. A PR that is only behind its base, with
-no conflict, is not rebased. A PR whose mergeable state is unknown is not
-rebased either. It is retried on the next run.
+rebase path instead of steps 3 to 10. It does not rebase a PR that is only
+behind its base, with no conflict. It does not rebase a PR whose mergeable
+state is unknown either. It retries that PR on the next run.
 
 1. Checks the attempt cap. At the cap it records `cap-reached` before any
    checkout.
@@ -74,14 +74,14 @@ rebased either. It is retried on the next run.
    check as a fix. Then it reads the CI status:
     - CI failing: runs the failing step command on the rebased tree. It must
       exit 0.
-    - CI green, or only gate checks failing: runs no command. A clean rebase is
-      pushed as is. For gate-only it logs that the clean rebase has no step to
+    - CI green, or only gate checks failing: runs no command. It pushes a clean
+      rebase as is. For gate-only it logs that the clean rebase has no step to
       verify.
 6. Writes the recovery ref `refs/harness-recovery/<branch>-<sha12>` (the old
    head) and pushes with
    `git push --force-with-lease=<branch>:<pre-rebase-sha> origin <branch>`.
-   This push ends the PR for the run. A failing check that remains is fixed on
-   a later run.
+   This push ends the PR for the run. A later run fixes a failing check that
+   remains.
 7. Restores state with `git_restore`. It also aborts a rebase left in
    progress.
 
@@ -93,32 +93,34 @@ commands. The command comes from the workflow file each time.
 - At most `max_fix_attempts` counted agent runs per PR (default 3). A run
   counts when it changes the branch, or crashes or times out. A branch change
   is a new commit or any change to the working tree. It counts whether or not
-  the fix then passes or is pushed. A run that leaves HEAD and the working
-  tree exactly as it found them does not count. The count persists across runs
-  until ci-fix finds the PR's CI green. That resets the count, so a later
-  unrelated failure gets a full budget again. Dry runs never reset it.
+  the fix then passes or the command pushes it. A run that leaves HEAD and
+  the working tree exactly as it found them does not count. The count persists
+  across runs until ci-fix finds the PR's CI green. That resets the count, so
+  a later unrelated failure gets a full budget again. Dry runs never reset it.
 - A failure that does not reproduce locally, or that still fails once the cap
-  is reached, becomes a digest entry. Nothing more is pushed for it.
+  is reached, becomes a digest entry. The command pushes nothing more for
+  that failure.
 - A run of the rebase path that ran the backend counts as exactly one attempt
   in the same `max_fix_attempts` counter, however many commits stopped. A clean
-  rebase counts none. The cap is checked before the checkout and yields
+  rebase counts none. The command checks the cap before the checkout and yields
   `cap-reached`.
-- There is no limit on stopped commits or conflicted files. Each backend run is
-  bound only by the backend timeout.
-- The green-CI counter reset is skipped while the PR has merge conflicts.
+- There is no limit on stopped commits or conflicted files. Only the backend
+  timeout bounds each backend run.
+- The command skips the green-CI counter reset while the PR has merge
+  conflicts.
 - A rebase push ends the processing of that PR for the run. If CI was failing,
-  the command was verified on the rebased tree before the push.
+  ci-fix verified the command on the rebased tree before the push.
 - Pushes are plain `git push origin <branch>` to the PR's own branch. The only
   exception is the rebase path: `git push
-  --force-with-lease=<branch>:<pre-rebase-sha> origin <branch>`, after the
-  recovery ref `refs/harness-recovery/<branch>-<sha12>` is written. The
-  recovery ref is never deleted. ci-fix rebases only in-scope PRs onto
+  --force-with-lease=<branch>:<pre-rebase-sha> origin <branch>`, after ci-fix
+  writes the recovery ref `refs/harness-recovery/<branch>-<sha12>`. ci-fix
+  never deletes the recovery ref. ci-fix rebases only in-scope PRs onto
   `origin/<base>` and pushes no other ref.
 
 ## Config
 
 Settings live in the `[ci_fix]` section of `.harness.toml` (see
-[Configuration](../configuration.md)). Unknown keys are rejected.
+[Configuration](../configuration.md)). The command rejects unknown keys.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -133,9 +135,9 @@ Settings live in the `[ci_fix]` section of `.harness.toml` (see
 - It never approves or merges a PR.
 - It skips PRs not authored by the acting user, draft PRs and closed PRs.
 - It pushes a fix only after the command passes locally. It pushes a rebase
-  only after the rebased tree is vetted and, if CI is failing, the failing
-  step command passes locally. A green or gate-only PR gets a clean rebase
-  pushed with no command run. It pushes only to the PR's own branch.
+  only after it vets the rebased tree and, if CI is failing, the failing
+  step command passes locally. For a green or gate-only PR, it pushes a clean
+  rebase and runs no command. It pushes only to the PR's own branch.
 - The only force-push is
   `git push --force-with-lease=<branch>:<pre-rebase-sha> origin <branch>` on
   the rebase path, after the recovery ref exists. All other pushes are plain.
@@ -176,17 +178,18 @@ outcomes below have this content. A rebase digest with no failing check shows
 Two existing outcomes also appear on the rebase path with `check='-'`:
 `cap-reached` (detail `attempts=<n> max=<m>`) and `parse-failure` (detail
 `could not read the check status`, or `could not write the recovery ref`, in
-which case nothing is pushed). A failing check that has no runnable command on
-the rebased tree gives `parse-failure` with that check's name. `rebase-needed`
-here has `check='-'` and detail `push rejected, the branch moved on the remote`.
-The recovery ref is kept. A dry run writes no digest line.
+which case the command pushes nothing). A failing check that has no runnable
+command on the rebased tree gives `parse-failure` with that check's name.
+`rebase-needed` here has `check='-'` and detail `push rejected, the branch
+moved on the remote`. The command keeps the recovery ref. A dry run writes no
+digest line.
 
 The runner writes attempt counters and digest entries. This page only
 describes them.
 
 ## The fix prompt
 
-The fixing agent is instructed by `knowledge/pr-review/ci-fix-prompt.md`. The
+The file `knowledge/pr-review/ci-fix-prompt.md` instructs the fixing agent. The
 runner uses that file as-is. Edit the file to change how the agent works.
 
 ## Known limitation
@@ -205,9 +208,9 @@ it. It continues with the other PRs. At the end, it exits non-zero with the
 list of failures.
 
 A git failure while checking out a PR branch (for example a timeout) skips that
-PR and is logged at ERROR as `PR #N skipped: git failure: <first line of git's
-stderr>`. The working directory is then cleaned and probed with
+PR. The command logs it at ERROR as `PR #N skipped: git failure: <first line of
+git's stderr>`. It then cleans the working directory and probes it with
 `git status --porcelain`. If the cleanup succeeded and the tree is clean, the
-failure is identified and the command continues with the next PR. Otherwise the
+command identifies the failure and continues with the next PR. Otherwise the
 loop stops. Either way, a cycle that skipped a PR for a git failure never exits
 0, and the aggregate error lists the skipped PR numbers.

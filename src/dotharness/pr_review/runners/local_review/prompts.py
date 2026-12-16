@@ -194,7 +194,7 @@ def build_address_prompt(
         f"- review head sha (12 chars): {review_head_sha[:12]}",
         f"- file: {finding.file or '(none given)'}",
         f"- line: {finding.line}",
-        f"- resolution file (absolute path, write it in Step 4): {resolution_path}",
+        f"- resolution file (absolute path, write the resolution in Step 4): {resolution_path}",
         "",
         "Finding block:",
         "",

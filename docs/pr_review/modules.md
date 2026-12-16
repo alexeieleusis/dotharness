@@ -4,9 +4,9 @@
 
 ## Command modules
 
-Every command module reads and writes the code host through `dotharness.code_host` (`open_host` and the `CodeHost` interfaces). `runners/common.py` holds the shared readers and prompt builders on top of them. No runner builds a host CLI command itself. The remaining direct `git` calls go through `common.run_cmd`.
+Every command module reads and writes the code host through `dotharness.code_host` (`open_host` and the `CodeHost` interfaces). `runners/common.py` holds the shared readers and prompt builders on top of them. No runner builds a host CLI command itself. The remaining direct `git` calls use `common.run_cmd`.
 
-The `local-review` command lives in the package `dotharness.pr_review.runners.local_review`. See [`local-review`](commands/local-review.md) for how to use it. The package re-exports its public names, so `from dotharness.pr_review.runners.local_review import run` and the like keep working. Each name is defined in one submodule:
+The `local-review` command lives in the package `dotharness.pr_review.runners.local_review`. See [`local-review`](commands/local-review.md) for how to use it. The package re-exports its public names, so imports like `from dotharness.pr_review.runners.local_review import run` keep working. Each name is defined in one submodule:
 
 - `types`: `LocalReviewError`, `NothingToReviewError`, `RepoMutatedError` and `LocalReviewTarget`.
 - `git`: `check_preconditions` and the single git helper, built on `common.run_cmd`.
@@ -18,4 +18,4 @@ The `local-review` command lives in the package `dotharness.pr_review.runners.lo
 
 The `ci-fix` command lives in `dotharness.pr_review.runners.ci_fix`. See [`ci-fix`](commands/ci-fix.md) for how to use it. Public names: `run`, `CiFixError`, `DIGEST_PREFIX`, `get_attempts` and `find_step_command`.
 
-The `merge` command lives in `dotharness.pr_review.runners.merge`. See [`merge`](commands/merge.md) for how to use it. Public names: `run`, `MergeError`, `gate_record_path` and `read_gate_record`. The record it reads is written by `write_gate_record` in `dotharness.sisyphus.gaterecord`. The path functions (`build_gate_record_path`, `validate_repo_slug`, `fallback_repo_slug`) live in `dotharness.paths`, shared by the reader and the writer. See [Gate record](commands/merge.md#gate-record).
+The `merge` command lives in `dotharness.pr_review.runners.merge`. See [`merge`](commands/merge.md) for how to use it. Public names: `run`, `MergeError`, `gate_record_path` and `read_gate_record`. `write_gate_record` in `dotharness.sisyphus.gaterecord` writes the record that the merge command reads. The path functions (`build_gate_record_path`, `validate_repo_slug`, `fallback_repo_slug`) live in `dotharness.paths`. The reader and the writer share them. See [Gate record](commands/merge.md#gate-record).

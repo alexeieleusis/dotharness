@@ -21,8 +21,8 @@ sisyphus archive --config <file>
    quietly before doing anything else.
 3. Auto-resumes stopped items whose blocker is cleared (see "Stopped items and resume"), oldest stop first.
    Items still waiting for you never stop the loop. They are listed under "Needs you" as "Awaiting you".
-4. Picks as many new items as are left of `[limits].max_tickets_per_run` (default 1. Resumed and new
-   items share it) that the tracker offers and Sisyphus has not started (no run record):
+4. Picks as many new items as the tracker offers and Sisyphus has not started (no run record), up to the
+   amount left of `[limits].max_tickets_per_run` (default 1. Resumed and new items share it):
    - Linear: assigned to `assignee`, in `pick_state`, in Linear's priority order (urgent first, no priority
      last).
    - Host (`kind = "host"`, alias `github`): open, assigned to `assignee`, labeled `pick_label` (default `sisyphus`), oldest first. An issue
@@ -37,9 +37,8 @@ sisyphus archive --config <file>
      whose front matter is invalid (see "Ticket files and the producer") is skipped with a one-line note on
      stderr. Finished ticket files stay in place: they are skipped because the item has a run record, not
      because the file is removed.
-5. Runs each item through the orchestrator (intake, plan, prework, build, refactor (which ends with a `vibe_heal cleanup-pr` pass, see [Health step](#health-step)), push, open PR; with `[project] code_host = false` the open-PR stage is skipped, see [No code host](#no-code-host)) and
-   stops at the first checkpoint (C1..C8). Before starting each further item it checks `max_run_minutes`. Once
-   exceeded it starts nothing else and notes it under "Limits hit" (exit 0).
+5. Runs each item through the orchestrator (intake, plan, prework, build, refactor (which ends with a `vibe_heal cleanup-pr` pass, see [Health step](#health-step)), push, open PR) and
+   stops at the first checkpoint (C1..C8). With `[project] code_host = false` the open-PR stage is skipped (see [No code host](#no-code-host)). Before starting each further item it checks `max_run_minutes`. Once the limit is exceeded, the run starts nothing else and notes it under "Limits hit" (exit 0).
    An item is finished when its draft PR is open: "draft PR open, handed to the human". Nothing runs after
    that. Sisyphus always creates the PR as a draft. The human validates it and marks it ready. `review-prs`,
    `auto-approve` and `ci-fix` skip drafts, so pr-review waits until the draft is marked ready. If
@@ -60,7 +59,7 @@ and `origin/main` exists, the run stops at C8 and the message names those candid
 If the host default may be a stale legacy `main` while work happens on another branch, set
 `[project].base_branch` explicitly. `sisyphus resume` embeds the resolved base. The per-tool base keys
 (`[project].base_branch`, pr_review `[repo].base_branch`, vibe_heal `DOTHARNESS_BASE_BRANCH`) are separate: set the
-same short name in each tool you use on a repository; a mismatch is not detected.
+same short name in each tool you use on a repository. A mismatch is not detected.
 
 The CLI takes the clone lock once, at the start of `run` and `intake`, and releases it when the invocation ends
 (including on error). It calls the orchestrator with `lock_held=True`. The orchestrator does not lock again
@@ -101,7 +100,7 @@ The agent's working directory is the dedicated clone (see the safety rails), but
 sandbox. `claude --dangerously-skip-permissions` can read and write anywhere the invoking user can, and Sisyphus
 does not scrub the environment: the agent inherits the full environment of the `sisyphus` process, including
 `LINEAR_API_KEY` or `GH_TOKEN` if they are exported there. (A token produced by `token_cmd` is added only to the
-the code host CLI calls Sisyphus makes itself, not to the agent command.) Intake feeds ticket and issue text to the agent, so
+code host CLI calls Sisyphus makes itself, not to the agent command.) Intake feeds ticket and issue text to the agent, so
 a prompt injection in that text could try to exfiltrate those credentials or push elsewhere. Mitigate it by:
 
 - using a least-privilege token scoped to the one repository (and a Linear key limited to what is needed).
@@ -250,7 +249,7 @@ Before the rename, one JSON line with the question and the answer is appended to
 `<workspace_dir>/<item-encoded>.answers.jsonl`, which is archived with the item. Its fields are `item`,
 `checkpoint`, `stage`, `stage_status`, `leaf`, `questions`, `detail`, `stopped_at`, `answer`, `answered_at`. A
 crash between the write and the rename can duplicate a line (consumers may dedupe on `item` + `stopped_at` +
-`answer`; `answered_at` differs between the retry and the original), and readers must tolerate a truncated last line. C1 answers are not logged because they live in the
+`answer`. `answered_at` differs between the retry and the original), and readers must tolerate a truncated last line. C1 answers are not logged because they live in the
 brief.
 
 **Automatic or explicit.** Each `run` first resumes the stopped items that are cleared, with no agent call
@@ -271,7 +270,7 @@ continued or abandoned. A workspace holding only a parked item still writes a di
 | C2 | OPEN_QUESTIONS.md unresolved after draft-overview | write the answer file | automatic (answer file) | re-runs the plan stage with your answer, then build |
 | C3 | a leaf has an open question | write the answer file | automatic (answer file) | re-runs build with your answer. The build prompt continues from the stopped leaf. A refactor or prework stop at C3 or C4 uses the same answer-file flow |
 | C4 | a leaf deviation may change later leaves | write the answer file (accept or redirect) | automatic (answer file) | same as C3 |
-| C5 | retries exhausted or scope violation (in the build stage, an edit outside the declared Scope, test files and the leaf's prework allowed list, see [Per-leaf allowed list](#per-leaf-allowed-list); the detail names the declared and the prework-expanded scope), or intake changing the target repository. In the refactor stage: retries exhausted, a refactor gate failure, a scope violation (code edits outside the group's files without a listed reason), a `vibe_heal cleanup-pr` run that exits non-zero without making a commit, or `health gate failed` (the gate over the commits of the health step). The prework stage stops at C5 for the same reasons, and also when a `vibe_heal` command exits non-zero | decide: change the leaf or config, or fix the cause. For an intake stop, revert or remove the paths listed in the detail by hand and run `sisyphus resume REF --config F`. No `--reset-retries` is needed. To give the stage that stopped another budget, run `sisyphus resume REF --config F --reset-retries` | explicit | re-runs the stage. Build, refactor and prework each have their own retry budget, 3 each (`DEFAULT_MAX_RETRY_CYCLES`). Build uses `build:retry-cycles`, refactor uses `refactor:retry-cycles` (the health step shares it) and prework uses `prework:retry-cycles`. The budget of the stage that stopped is kept, so an exhausted budget stops again at C5 without a new agent run, unless you pass `--reset-retries` (below), which gives that stage a fresh budget of 3 (it does not skip the stage) |
+| C5 | retries exhausted or scope violation (in the build stage, an edit outside the declared Scope, test files and the leaf's prework allowed list, see [Per-leaf allowed list](#per-leaf-allowed-list). The detail names the declared and the prework-expanded scope), or intake changing the target repository. In the refactor stage: retries exhausted, a refactor gate failure, a scope violation (code edits outside the group's files without a listed reason), a `vibe_heal cleanup-pr` run that exits non-zero without making a commit, or `health gate failed` (the gate over the commits of the health step). The prework stage stops at C5 for the same reasons, and also when a `vibe_heal` command exits non-zero | decide: change the leaf or config, or fix the cause. For an intake stop, revert or remove the paths listed in the detail by hand and run `sisyphus resume REF --config F`. No `--reset-retries` is needed. To give the stage that stopped another budget, run `sisyphus resume REF --config F --reset-retries` | explicit | re-runs the stage. Build, refactor and prework each have their own retry budget, 3 each (`DEFAULT_MAX_RETRY_CYCLES`). Build uses `build:retry-cycles`, refactor uses `refactor:retry-cycles` (the health step shares it) and prework uses `prework:retry-cycles`. The budget of the stage that stopped is kept, so an exhausted budget stops again at C5 without a new agent run, unless you pass `--reset-retries` (below), which gives that stage a fresh budget of 3 (it does not skip the stage) |
 | C6 | a limit was hit | raise the limit in `.sisyphus.toml` (`max_run_minutes` needs nothing: the clock is per invocation) | explicit | leaf limit: re-counts the leaves, no re-plan. Time limit: continues at the next stage |
 | C7 | branch cannot be updated without rebase | no automatic way out: run `sisyphus abandon REF --config F` (the branch and any PR stay as they are for you to handle) | explicit | after you fixed the branch outside Sisyphus: re-runs the push stage on the same branch and PR |
 | C8 | a code host call (see "Failure text" below), Linear or git network call failed, or a dirty clone. In the prework stage: the push of the pre-work branch or the opening of its draft PR failed | fix access. For a dirty clone, clean it yourself | automatic retry after 30 minutes, 3 times, then explicit | retries the failed call in the same stage. A prework stage that stopped at C8 runs again from its start (see "Prework stage" below) |
@@ -310,7 +309,7 @@ It resets the counters of the stage recorded in the item's run record, nothing e
 
 `auto-retry` is the C8 automatic-resume count (stage independent). `branch-created` is not a retry counter (it
 records that Sisyphus made the branch, which the push guard relies on) and `plan:leaf-limit` is a marker that
-stops a C6 resume re-planning. Neither is ever reset. The table mirrors `resume.RESET_KEYS`: one row per recorded stage (intake, plan, push and open-pr share the first row; `base_branch` in the run record is not a counter and is never reset). If the recorded stage
+stops a C6 resume re-planning. Neither is ever reset. The table mirrors `resume.RESET_KEYS`: one row per recorded stage (intake, plan, push and open-pr share the first row. `base_branch` in the run record is not a counter and is never reset). If the recorded stage
 has no counter above zero (for example an item stopped at C1) the flag is still accepted: it records a reset with
 no keys ("no counters to reset") and continues.
 
@@ -322,7 +321,7 @@ previous value) and is shown by `sisyphus status` and under Deviations in the di
 
 The `prework` stage runs between `plan` and `build`. It cleans the existing source files the plan will modify, so
 those cleanups do not end up mixed into the feature PR. Turn it off with `[prework] enabled = false` (see
-[Configuration](configuration.md#prework)); the stage is then recorded as skipped.
+[Configuration](configuration.md#prework)). The stage is then recorded as skipped.
 
 What it does, in order:
 
@@ -336,7 +335,7 @@ What it does, in order:
 2. **Branch.** The stage cuts `<item-branch>-prework` from `origin/<resolved base>` (on a re-run it checks out the
    branch that exists).
 3. **Health pass.** For each file, one at a time, `vibe_heal dedupe <file>` then `vibe_heal fix <file>` (the tool must
-   be on `PATH`). When the detection found an env file, every call carries it with `--env-file`; with no detected
+   be on `PATH`). When the detection found an env file, every call carries it with `--env-file`. With no detected
    file the tool reads its own defaults (`.env.vibeheal` or `.env` in the repository root, then the process
    environment). A non-zero exit stops at C5 and counts one cycle of `prework:retry-cycles`. If vibe_heal is not
    configured the pass is skipped with the note `prework: vibe_heal not configured` and only the pattern pass runs.
@@ -366,13 +365,13 @@ phase list and the feature PR all use that branch as their base. The feature PR 
 branch and its body gains one line, `Stacked on the pre-work PR: <link>`. With no pre-work commits the base stays
 the resolved base (`--base`, then `[project].base_branch`, then the host default branch, then `main`) and the
 body has no such line. With no code host the pre-work branch is still pushed and still stored as the base, so the feature
-branch is stacked on it as above; there is no PR, so the body line does not exist.
+branch is stacked on it as above. There is no PR, so the body line does not exist.
 
 The push guard still protects the resolved base and the default branch, never the pre-work branch. A resume uses
 the stored effective base, not a freshly resolved one. When the `prework` stage runs again it clears the stored base
 first and works from the resolved base. Sisyphus does not retarget the feature PR after the pre-work PR is merged
 and does not store the pre-work PR number. The pre-work branch is not in the set of branches Sisyphus cleans up,
-abandons or archives; remove it by hand when the stack is done.
+abandons or archives. Remove it by hand when the stack is done.
 
 ### Per-leaf allowed list
 
@@ -388,7 +387,7 @@ When it is computed:
 - In the build stage, after the feature branch is prepared, and only when the stored base branch is the pre-work
   branch (the pre-work stage pushed commits). With no pre-work base nothing is computed and the prompt is the same as
   before.
-- From git on every run, including a resume at build; nothing is stored. The range is
+- From git on every run, including a resume at build. Nothing is stored. The range is
   `origin/<resolved base>..<item-branch>-prework`.
 - If the git call fails, its output cannot be read, or a Scope path is absolute or contains `..`, the build runs with
   no list (the declared `Scope` alone applies) and the digest records a note. This is not a stop. With no
@@ -397,13 +396,13 @@ When it is computed:
 Which files a leaf may also edit. A path that prework added, modified or renamed (not deleted, and still present on
 the pre-work branch) is on a leaf's list when any of these holds:
 
-- it matches an entry of the leaf's `Scope`;
+- it matches an entry of the leaf's `Scope`.
 - it derives from a path in the leaf's `Scope`, by rename, or by split (the path was added in a commit that also
-  modified an in-scope path);
+  modified an in-scope path).
 - it is a test file next to an allowed source path: in the same directory, or in a `tests` or `__tests__` sibling
   of it.
 
-A file that derives from several leaves is on the list of each. Only leaf `Scope` sections are read; phase files are
+A file that derives from several leaves is on the list of each. Only leaf `Scope` sections are read. Phase files are
 never modified. There is no configuration switch, and the prework stage, C5 and the retry bounds are unchanged.
 
 An edit outside the declared `Scope`, test files and the leaf's list is still a C5 stop. Its detail says the file
@@ -413,13 +412,13 @@ is outside both the declared scope and the prework-expanded scope and names both
 
 The detection reads files only and starts nothing. In order, vibe_heal counts as configured when any of these exists
 in the repository root, then in the directory of `.sisyphus.toml` (when the caller passes it as
-`OrchestratorOptions.config_dir`; the CLI does not pass it yet, so today only the repository root is searched):
+`OrchestratorOptions.config_dir`. The CLI does not pass it yet, so today only the repository root is searched):
 
 1. an env file: `.env.vibeheal`, `env.vibeheal`, then `.env.vibeheal.*` and `env.vibeheal.*` in sorted order
-   (`.example`, `.sample` and `.template` files are ignored), then `.env`;
+   (`.example`, `.sample` and `.template` files are ignored), then `.env`.
 2. an `env_file` value in a `[[repo.subdir]]` table of `.harness.toml`, `harness.toml`, `.pr_review.toml` or
    `pr_review.toml` (a relative value resolves against that file's directory and counts only when the target
-   exists; a malformed TOML file counts as no reference).
+   exists. A malformed TOML file counts as no reference).
 
 When none is found the stage notes `prework: vibe_heal not configured` and runs the pattern pass alone.
 
@@ -448,7 +447,7 @@ as usual, and the work item comes from Linear or ticket files.
   `no code host configured: pull request skipped`. The line appears once per item, even across a resume.
 - **Gate.** A failing gate is still recorded (`gate failed`) and the run still completes. No gate record file is
   written, because there is no PR number to key it by.
-- **Pre-work PR step.** The pre-work branch is pushed and stored as the base; no PR opens. A failing push still
+- **Pre-work PR step.** The pre-work branch is pushed and stored as the base. No PR opens. A failing push still
   stops at C8.
 - **Done entry.** The finished item is listed under Done as `<item>: no pull request (no code host)`. This is not the
   same entry as `<item>: local branch removed`. `sisyphus status` treats the item as finished, as for an item with a PR.
@@ -510,7 +509,7 @@ own, has no config key and no PR-body section, and it makes no push (the push st
   branch when the prework stage opened one). No other option is passed, so the defaults apply and the AI tool comes
   from the env file.
 - **Requirements.** vibe_heal needs a SonarQube server and `sonar-scanner`. On a large repository the scanner may
-  need a longer timeout: raise `SCANNER_TIMEOUT_SECONDS` in the env file (`.env.vibeheal.example` sets 300; Sisyphus
+  need a longer timeout: raise `SCANNER_TIMEOUT_SECONDS` in the env file (`.env.vibeheal.example` sets 300. Sisyphus
   does not check it).
 - **Clean tree.** `cleanup-pr` needs a clean working tree, so Sisyphus commits leftover edits (including untracked
   files) before the command, and again after it. Each such commit is noted as `health: committed leftover vibe_heal
@@ -539,10 +538,10 @@ message otherwise) and then:
 - removes the waiting state: the item is no longer "awaiting you", and is never auto-resumed. It is never re-picked either (any run record makes an item non-pickable).
 - for a host work item, removes the issue's pick label or tag after the abandoned stop record is written. This runs only
   when `pick_label` is set, `remove_label_when_settled` is on (the default when the host can remove a label) and `REF` has the form `#<number>`. Any
-  other ref form, `kind = "linear"` or `"file"`, the key off, or a host that cannot remove a label makes no call and prints nothing. If the removal fails, `abandon`
+  other ref form, `kind = "linear"` or `"file"`, `remove_label_when_settled` off, or a host that cannot remove a label makes no call and prints nothing. If the removal fails, `abandon`
   prints one stderr line, `<ref>: pick label '<label>' not removed: <ExcType>: <message>`, and still exits 0 (`<ExcType>` is the class name of a
   `CodeHostError` subclass, such as `CodeHostTimeoutError`): the
-  item stays abandoned. A label the issue does not carry is not an error; a label that does not exist in the
+  item stays abandoned. A label the issue does not carry is not an error. A label that does not exist in the
   repository is a configuration error you must fix, and shows up as that stderr line.
 - never touches the remote branch or any PR, never rewrites history or force-pushes. What happens to them is for
   you to decide by hand. The issue's pick label is the only thing on the remote that `abandon` changes.
@@ -601,15 +600,13 @@ exists.
 
 ## `sisyphus status`
 
-`sisyphus status [REF] --config F` is read-only (no lock, no agent). For each item (all items without REF) it
-prints stage, stage_status, checkpoint (`state: abandoned` plus `abandoned_at` and `re-enable` for an abandoned item), `awaiting` (`you` for a checkpoint, `error`, `none` otherwise (including an abandoned item and a parked record). `status` needs no network), for a parked record a line `  next: sisyphus resume REF --config F` after the `awaiting:` line, and for a stopped item the question, action, resume command and auto-resume rule (with whether it is
-cleared now) and every recorded `Retry reset:` line. When `<enc>.stopped.md` exists, `status` prints it (indented under `question:`) instead of the raw detail; without it the raw text shows as before. Output order is unchanged (file-name order), and `status` stays read-only: no lock, no agent. Without `--check-prs` it makes no network call and no PR lookup.
+`sisyphus status [REF] --config F` is read-only (no lock, no agent) and needs no network. For each item (all items without REF) it prints `stage`, `stage_status`, `checkpoint` and `awaiting`. For an abandoned item, `checkpoint` shows `state: abandoned` plus `abandoned_at` and `re-enable`. `awaiting` is `you` for a checkpoint, `error`, or `none` otherwise (including an abandoned item and a parked record). For a parked record it prints a line `  next: sisyphus resume REF --config F` after the `awaiting:` line. For a stopped item it prints the question, action, resume command and auto-resume rule (with whether it is cleared now), plus every recorded `Retry reset:` line. When `<enc>.stopped.md` exists, `status` prints it (indented under `question:`) instead of the raw detail. Without it the raw text shows as before. Output order is unchanged (file-name order). Without `--check-prs` it makes no network call and no PR lookup.
 
-By default `sisyphus status` hides settled items: abandoned items, and finished items (stage `open-pr` with `stage_status` `complete`, i.e. a draft PR is open and the item is handed to the human) that have no checkpoint and no non-abandoned stop record. A recorded gate failure does not keep an item visible: a finished item whose gate failed is hidden too, and its failure stays visible in the digest and the PR. Records with the legacy stage `ci-fix` (no longer a stage since #129, but still loaded from old run records), `stage_status` `complete`, no checkpoint and no non-abandoned stop record are hidden too. These are never hidden by default: any item with a checkpoint set (`awaiting: you`) or a non-abandoned stop record (`awaiting: error`), and any item with `stage_status: in_progress`, no checkpoint and no stop record, because it may be running now or be a hard crash. `in_progress` is a per-stage status, not an item state: a stage stopped at a checkpoint or on a runner error stays `in_progress`.
+By default `sisyphus status` hides settled items: abandoned items, and finished items (stage `open-pr` with `stage_status` `complete`, i.e. a draft PR is open and the item is handed to the human) that have no checkpoint and no non-abandoned stop record. A recorded gate failure does not keep an item visible: a finished item whose gate failed is hidden too, and its failure stays visible in the digest and the PR. Records with the legacy stage `ci-fix` (no longer a stage since #129, but still loaded from old run records) are hidden too when they have `stage_status` `complete`, no checkpoint and no non-abandoned stop record. The following are never hidden by default: any item with a checkpoint set (`awaiting: you`) or a non-abandoned stop record (`awaiting: error`), and any item with `stage_status: in_progress`, no checkpoint and no stop record, because it may be running now or be a hard crash. `in_progress` is a per-stage status, not an item state: a stage stopped at a checkpoint or on a runner error stays `in_progress`.
 
 `--all` is a boolean flag that shows every item. The output is identical to the previous behavior. An explicit REF always prints that item, even if settled, without `--all`. An unknown REF exits 1 with `no run record for <ref>`.
 
-`--check-prs` is an opt-in flag (off by default; there is no config-file setting). It queries the code host for each record that would otherwise be shown and has a recorded PR number (`retries["pr-number"]`), asking the code host for the PR state once per record (10 second limit), one after another. An item whose PR is `MERGED` or `CLOSED` is hidden, even with a checkpoint or stop record and whatever its stage, and counts in the hidden total N. Items that may need you keep showing: an open PR, a checkpoint with an open or unknown PR, and an `in_progress` item with no checkpoint and no stop record (never looked up). If a lookup fails (offline, host CLI missing, PR deleted, timeout), the item is shown, one `warning:` line goes to stderr and the exit code stays 0. The line reads `warning: cannot check PR #<n> for <item>: <host error text>`. `--all` and an explicit REF skip the lookup. `status` never writes run records or sidecars.
+`--check-prs` is an opt-in flag (off by default. There is no config-file setting). It queries the code host for each record that would otherwise be shown and has a recorded PR number (`retries["pr-number"]`), asking the code host for the PR state once per record (10 second limit), one after another. An item whose PR is `MERGED` or `CLOSED` is hidden, even with a checkpoint or stop record and whatever its stage, and counts in the hidden total N. Items that may need you keep showing: an open PR, a checkpoint with an open or unknown PR, and an `in_progress` item with no checkpoint and no stop record (never looked up). If a lookup fails (offline, host CLI missing, PR deleted, timeout), the item is shown, one `warning:` line goes to stderr and the exit code stays 0. The line reads `warning: cannot check PR #<n> for <item>: <host error text>`. `--all` and an explicit REF skip the lookup. `status` never writes run records or sidecars.
 
 Without `--check-prs`, an item stopped at a checkpoint (for example C5) stays visible even when its PR is already merged. Run `sisyphus abandon <ref>` to hide it, or use `sisyphus status --check-prs`.
 
@@ -637,8 +634,7 @@ cron mailer stays quiet.
 */30 * * * * cd /path/to/dedicated/clone && /usr/local/bin/sisyphus run --config /path/to/.sisyphus.toml --base main >> "$HOME/.local/state/sisyphus.log" 2>&1
 ```
 
-Cron has a minimal `PATH`. Use absolute paths, or set `PATH` (so the code host CLI (`gh` for the reference host), `git`, `claude` are found) at the top of
-the crontab.
+Cron has a minimal `PATH`. Use absolute paths, or set `PATH` at the top of the crontab so the code host CLI (`gh` for the reference host), `git` and `claude` are found.
 
 ### launchd
 

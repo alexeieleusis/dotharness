@@ -9,7 +9,7 @@ requirement-traceability review. An
 optional fifth PR-level pass — the regret review — runs on top of these when
 `[regret_review].enabled` is `true` (off by default). It re-checks old, ignored
 review comments on the PRs this command covers (see [State and idempotency](#state-and-idempotency)).
-A PR-level convention/reuse pass also runs by default (see below); set
+A PR-level convention/reuse pass also runs by default (see below). Set
 `[convention_docs].enabled = false` to turn it off.
 Run it whenever you want the bot/user account to handle pending review
 requests instead of scanning every open PR. Scanning every open PR is what
@@ -40,8 +40,8 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
    commands share this lock (see [Shared behavior](index.md#shared-behavior)).
    If another instance holds it — this runner or any of the other four — the
    runner exits immediately with an error instead of blocking.
-2. The runner fetches the host token (via `harness.host_token_cmd`; when it
-   is absent the reference host runs its default token command). It builds a subprocess environment (`PATH`
+2. The runner fetches the host token (via `harness.host_token_cmd`. When it
+   is absent, the reference host runs its default token command). It builds a subprocess environment (`PATH`
    prepends + `harness.env` + `GITHUB_TOKEN`). It then finds the current host
    user's login through the code host's session.
 3. The runner builds the list of PRs to process:
@@ -62,7 +62,7 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
    `[regret_review].enabled` is `true` and the regret pass actually runs for a
    PR (see below). It likewise reads `.../review-conventions.md` only when
    `[convention_docs].enabled` is `true` and a convention doc is found for the
-   PR. If configured, it also loads the optional
+   PR. If it is configured, the runner also loads the optional
    `harness.review_knowledge_file`. It constructs a `Backend` for
    `harness.backend` (`opencode`, `claude` or `pi`).
 5. The runner records the repo's current commit (`git checkout --detach HEAD`)
@@ -113,8 +113,8 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
     - **Design pass:** Before invoking the backend, the runner checks GitHub
       directly for an existing `<!-- dotharness-review-design -->`-marked comment on
       the PR. This marker is the *only* idempotency signal for this pass,
-      since this runner has no persisted state. If found, the pass is a noop:
-      no backend call, and it counts as already succeeded. Otherwise, the
+      since this runner has no persisted state. If the runner finds one, the
+      pass is a noop: no backend call, and it counts as already succeeded. Otherwise, the
       runner builds a PR-wide prompt from `review-design.md` (every changed
       file's diff, concatenated — not just the files touched this run) and
       invokes the backend once. Per `review-design.md` this posts inline
@@ -140,7 +140,7 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       GitHub directly for an existing
       `<!-- dotharness-review-traceability -->`-marked comment on the PR. This
       marker is this runner's only idempotency signal for this pass too. If
-      found, the pass is a noop. Otherwise, the runner resolves the PR's
+      the runner finds one, the pass is a noop. Otherwise, the runner resolves the PR's
       linked ticket(s). It primarily uses `closingIssuesReferences`
       (GitHub's own closing-keyword linking) and reads each entry through the code host's
       work-item read. If that finds nothing,
@@ -184,16 +184,16 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       default), the runner runs a PR-level convention/reuse pass after the
       others. Before invoking the backend, it checks GitHub directly for an
       existing `<!-- dotharness-review-conventions -->`-marked comment. This marker
-      is the pass's *only* idempotency signal: nothing is persisted. If found, the
-      pass is a noop. Otherwise the runner reads the repository's convention
+      is the pass's *only* idempotency signal: nothing is persisted. If the
+      runner finds one, the pass is a noop. Otherwise the runner reads the repository's convention
       docs from the PR's **base branch** (never the PR head or the working tree),
       fits them to `[convention_docs].max_chars`, and invokes the backend once with
       the `review-conventions.md` prompt (every changed file's diff plus the docs).
       Per that prompt the backend posts inline findings and one PR-level comment
       carrying the marker, and the runner re-verifies the marker afterwards. When
       **no convention doc is found**, the pass makes no backend call and posts no
-      marker comment, and it counts as complete, so the PR is not reprocessed every
-      cycle on its account. A failure in this pass never stops the other passes,
+      marker comment, and it counts as complete, so the PR is not reprocessed
+      every cycle because of it. A failure in this pass never stops the other passes,
       and a failure in another pass does not stop this one. `review-prs` and
       `focused-review` do not run it.
     - The runner never removes the current user as a requested reviewer, even
@@ -206,14 +206,14 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       (for example `review-prs`'s vibe_heal post), the PR would otherwise
       leave `user-review-requested:@me` before the user intentionally
       submitted a review. So the whole per-PR block re-adds the reviewer
-      afterward if they held that status going in. This is the same
+      afterward if they already held that status. This is the same
       `preserve_reviewer_request` guard `review-prs`, `focused-review`, and
       `address-comments` use (see [Shared behavior](index.md#shared-behavior)).
     - Any other exception while processing a PR is caught and logged. The
       runner proceeds to the next PR rather than aborting the whole run.
     - A git failure (timeout or non-zero exit) while checking out or reading a PR
       triggers a cleanup of the working directory (`git checkout -f` of the recorded
-      commit, then `git clean -fd`; ignored files are kept). If the cleanup succeeded
+      commit, then `git clean -fd`. Ignored files are kept). If the cleanup succeeded
       and `git status --porcelain` is then clean, the failure is "identified": the
       runner logs `PR #N skipped: git failure: <first line of git's stderr>` at ERROR,
       skips that PR, and continues with the next one. Otherwise (cleanup failed, tree
@@ -232,7 +232,7 @@ Only these `.harness.toml` fields affect this runner (full schema in
 |---|---|
 | `harness.backend` | Which AI backend (`opencode`/`claude`/`pi`) runs the reviews |
 | `harness.backend_timeout_seconds` | Per-invocation timeout for each backend call (per file, for the summary, and for the design/traceability passes when they have not already succeeded) |
-| `harness.host_token_cmd` | Command used to fetch the `GITHUB_TOKEN` passed to host calls and the backend. `gh_token_cmd` was removed; a config that still has it fails to load |
+| `harness.host_token_cmd` | Command used to fetch the `GITHUB_TOKEN` passed to host calls and the backend. `gh_token_cmd` was removed. A config that still has it fails to load |
 | `harness.knowledge_dir` | Where `pr-review/review-file.md`, `pr-review/review-summary.md`, `pr-review/review-design.md`, `pr-review/review-traceability.md`, and — only when `[test_layer_review].enabled` is `true` — `pr-review/review-test-layers.md`, and — only when `[regret_review].enabled` is `true` — `pr-review/review-regret.md`, and — only when `[convention_docs].enabled` is `true` and a convention doc is found — `pr-review/review-conventions.md` prompt templates live |
 | `harness.path_prepend` | Extra `PATH` entries for subprocesses (git/gh/backend) |
 | `harness.env` | Extra environment variables merged into the subprocess/backend env |
@@ -292,7 +292,7 @@ duplicate work using live signals read from GitHub on every run:
 6. When `[convention_docs].enabled` is `true` (the default), it skips the
    convention pass, independently of (1)-(5), if the current user already
    posted a comment containing `<!-- dotharness-review-conventions -->`. This
-   marker is the pass's *only* idempotency signal; nothing is added to
+   marker is the pass's *only* idempotency signal. Nothing is added to
    `state.py` for it. When the base branch has no convention doc, the runner posts
    no marker and treats the pass as complete, so it does not keep the PR queued.
 7. It never removes itself as a requested reviewer, even once every part
@@ -301,8 +301,8 @@ duplicate work using live signals read from GitHub on every run:
    review) is what actually clears the request. If a pass submits a formal
    review as a side effect, or races a concurrent runner that does (for
    example `review-prs`'s vibe_heal post), the whole per-PR block re-adds
-   the reviewer afterward. It does this only if they held that status
-   going in. This is the same
+   the reviewer afterward. It does this only if they already held that
+   status. This is the same
    `preserve_reviewer_request` guard `review-prs`, `focused-review`, and
    `address-comments` use.
 

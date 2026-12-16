@@ -2,8 +2,8 @@
 
 `auto-approve` is the only command that can conclude a review. For
 pull requests where the current `gh` account has a review request, it
-marks small files as viewed and approves small PRs, but only after the PR
-author has answered the reviewer's comments. It is off until you set
+marks small files as viewed and approves small PRs. It does this only after
+the PR author has answered the reviewer's comments. It is off until you set
 `[auto_approve].enabled = true`.
 
 Every other command only posts findings and leaves the decision to a human.
@@ -69,7 +69,7 @@ Before approving, on the PR's current head commit, the command requires:
 - CI is green. It uses the required checks of the PR's base branch when it has them. It reads nothing else. A stacked PR's base is another open PR's
   branch, which has no required checks. For such a PR, the command walks up the stack. It finds the open PR whose head branch is the base, matched by branch name only and with no forks. It then uses that PR's base, and so on, until the base is the default branch or no open PR has it as head. It judges only the checks required at that stack root, so a failing check that is not required does not block this PR. A required name with no run on the PR does not pass. If
   the root has no required checks, or there is no stack, all checks are used.
-  The walk stops at 10 levels. A deeper stack, two open PRs with the same head branch, a failed or unreadable lookup, or pending required checks on the root count as unreadable, and nothing is approved. Only the latest run of each check counts: runs are matched by
+  The walk stops at 10 levels. A deeper stack, two open PRs with the same head branch, a failed or unreadable lookup, or pending required checks on the root count as unreadable. In that case, nothing is approved. Only the latest run of each check counts. Runs are matched by
   workflow and check name, and the one with the latest completion time (or
   start time when it has not completed) decides. A failed run followed by a
   passing rerun does not block. A pending, failing or not-yet-completed latest
@@ -79,34 +79,35 @@ Before approving, on the PR's current head commit, the command requires:
   registered yet and the PR is skipped);
 - the account has not already approved the PR.
 
-If any condition does not hold, no approval is posted and the PR is checked
-again on the next run. If a condition cannot be read (for example a `gh`
+If any condition does not hold, the command posts no approval and checks
+the PR again on the next run. If a condition cannot be read (for example a `gh`
 failure), it is not a pass: nothing is written for that PR this run.
 
 ## The approval
 
-The approval is posted with an empty body, pinned to the head commit that was
-checked. If the head moved while the command ran, the approval is skipped.
-The command does not re-add the reviewer afterwards, so the review request may
-clear. It does nothing after approving: later pushes are ignored, and a new
+The command posts the approval with an empty body, pinned to the head commit that
+was checked. If the head moved while the command ran, the command skips the
+approval. The command does not re-add the reviewer afterwards, so the review request may
+clear. It does nothing after approving: it ignores later pushes, and a new
 approval after more commits is manual.
 
 ## State and idempotency
 
 The command is stateless. It reads GitHub on every run and keeps no state
-file. Files already marked viewed are skipped, and a PR that the account has already approved is skipped, so re-running is safe.
+file. It skips files already marked viewed and PRs the account has already
+approved, so re-running is safe.
 
 ## Errors
 
-The command logs a `gh` failure (a read of the PR list, the timing gate, the safety checks or the viewed states, or a failed approval or mark-viewed write) as an error, with `gh`'s stderr for the approval. It does not fail the run. A failed read means no writes for that PR. Every PR is checked again on the next run.
+The command logs a `gh` failure (a read of the PR list, the timing rule, the safety checks or the viewed states, or a failed approval or mark-viewed write) as an error, with `gh`'s stderr for the approval. It does not fail the run. A failed read means no writes for that PR. The command checks every PR again on the next run.
 
 If a git error or an unexpected exception occurs, the command logs it and
 keeps going with the other PRs. A git failure while checking out a PR (for
 example a timeout) skips that PR and is logged at ERROR as
-`PR #N skipped: git failure: <first line of git's stderr>`. The working
-directory is then cleaned and probed with `git status --porcelain`. If the
-cleanup succeeded and the tree is clean, the failure is identified and the
-command continues with the next PR. Otherwise the loop stops. Either way, a
+`PR #N skipped: git failure: <first line of git's stderr>`. The command then
+cleans the working directory and probes it with `git status --porcelain`. If
+the cleanup succeeded and the tree is clean, the command identifies the
+failure and continues with the next PR. Otherwise the loop stops. Either way, a
 cycle that skipped a PR for a git failure never exits 0: it exits non-zero at
 the end, and the aggregate error lists the skipped PR numbers. In
 `pr_review run all` this makes `all` exit non-zero.

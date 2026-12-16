@@ -162,7 +162,7 @@ function create(ctx):
     return Success(result)
 ```
 
-If an action contains branching that encodes a business rule, move that branch to the domain.
+If an action contains a branch that encodes a business rule, move it to the domain.
 
 ---
 

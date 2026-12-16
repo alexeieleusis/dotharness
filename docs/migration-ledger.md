@@ -1,6 +1,6 @@
 # Migration ledger
 
-Frozen at I-6: this ledger is a historical migration record; SonarQube is the duplicate tracker.
+Frozen at I-6: this ledger is a historical migration record. SonarQube is the duplicate tracker.
 
 This ledger tracks every module of the four tools that are consolidated into the
 `dotharness` project (issues I-2 to I-8 of #163). There is one row per module.
@@ -97,9 +97,9 @@ Tests are not ledger modules and have no row. This section records what happened
 pr-review tests in I-3 (#165).
 
 Counts, recounted at the baseline `cb0efc1` (`git ls-tree`, not taken from the ticket):
-`tools/pr-review/tests` has 34 `test_*.py` files (7 at the top level: `test_backend`,
-`test_cli`, `test_config`, `test_lock`, `test_repo_guard`, `test_scheduler`, `test_state`; 27 under
-`runners/`), plus `__init__.py` and `runners/__init__.py`, plus `conftest.py`. The migrated tree
+`tools/pr-review/tests` has 34 `test_*.py` files: 7 at the top level (`test_backend`,
+`test_cli`, `test_config`, `test_lock`, `test_repo_guard`, `test_scheduler`, `test_state`) and 27 under
+`runners/`. It also has `__init__.py`, `runners/__init__.py`, and `conftest.py`. The migrated tree
 `tests/pr_review` has 35 `test_*.py` files: 34, minus `test_repo_guard.py` (moved, see below), plus
 `test_layout_sample.py` (I-1) and the new `runners/test_local_review_head_sha.py`.
 

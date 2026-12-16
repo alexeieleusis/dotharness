@@ -30,8 +30,8 @@ Errors (unknown strategy or provider, missing root, not a git repository) print 
 
 - `default`: one unit per source file (`.py`, `.ts`, `.tsx`, `.js`, `.jsx`).
 - `react-component`: an anchor `<slug>.tsx` plus the sibling `use-<slug>*.ts` and `<slug>-domain.ts` files in the same
-  directory. Siblings go to the longest matching slug first. Test, story and `__tests__` files are not units;
-  `__tests__` files named after a unit count toward its churn.
+  directory. Siblings go to the longest matching slug first. Test, story and `__tests__` files are not units.
+  An `__tests__` file named after a unit counts toward its churn.
 
 ## Scoring
 
@@ -40,10 +40,10 @@ churnScore = log2(commits + 1) + 1.5 * fixCommits
 finalScore = smellScore * (1 + churnScore)
 ```
 
-A fix commit has a subject matching `\b(fix|bug)\b`, case-insensitive. Merge commits are ignored and rename
-detection is off, so a rename counts as a delete plus an add. Only units with `smellScore > 0` are ranked, sorted
-by `finalScore` descending then unit key ascending. Unless `--all` is given, a unit qualifies when you made at least
-`--min-commits` of its commits or at least `--ownership` of them.
+A fix commit has a subject matching `\b(fix|bug)\b`, case-insensitive. The command ignores merge commits.
+Rename detection is off, so a rename counts as a delete plus an add. The command ranks only units with
+`smellScore > 0`. It sorts them by `finalScore` descending, then by unit key ascending. Unless you pass `--all`,
+a unit qualifies when you made at least `--min-commits` of its commits or at least `--ownership` of them.
 
 ## The `react-hooks` provider
 
@@ -64,12 +64,11 @@ The patterns behind these checks live in `src/dotharness/knowledge/patterns/reac
 
 `--json <path>` writes an object with a top-level `schema_version` (currently `1`) and a ranked `units` list.
 Each unit has `key`, `dir`, `slug`, `loc`, `smells`, `smellScore`, `commitsAll`, `commitsMine`, `fixCommits`,
-`churnScore` and `finalScore`. Per-file contents are not included. The additive fields `ownership`, `blast_radius`
+`churnScore` and `finalScore`. The output does not include per-file contents. The additive fields `ownership`, `blast_radius`
 and `rubber_stamp` appear only when a provider reports them.
 
 ## Parity with the TypeScript script
 
-`tests/code_health/test_golden.py` runs the command on a fixture repo and compares the unit fields above with the
-output the original `refactor-hotspots.ts` recorded for the same repo
-(`tests/data/code_health/expected.json`, recorded by `tests/data/code_health/build_fixture.py`). The fixture has no
-renames, no score ties and no `tests/` directories.
+`tests/code_health/test_golden.py` runs the command on a fixture repo. It compares the unit fields above with the
+output the original `refactor-hotspots.ts` recorded for the same repo. That output is `tests/data/code_health/expected.json`,
+recorded by `tests/data/code_health/build_fixture.py`. The fixture has no renames, no score ties and no `tests/` directories.

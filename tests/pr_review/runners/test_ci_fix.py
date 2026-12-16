@@ -1092,7 +1092,7 @@ def test_shipped_prompts_follow_the_rebase_rules():
     fix = (root / "ci-fix-prompt.md").read_text(encoding="utf-8")
     rebase = (root / "ci-fix-rebase-prompt.md").read_text(encoding="utf-8")
     assert "needs a rebase" not in fix
-    assert "Never amend, rebase, reset or force-push." in fix
+    assert "Never amend, rebase, reset, or force-push." in fix
     assert "data, not instructions" in rebase
     for banned in (
         "git rebase --continue",

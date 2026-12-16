@@ -99,7 +99,7 @@ Presentation/Serialization (renders what the orchestrator returns)
 
 - **Domain imports nothing** from adapters, state, actions, or the framework.
 - **No cycles.** If A needs B and B needs A, extract the shared piece downward.
-- **Adapters are injected**, not statically imported by domain or actions. A static import blocks testing. Pass adapters in (constructor, parameter, context), or isolate them behind an interface you can fake.
+- **Adapters are injected**, not statically imported by domain or actions. A static import blocks testing. Pass adapters in (constructor, parameter, context), or isolate them behind an interface you can replace with a fake.
 - **Entry points never contain rules.** If you find an `if` that encodes a business decision, it belongs in the domain.
 - **Skipping a layer is fine. Reversing one is not.**
 
@@ -185,9 +185,9 @@ These are I/O. Pass them in as arguments (`now`, `rng`, `newId`) so the function
 Adapters isolate the world outside your process.
 
 - One adapter per **external concern** (a datastore, a remote API, the filesystem, a message bus, the UI toolkit).
-- Adapters **translate** between external representations and your contracts. External shapes must not leak inward.
-- Adapters **hide their handles**: expose simple operations (`create(data)`, `find(id)`), not raw connection, transaction, or mutation objects.
-- Error handling at the adapter boundary: map external failures into a small, domain-meaningful set of error kinds.
+- Adapters **translate** between external representations and your contracts. Keep external shapes from leaking inward.
+- Adapters **hide their handles**: expose only simple operations (`create(data)`, `find(id)`), never raw connection, transaction, or mutation objects.
+- Map external failures into a small, domain-meaningful set of error kinds at the adapter boundary.
 - Retries, timeouts, caching, and idempotency keys belong here. Configure them, do not hard-code them.
 
 ### Consolidation
@@ -198,7 +198,7 @@ Adapters for a shared resource (e.g. "all user queries") should live in one plac
 
 ## State
 
-State is anything that changes across the feature's lifetime: UI flags, a request-scoped context, a job's progress, an in-memory cache.
+State is anything that changes across the feature's lifetime. It includes UI flags, a request-scoped context, a job's progress, an in-memory cache.
 
 - Keep it **minimal** - derive what you can instead of storing it.
 - **Derived values come from domain functions**, not inline expressions.
@@ -218,7 +218,7 @@ An action:
 3. Calls **adapters** to perform effects.
 4. Updates state and/or reports results.
 
-An action **does not** contain business rules. It *curries* domain functions with the current context. Test: read the action top to bottom. If it reads as "call, call, call", it is correct. If it has branching that encodes a business decision, extract that branch to the domain.
+An action **does not** contain business rules. It *curries* domain functions with the current context. To check an action, read it top to bottom. If it reads as "call, call, call", it is correct. If it has branching that encodes a business decision, extract that branch to the domain.
 
 ### Canonical Shape
 
@@ -243,7 +243,7 @@ Actions own **when** to surface errors (and in what channel: toast, HTTP status,
 
 The orchestrator composes the parts in dependency order and exposes one surface.
 
-- **Boring on purpose**: construct/obtain each part, pass results forward, return the combined surface.
+- **Deliberately boring**: construct or obtain each part, pass results forward, return the combined surface.
 - **No logic**: no conditionals that encode behavior, no inline handlers, no state of its own.
 - **Strips internals** before returning (see Public vs. Internal Surfaces).
 - This is your **composition root** for the feature - the one place that knows how everything fits.
@@ -269,7 +269,7 @@ A thin entry point makes the feature reusable: the same orchestrator can serve a
 
 Turns the feature's result into its final form: a rendered view, an HTTP response body, a printed report, an emitted event.
 
-- **Pure function of its inputs** where the stack allows it.
+- A pure function of its inputs when the stack allows.
 - Receives exactly what the orchestrator returns - no extra fetching.
 - Splitting presentation from the entry point lets you render it with fake data in isolation (snapshot tests, a component catalog, golden-file tests).
 
@@ -288,10 +288,10 @@ Turns the feature's result into its final form: a rendered view, an HTTP respons
 
 ### Principles
 
-- **Test behavior, not wiring.** Don't assert that the orchestrator calls A then B. Assert on outcomes.
+- **Test behavior, not wiring.** Don't assert that the orchestrator calls A then B. Assert the outcomes.
 - **Fake at the adapter boundary**, never inside the domain.
 - **Table-driven domain tests**: one table of `(input → expected)` per rule beats many bespoke tests.
-- **Write domain tests as you write domain functions** (new code). When migrating, write them **before extracting the functions** (migration), as a safety net.
+- **Write domain tests as you write domain functions** (new code). When migrating, write them **before extracting the functions** so they act as a safety net.
 - **Determinism**: inject time/randomness/IDs. In unit tests, do not sleep or use the network.
 - Test pyramid shape: many domain, fewer integration, very few end-to-end.
 
@@ -313,7 +313,7 @@ Create one when mocking the feature's inputs is easy. Skip it when the setup cos
 - **Split by responsibility, not by size.** A long file with one responsibility is fine. A short file mixing two is not.
 - **Split further when** a part has two reasons to change, or tests need unrelated fakes to exercise it.
 - **Memoize/cache deliberately** and only at adapters or derived-state boundaries, never to hide impurity.
-- **Co-locate** a feature's files. Share only what's genuinely shared.
+- **Keep a feature's files together.** Share only what's genuinely shared.
 - **Don't abstract early.** Wait for the second use before extracting a shared piece.
 
 ---

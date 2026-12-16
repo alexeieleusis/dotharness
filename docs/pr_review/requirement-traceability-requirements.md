@@ -74,9 +74,9 @@ trusts the PR description's own framing of its scope. Two failure modes follow:
 
 - **Scope creep is invisible until a human notices it.** A PR can quietly do more than
   its ticket authorized — an unrelated refactor bundled in, or a second feature slipped
-  into a bugfix PR. None of the three existing passes is positioned to catch it:
-  `review-file.md` reviews one file in isolation (no notion of "the ticket"),
-  `review-design.md` looks at abstraction/placement across files but never at intent, and
+  into a bugfix PR. None of the three existing passes is positioned to catch it.
+  `review-file.md` reviews one file in isolation (no notion of "the ticket").
+  `review-design.md` looks at abstraction/placement across files but never at intent.
   `review-summary.md` only describes what the diff does, never checks it against what was
   asked.
 - **Gaps are equally invisible.** A ticket can ask for three things and the PR can
@@ -112,10 +112,10 @@ most expensive point to discover a mismatch.
   Oscilar/backend#14140):** a repo that tracks requirements in Linear exclusively — no
   GitHub Issues at all — has no `closingIssuesReferences` and no `#N`-shaped mentions for
   either mechanism to find. The pass could never resolve a ticket there and would always
-  fall through to the terminal "no linked ticket found" comment. The comment-scan
+  reach the terminal "no linked ticket found" comment. The comment-scan
   fallback now also recognizes the `linear[bot]` GitHub App's linkback comment
   (`<!-- linear-linkback -->` marker) and reads the ticket id/title/description directly
-  out of its body (§7.2). This still uses no tracker-specific API client, since the bot
+  from its body (§7.2). This still uses no tracker-specific API client, since the bot
   already mirrors that content into the GitHub comment `gh` fetches anyway.
 - **G6.** Findings are traceable to the specific file(s) they concern when they can be
   (scope-creep findings anchor to the file introducing unauthorized scope). Gap findings
@@ -150,7 +150,7 @@ most expensive point to discover a mismatch.
 - **Not re-triggering any pass on new commits pushed after it already completed.** This
   is a pre-existing property shared by all four passes (file/summary/design/traceability
   alike). This effort does not change it and is not responsible for fixing it.
-- **Not adding a config flag or `[traceability_review]` section.** Runs unconditionally,
+- **Not adding a config flag or `[traceability_review]` section.** It runs unconditionally,
   same as `review-design.md` (§7.6, §9).
 
 ## 5. Glossary
@@ -159,8 +159,8 @@ most expensive point to discover a mismatch.
   identically to `design-review-requirements.md` §5. Not redefined here.
 - **Linked ticket** — a GitHub Issue resolved as "what this PR was asked to do," via one
   of three mechanisms (§7.2). The primary one is **native linking** (GitHub's own
-  closing-keyword parsing, exposed as `closingIssuesReferences`). Only as **fallbacks**,
-  when native linking finds nothing, the pass scans comments posted in the
+  closing-keyword parsing, exposed as `closingIssuesReferences`). Both are **fallbacks**,
+  used only when native linking finds nothing: the pass scans comments posted in the
   **early-comment window** (§7.2) after the PR opened, then scans the PR **body**.
 - **Early-comment window** — the fixed period starting at the PR's `createdAt` timestamp
   and lasting `TRACEABILITY_COMMENT_WINDOW_SECONDS` (300, i.e. 5 minutes — §7.2, §11.2).
@@ -306,9 +306,9 @@ New functions in `harness/runners/common.py`:
 - **`build_early_comment_context(pr_number: int, repo: str, pr_created_at: str, env:
   dict) -> str`**
   Fetches ALL issue-timeline comments (`repos/{repo}/issues/{pr_number}/comments`, raw
-  REST, paginated) — **not** via `fetch_pr_comments`/`scripts/pr-comments.py`, whose
-  cached `issue_comments` entries drop the `created_at` timestamp entirely
-  (`scripts/pr-comments.py:125-135`), and **not** via `common.py`'s existing
+  REST, paginated) — **not** via `fetch_pr_comments`/`scripts/pr-comments.py`. Those cached
+  `issue_comments` entries drop the `created_at` timestamp entirely
+  (`scripts/pr-comments.py:125-135`). Also **not** via `common.py`'s existing
   `_fetch_matching_comments`/`_has_matching_comment`, which filter to `current_user`'s
   own comments only (`harness/runners/common.py:260-296`) — exactly backwards from what's
   needed here, since the ticket link is posted by *someone else*. A new, separate
@@ -376,7 +376,7 @@ Mirrors `design-review-requirements.md` §7.3 exactly:
 - Add a traceability-review step to `_process_pr`
   (`harness/runners/review_requested.py`), alongside the existing design-review step
   (`review_requested.py:205-207`).
-- No persisted state exists in this runner. Idempotency is entirely
+- No persisted state exists in this runner. Idempotency relies entirely on
   `has_traceability_review_comment` (checking `repos/{repo}/issues/{pr_number}/comments`
   for `TRACEABILITY_REVIEW_MARKER`), exactly mirroring `has_design_review_comment`'s role
   here.

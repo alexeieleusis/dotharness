@@ -1,6 +1,6 @@
 # code_health
 
-Ranks refactor hotspots: units of code whose structural smells are weighted by how much git churn they see.
+`code_health` ranks refactor hotspots: units of code whose structural smells are weighted by how much git churn they see.
 `code_health` is one of the tools in `dotharness`. It is a Python port of the `refactor-hotspots.ts` script, with
 pluggable unit strategies and smell providers.
 

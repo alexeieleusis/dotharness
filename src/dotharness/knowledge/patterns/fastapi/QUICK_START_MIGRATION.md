@@ -13,7 +13,7 @@
 | Approach | Bottom-up | Characterize -> extract -> isolate -> thin |
 | Testing | Domain tests first | Pin behavior with `TestClient` tests first |
 | Risk | Low | Medium: URL, status codes and response bodies must not change |
-| Speed | Faster | Slower: must understand first |
+| Speed | Faster | Slower: you must understand first |
 
 ## Principles
 
@@ -75,7 +75,7 @@ Freeze unstable values (`id`, `placed_at`) by overriding providers if they exist
 
 - Give request and response their own Pydantic models (`OrderIn`/`OrderOut`) if one class does both, or if the ORM model is the response.
 - Match the **existing wire format exactly** (names, optional fields, status codes).
-- Add `response_model=OrderOut`. The pinned test shows whether it changes the output. A leaked column that disappears is a behavior change. Either call the change out, or keep the column in `OrderOut` for now and remove it separately.
+- Add `response_model=OrderOut`. The pinned test shows whether it changes the output. A leaked column that disappears is a behavior change. Either state the change explicitly, or keep the column in `OrderOut` for now and remove it separately.
 - Create frozen dataclasses for the internal shapes you are about to extract.
 - Behavior stays unchanged. Check it with the characterization tests and the OpenAPI snapshot.
 
@@ -136,7 +136,7 @@ Checks: `domain.py` has no I/O or framework imports. The characterization tests 
 Fix session scoping while you are here:
 
 - Use one session per request, from a `yield` dependency.
-- Repositories only `add`/`flush`.
+- Repositories only call `add`/`flush`.
 - Move the `commit()` out of the handler into the unit of work. **Keep the observable behavior**, that is, when the commit happens relative to the response.
 - Do not share the request session with background tasks.
 
@@ -178,7 +178,7 @@ def place(body: PlaceOrderIn, orders: OrdersDep, catalog: CatalogDep, now: NowDe
 ```
 
 - No `if` that encodes policy. No direct DB calls.
-- Choose `def` or `async def` based on the I/O clients the endpoint uses. The common fix for a sync `Session` inside `async def` is to change it to `def`. That alters scheduling (threadpool) but not responses. Do it as its own step and note it in the PR.
+- Choose `def` or `async def` based on the I/O clients the endpoint uses. The common fix for a sync `Session` inside `async def` is to change `async def` to `def`. That alters scheduling (threadpool) but not responses. Do it as its own step and note it in the PR.
 - Preserve the old status code and path.
 
 ---
@@ -186,7 +186,7 @@ def place(body: PlaceOrderIn, orders: OrdersDep, catalog: CatalogDep, now: NowDe
 ### Step 6: Add Layered Tests
 
 1. Domain tests for every extracted rule (from Step 2).
-2. Service tests with in-memory fakes. Rejection persists nothing. Success stores.
+2. Service tests with in-memory fakes. Rejection persists nothing. Success stores the outcome.
 3. Adapter tests against a real DB for translation and error mapping.
 4. API tests with `dependency_overrides`. Keep characterization tests that express end-to-end behavior. Delete redundant ones.
 
@@ -209,7 +209,7 @@ def place(body: PlaceOrderIn, orders: OrdersDep, catalog: CatalogDep, now: NowDe
 - [ ] I/O behind Protocols/adapters. ORM models do not leak into responses or services
 - [ ] One session per request, one commit point. No session reuse in background tasks
 - [ ] Router and `deps.py` contain no rules
-- [ ] Status codes, paths and bodies unchanged (or the change is called out explicitly)
+- [ ] Status codes, paths and bodies unchanged (or the change is noted explicitly)
 - [ ] No new circular imports. Layering follows the [dependency flow](./FASTAPI_ORGANIZATION_CONVENTION.md#dependency-flow)
 - [ ] No unrelated fixes in the same PR
 
@@ -234,6 +234,6 @@ def place(body: PlaceOrderIn, orders: OrdersDep, catalog: CatalogDep, now: NowDe
 
 ## When to Stop
 
-Stop when rules are pure and tested, I/O sits behind adapters, and the router and `deps.py` are boring. A partial migration that delivers testable domain logic is a success.
+Stop when rules are pure and tested, I/O sits behind adapters, and the router and `deps.py` contain no rules. A partial migration that delivers testable domain logic is a success.
 
 See [QUICK_REF_PATTERNS.md](./QUICK_REF_PATTERNS.md) for templates and [FASTAPI_ORGANIZATION_CONVENTION.md](./FASTAPI_ORGANIZATION_CONVENTION.md) for the rationale.

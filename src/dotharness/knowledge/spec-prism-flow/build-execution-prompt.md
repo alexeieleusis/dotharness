@@ -7,14 +7,13 @@
 > prompt is the build stage.
 >
 > This pairs with `lifecycle-cheat-sheet.md` (next to this file). This prompt is a
-> deliberately thin, honest manual build: implement, check against acceptance criteria,
-> commit, move on.
+> deliberately thin and honest manual build: implement, check against acceptance criteria,
+> commit, start the next phase.
 
 ## Resolve the parameters yourself — don't ask to have them pre-filled
 
 Whoever invokes you will point you at a project: a phase dir, or its
-`.spec-prism-flow.toml` file. They will not hand you a filled-in list of values. Work
-these out yourself. Ask the user only when you genuinely cannot resolve a value on your
+`.spec-prism-flow.toml` file. They will not hand you a filled-in list of values. Determine these values yourself. Ask the user only when you cannot resolve a value on your
 own:
 
 - **Phase dir**: Read `plan.phase_dir` from the project's `.spec-prism-flow.toml`, the
@@ -22,7 +21,7 @@ own:
 - **Leaf phase files / dependency graph**: `<phase dir>/NN-name-leaf.md` and
   `<phase dir>/graph.json`. Both files should already exist once `plan draft-phases` has
   run. If either is missing, stop and say so. Do not try to build without them.
-- **Target repo** (where the actual code changes and commits happen): Check
+- **Target repo** (where the code changes and commits happen): Check
   `init_manifest.json` in the project's workspace dir for a `"code"` field.
   - The workspace dir is `plan.workspace_dir` in the same `.spec-prism-flow.toml`.
     It is not generally derivable from the phase dir. If you only have a phase dir
@@ -31,8 +30,8 @@ own:
   - If `plan init` ran with `--code`, that path is the target repo.
   - If the `"code"` field is null or missing, **ask the user** for the git checkout to
     build in. Never guess this value.
-  - Never fall back to the dotharness checkout (the `spec_prism_flow` tool) as the target repo
-    implicitly. Use it only when `init_manifest.json` explicitly names it in `code`. Never use the project's
+  - Never use the dotharness checkout (the `spec_prism_flow` tool) as the target repo unless
+    `init_manifest.json` explicitly names it in `code`. Never use the project's
     own planning directory either — that directory holds planning files only, and git
     does not track it.
 
@@ -55,26 +54,24 @@ Before implementing anything:
 
 ## Implementing each phase
 
-Go through that sequence **one phase at a time, strictly in order — never in parallel**.
+Follow that sequence **one phase at a time, strictly in order — never in parallel**.
 This applies even when the graph shows no dependency between two phases. Running several
 implementation sub-agents at the same time overloads the AI harness tool: too many
-sessions running together can hit rate limits or compete for resources.
+sessions can hit rate limits or compete for resources.
 
 For each phase, in order:
 
 1. Read that phase's leaf file in full.
-2. Spawn a fresh sub-agent, **in the foreground** (never `run_in_background`; do not end your turn until it reports) scoped to just that phase. Give it the leaf file's `Scope`,
-   `Requirements`, and `Acceptance criteria`, word for word. Also give it the paths of the
-   handoff summary files of the phases already done (see "Handoff summary" below). Tell it to check its
-   own work against the `Manual test checklist` before it reports that it is done. It must
-   not touch files outside the declared `Scope`, plus the files in the leaf's "Files prework
+2. Spawn a fresh sub-agent scoped to just that phase, **in the foreground** (never use `run_in_background`. Do not end your turn until it reports). Give it the leaf file's `Scope`,
+   `Requirements`, and `Acceptance criteria`, word for word. Also give it the paths of the handoff summary files for the phases already done (see "Handoff summary" below). Tell it to check its
+   own work against the `Manual test checklist` before it reports that it is done. It must not touch files outside the declared `Scope`. It may also touch the files in the leaf's "Files prework
    changed that this leaf may also edit" list when you were given one. Without such a list,
    the declared `Scope` alone applies. The one exception is test files for the
-   phase's own new or changed code. Tell it to write tests for the behaviour the phase
+   phase's own new or changed code. Tell it to write tests for the behavior the phase
    implements, and to create or change those test files even when they are not in `Scope`.
    Adding these tests is not a reason to stop or to raise an open question. It must not
    list "should I write tests?" as an open question. This exception applies only to this
-   prompt-driven build; a mechanical scope guard would have no such exception. Tell it to end its report with its own
+   prompt-driven build. A mechanical scope guard would have no such exception. Tell it to end its report with its own
    handoff summary.
 3. Once the sub-agent reports that the implementation is done, **commit the result** in
    the target repo. Use a message that names the phase, for example
@@ -82,18 +79,16 @@ For each phase, in order:
    This step matters most when the sub-agent's coding backend is `opencode` instead of
    Claude Code: an opencode session does not always commit on its own. Treat the commit
    step as your job, not something the sub-agent does automatically.
-4. Confirm the commit exists (`git log -1`) before moving to the next phase. If a phase's
-   sub-agent gets stuck, or produces work that does not meet its acceptance criteria,
-   stop. Escalate the problem instead of moving on to the next phase. There is no retry
+4. Confirm the commit exists (`git log -1`) before you move to the next phase. If a phase's
+   sub-agent stalls, or produces work that does not meet its acceptance criteria,
+   stop. Escalate the problem instead of starting the next phase. There is no retry
    budget and no PR-lifecycle process here. This build method is deliberately thin.
 
 ## Handoff summary
 
-Sub-agents run one after another. Each starts with a clean context. The summary is the only
-thing that carries context forward. Each sub-agent must end its report with one. Keep it
-short and concrete. Save each summary yourself as `handoffs/<phase file name>`, the phase file's own name with
-`.md` kept (phase file `05-c-docs-wording-leaf.md` gives `handoffs/05-c-docs-wording-leaf.md`;
-do not add a second number prefix), in the
+Sub-agents run one after another. Each starts with a clean context. Context passes forward only through the summary. Each sub-agent must end its report with one. Keep it
+short and concrete. Save each summary yourself as `handoffs/<phase file name>`: the phase file's own name with
+`.md` kept (phase file `05-c-docs-wording-leaf.md` gives `handoffs/05-c-docs-wording-leaf.md`. Do not add a second number prefix). Save it in the
 workspace directory (`plan.workspace_dir`), which is per item, right after the phase's commit. Give the next sub-agent the
 paths of all earlier summary files, in phase order, and tell it to read them. If the session
 dies, or you stop on an open question, the saved files let a new session resume without
@@ -114,21 +109,21 @@ You are the orchestrator. Read every summary before you start the next phase. Th
 these rules:
 
 - If a deviation changes the `Scope`, `Requirements`, or dependencies of a later phase, stop.
-  Tell the user. Do not pass the deviation on silently. If you cannot tell whether a
+  Tell the user. Do not forward the deviation silently. If you cannot tell whether a
   deviation affects a later phase, treat it as if it does, and ask the user.
 - If a summary lists an open question, stop. Ask the user. Continue after the user answers.
   Do not guess an answer.
 - A test-only deviation does not trigger the rules above. That holds even when a later
   phase lists the same test file in its `Scope`: the later phase extends the file. A
-  test-only deviation is made only of new or changed test files that exercise only code
+  test-only deviation contains only new or changed test files that exercise only code
   the phase itself added or changed. It leaves the phase's `Requirements` unchanged, and
-  changes no later phase's `Scope` except by that same-file extension.
+  it does not change any later phase's `Scope` except by that same-file extension.
 - If a phase's deviations include anything besides such tests, the rules above apply to
   the whole summary unchanged. Examples: a changed `Scope`, a renamed or reshaped
   interface, skipped work, or work that changes a later phase's `Requirements` or
   dependencies. Tests for code the phase did not add or change are not exempt.
 
-Give the orchestrator's handoff paths, as before, to later phases. They carry the test
+Give later phases the orchestrator's handoff paths, as before. That summary carries the test
 list from `Context for later phases`.
 
 ## Done when

@@ -41,8 +41,8 @@ def build_generator_prompt(chunk: Chunk, template_text: str, *, forced_split: bo
         f"- Depth: {chunk.depth}\n",
         f"- Rough file-scope estimate so far: {chunk.file_scope_estimate}\n",
         "\n### Rough brief (this chunk's own requirements slice)\n\n",
-        "This is a self-contained sub-scope of the parent requirements document — deliberately not "
-        "padded with sibling or parent context. Run this prompt's full elicitation process against "
+        "This is a self-contained sub-scope of the parent requirements document. It deliberately "
+        "contains no sibling or parent context. Run this prompt's full elicitation process against "
         "it exactly as you would against a whole brief.\n\n",
         chunk.requirements_slice,
         "\n\n## Required output format\n\n",
@@ -62,7 +62,7 @@ def build_generator_prompt(chunk: Chunk, template_text: str, *, forced_split: bo
         lines.append(
             "\n**This chunk was already judged trivial (`LEAF`) once, but the result failed the "
             "sizing bands. A split is required regardless of your own trivial-breakdown judgment "
-            "this time — return `SPLIT` with genuine sub-chunks, not another `LEAF` verdict.**\n"
+            "this time. Return `SPLIT` with genuine sub-chunks, not another `LEAF` verdict.**\n"
         )
     return "".join(lines)
 

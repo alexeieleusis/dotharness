@@ -40,9 +40,9 @@ keep working.
 
 !!! warning "The AI tool runs unrestricted"
     `vibe_heal` does not limit what the AI tool may do, for any backend. Claude Code no longer
-    runs with `--permission-mode acceptEdits --allowedTools Edit,Read` (removed in #286), and Pi has
+    runs with `--permission-mode acceptEdits --allowedTools Edit,Read` (removed in #286). Pi has
     no permission system, so it can run any tool and shell command. Run `vibe_heal` only in a
-    repository where that is acceptable, and keep the working tree clean so that you can review
+    repository where that is acceptable. Keep the working tree clean so that you can review
     and revert each fix commit.
 
 ### 3. Configure the SonarQube connection
@@ -117,7 +117,7 @@ SONARQUBE_PROJECT_KEY=your_project_key
 If your repository already has a `sonar-project.properties` file, `vibe_heal` respects it
 automatically.
 
-- **Minimal command**: only appends auth and/or host-URL flags that are not already configured in the file or in environment variables (`SONAR_TOKEN`, `SONARQUBE_TOKEN`, `SONAR_LOGIN`, `SONAR_HOST_URL`, `SONARQUBE_HOST_URL`). All other scanner settings are preserved.
+- **Minimal command**: only appends auth and/or host-URL flags that are not already configured in the file or in environment variables (`SONAR_TOKEN`, `SONARQUBE_TOKEN`, `SONAR_LOGIN`, `SONAR_HOST_URL`, `SONARQUBE_HOST_URL`). `vibe_heal` preserves all other scanner settings.
 - **Temp-project patching**: commands that create a temporary SonarQube project (`cleanup`, `dedupe-branch`, `review`) temporarily replace `sonar.projectKey` and `sonar.projectName` in the file during the analysis. The commands restore the original content after the analysis. `vibe_heal` writes a recovery comment block first so you can restore it manually if the process is interrupted.
 
 If the file does not exist, `vibe_heal` passes all scanner settings as `-D` flags on the command line.

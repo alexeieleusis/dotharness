@@ -1,8 +1,8 @@
 # Generic Code Organization Patterns
 
-**Framework-agnostic, layer-agnostic guidance for organizing a feature.**
+**Guidance for organizing a feature that applies to any framework or layer.**
 
-These guides distill the ideas behind the framework-specific pattern sets (e.g. [`../react/`](../react/README.md)). They use vocabulary that applies to any language, framework, or layer: frontend, backend service, CLI, worker, data pipeline, library.
+These guides summarize the ideas behind the framework-specific pattern sets (e.g. [`../react/`](../react/README.md)). They use vocabulary that applies to any language, framework, or layer: frontend, backend service, CLI, worker, data pipeline, library.
 
 Use them in two ways:
 
@@ -15,7 +15,7 @@ Use them in two ways:
 
 ### 🧭 [ADAPTING_TO_A_CODEBASE.md](./ADAPTING_TO_A_CODEBASE.md)
 
-**Use when:** Starting in a codebase for the first time, or when the patterns "don't fit".
+**Use when:** Starting work in a codebase for the first time, or when the patterns "don't fit".
 
 - How to discover the codebase's existing conventions first
 - Mapping the generic roles (Domain, Actions, Adapters, ...) onto the local framework
@@ -106,7 +106,7 @@ When several sources of guidance apply, resolve conflicts in this order:
 3. **A framework-specific pattern set** (e.g. `patterns/react/`)
 4. **These generic patterns**
 
-The generic patterns are a lens, not a mandate. Never fight a codebase's working conventions to satisfy them.
+The generic patterns are a lens, not a mandate. Never go against a codebase's working conventions to satisfy them.
 
 ---
 
@@ -114,6 +114,6 @@ The generic patterns are a lens, not a mandate. Never fight a codebase's working
 
 These guides are the **abstraction layer**. Framework-specific sets are **instantiations** of it.
 
-- Change a principle here → review each framework set for drift.
+- Change a principle here → review each framework set to see whether it still matches.
 - Discover a framework-specific lesson → put it in that framework's set, not here.
-- Keep this directory free of framework, language, and library names except where marked as an illustrative example.
+- Keep this directory free of framework, language, and library names except where marked as an example.

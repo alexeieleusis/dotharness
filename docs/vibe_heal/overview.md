@@ -12,7 +12,7 @@ Claude Code, opencode or Pi.
 - AI-powered issue fixing with **Claude Code**, **opencode** or **Pi**
 - **Enriched AI prompts** with full rule documentation and code context
 - Automatic git commits per fix with conventional commit format
-- Smart issue ordering (reverse line order to avoid line number shifts)
+- Issue ordering (reverse line order to avoid line number shifts)
 - Support for both SonarQube old and new API formats
 - Dry-run mode for testing without committing
 - AI tool auto-detection (tries Claude Code first, then opencode, then Pi)
