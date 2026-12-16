@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import QuintAvailability, QuintConfig, check_quint_availability
+from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis
 from dotharness.pr_review.runners.common import (
     QUINT_REVIEW_MARKER,
@@ -41,6 +41,7 @@ from dotharness.pr_review.runners.common import (
 )
 from dotharness.pr_review.runners.phase_backend import build_backend
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
+from dotharness.pr_review.runners.quint_env import QuintAvailability, check_quint_availability
 from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-exported: tests and callers use these via this module)
     CONSOLIDATE_TEMPLATE,
     MAX_LISTED_FILES,

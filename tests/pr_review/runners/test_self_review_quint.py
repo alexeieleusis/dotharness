@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from dotharness.pr_review import state
-from dotharness.pr_review.config import QuintAvailability
 from dotharness.pr_review.runners import quint_review, self_review
+from dotharness.pr_review.runners.quint_env import QuintAvailability
 from dotharness.pr_review.runners.quint_review import QuintPassResult
 from tests.pr_review.runners.runner_support import make_change_request, make_scaffold
 from tests.pr_review.runners.test_self_review import _cfg, _setup_knowledge

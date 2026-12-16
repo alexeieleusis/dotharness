@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from dotharness.pr_review.config import QuintAvailability
 from dotharness.pr_review.runners import quint_review, review_requested
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, FatalGitError
+from dotharness.pr_review.runners.quint_env import QuintAvailability
 from dotharness.pr_review.runners.quint_review import QuintPassResult
 from tests.pr_review.runners.runner_support import REPO
 from tests.pr_review.runners.test_review_requested import _cfg, _full_run_mocks, _pr, _setup_knowledge
