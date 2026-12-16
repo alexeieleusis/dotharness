@@ -41,6 +41,6 @@ If the analysis is partial (it hit a time limit), say so in the "Does not cover"
 Post one pull request comment with this command. The last line of the comment body must be the marker
 `<!-- dotharness-review-quint -->`, exactly.
 
-    <host-post-comment-cmd> $'# Quint model check\n...\n<!-- dotharness-review-quint -->'
+    <host-post-comment-cmd> $'# Model check of this change\n...\n<!-- dotharness-review-quint -->'
 
 Post exactly one comment. Do not ask questions; nobody answers.

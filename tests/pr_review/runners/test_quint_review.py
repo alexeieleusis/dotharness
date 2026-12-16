@@ -798,6 +798,12 @@ def test_pr_section_is_optional_and_capped(tmp_path):
     assert "## Pull request" not in qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "x"}, "ANALYSIS")
 
 
+def test_report_example_heading_is_not_framed_in_terms_of_quint():
+    prompt = qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "post"}, "ANALYSIS")
+    example = next(line for line in prompt.splitlines() if line.lstrip().startswith("post $'"))
+    assert "quint" not in example.split("\\n")[0].lower()
+
+
 async def test_violation_trace_reaches_the_report_prompt_only_when_produced(tmp_path):
     bad = good_analysis(invariants=[InvariantOutcome("inv1", True, "[State 0] boom-trace")])
     env = PassEnv(tmp_path, analysis=bad)
