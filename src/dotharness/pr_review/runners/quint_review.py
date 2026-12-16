@@ -1,4 +1,4 @@
-"""Quint review: triage step and its reply validator.
+"""Quint review: triage step and its reply validator, and the shared typecheck repair loop.
 
 The triage step decides whether a PR is worth modelling (``model``) or not (``skip``) with one backend call under the
 ``quint_triage`` phase key, and validates the untrusted reply in Python before any later step uses it. A failed
@@ -8,6 +8,7 @@ validation or a failed run raises :class:`TriageError`; whether that is a failed
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -21,6 +22,7 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, run_cmd
+from dotharness.pr_review.runners.quint_analysis import TypecheckResult
 
 logger = logging.getLogger(__name__)
 
@@ -232,3 +234,68 @@ async def triage(
     if isinstance(result, TriageSkip):
         await post_comment(skip_comment_body(result.reason))
     return result
+
+
+# --- typecheck repair loop (shared by the spec and consolidate steps, G-1) ---
+
+MAX_REPAIR_ROUNDS = 3
+
+_ERR_REPAIR_CALL_TIMED_OUT = "repair call timed out"
+_ERR_REPAIR_CALL_FAILED = "repair call failed"
+
+Typecheck = Callable[[Path], TypecheckResult]
+BuildRepairPrompt = Callable[[str], str]
+RunAgent = Callable[[str], Awaitable["subprocess.CompletedProcess[bytes]"]]
+
+
+class RepairError(Exception):
+    """A repair agent call failed or timed out. Carries a short reason, never backend output or Quint text."""
+
+
+@dataclass(frozen=True)
+class RepairResult:
+    """Outcome of the repair loop. ``passed`` False is the terminal failure result (round 3 still failed).
+
+    Holds counts only: no Quint error text, so a caller cannot post it (FR-5, D-13).
+    """
+
+    passed: bool
+    repair_rounds: int
+    typecheck_runs: int
+
+
+async def typecheck_with_repair(
+    spec: Path,
+    *,
+    typecheck: Typecheck,
+    build_repair_prompt: BuildRepairPrompt,
+    run_agent: RunAgent,
+    max_rounds: int = MAX_REPAIR_ROUNDS,
+) -> RepairResult:
+    """Typecheck ``spec``, repairing it with the agent for at most ``max_rounds`` rounds (FR-1 to FR-4).
+
+    ``typecheck`` is the analysis helper's typecheck bound to its config (it runs ``quint``; this loop never does).
+    ``build_repair_prompt`` turns the error text into the calling step's prompt; ``run_agent`` runs the agent from
+    ``backend_for(step)`` on it, editing ``spec`` in the temp dir. The error text only travels to the prompt callable.
+    Returns success at the first passing check; after the last round still failing, returns the terminal failure
+    result with no further call. A failed agent call raises :class:`RepairError`. The round counter starts at zero on
+    every call, so each attempt gets its own rounds (O-2).
+    """
+    runs = 1
+    result = await asyncio.to_thread(typecheck, spec)
+    for rounds in range(max_rounds + 1):
+        if result.passed:
+            return RepairResult(True, rounds, runs)
+        if rounds == max_rounds:
+            break
+        prompt = build_repair_prompt(result.error_text)
+        try:
+            completed = await run_agent(prompt)
+        except subprocess.TimeoutExpired as e:
+            raise RepairError(_ERR_REPAIR_CALL_TIMED_OUT) from e
+        if completed.returncode != 0:
+            raise RepairError(_ERR_REPAIR_CALL_FAILED)
+        result = await asyncio.to_thread(typecheck, spec)
+        runs += 1
+    logger.info("quint typecheck repair failed after %d rounds", max_rounds)
+    return RepairResult(False, max_rounds, runs)

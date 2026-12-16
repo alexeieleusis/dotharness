@@ -11,6 +11,7 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_review as qr
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER
+from dotharness.pr_review.runners.quint_analysis import TypecheckResult
 
 KNOWLEDGE = Path(qr.__file__).parents[2] / "knowledge" / "pr-review"
 CHANGED = ["src/a.py", "src/b.py"]
@@ -164,3 +165,96 @@ async def test_git_path_exists_is_read_only_and_rejects_odd_paths(tmp_path):
     subprocess.run([*git, "commit", "-qm", "m"], check=True)
     exists = qr.git_path_exists(str(tmp_path), {"PATH": os.environ["PATH"]})
     assert await exists("f.txt") and not await exists("nope.txt")
+
+
+# --- typecheck repair loop ---
+
+
+class FakeTypecheck:
+    """Fake analysis helper typecheck: passes on the call numbers in ``pass_on`` (1-based)."""
+
+    def __init__(self, pass_on: set[int], timed_out: bool = False):
+        self.pass_on, self.calls = pass_on, 0
+        self.timed_out = timed_out
+
+    def __call__(self, spec):
+        self.calls += 1
+        if self.calls in self.pass_on:
+            return TypecheckResult(True)
+        return TypecheckResult(False, f"QNT404 secret error {self.calls}", self.timed_out)
+
+
+class RepairEnv:
+    def __init__(self, pass_on, agent: FakeBackend | None = None):
+        self.tc = FakeTypecheck(pass_on)
+        self.agent = agent or FakeBackend()
+        self.prompts: list[str] = []
+
+    def build(self, error_text):
+        self.prompts.append(error_text)
+        return f"repair: {error_text}"
+
+    async def run_agent(self, prompt):
+        return await self.agent.run(prompt, "work")
+
+    async def go(self):
+        return await qr.typecheck_with_repair(
+            Path("work/m.qnt"), typecheck=self.tc, build_repair_prompt=self.build, run_agent=self.run_agent
+        )
+
+
+async def test_repair_passes_first_check_without_agent_call():
+    env = RepairEnv({1})
+    res = await env.go()
+    assert res == qr.RepairResult(True, 0, 1)
+    assert env.agent.runs == []
+
+
+@pytest.mark.parametrize("rounds", [1, 2, 3])
+async def test_repair_passes_after_n_rounds(rounds):
+    env = RepairEnv({rounds + 1})
+    res = await env.go()
+    assert res == qr.RepairResult(True, rounds, rounds + 1)
+    assert len(env.agent.runs) == rounds
+    assert env.tc.calls == rounds + 1
+
+
+async def test_repair_fails_after_three_rounds_with_no_further_calls():
+    env = RepairEnv(set())
+    res = await env.go()
+    assert res == qr.RepairResult(False, 3, 4)
+    assert len(env.agent.runs) == 3
+    assert env.tc.calls == 4
+
+
+async def test_error_text_reaches_prompt_callable_and_agent():
+    env = RepairEnv({3})
+    await env.go()
+    assert env.prompts == ["QNT404 secret error 1", "QNT404 secret error 2"]
+    assert env.agent.runs[0][0] == "repair: QNT404 secret error 1"
+
+
+async def test_failure_result_holds_no_error_text(caplog):
+    env = RepairEnv(set())
+    with caplog.at_level("DEBUG"):
+        res = await env.go()
+    assert "QNT404" not in repr(res)
+    assert "QNT404" not in caplog.text
+
+
+async def test_each_call_gets_fresh_rounds():
+    env = RepairEnv({2, 6})
+    first = await env.go()
+    env.tc.calls = 4  # next typecheck is call 5; passes on 6
+    second = await env.go()
+    assert first.repair_rounds == 1
+    assert second.repair_rounds == 1
+
+
+@pytest.mark.parametrize("agent", [FakeBackend(returncode=1), FakeBackend(exc=subprocess.TimeoutExpired("x", 1))])
+async def test_agent_failure_raises_repair_error_without_output(agent):
+    env = RepairEnv(set(), agent)
+    with pytest.raises(qr.RepairError) as ei:
+        await env.go()
+    assert "QNT404" not in str(ei.value)
+    assert env.tc.calls == 1
