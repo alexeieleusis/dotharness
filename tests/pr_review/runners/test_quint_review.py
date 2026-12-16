@@ -1,9 +1,13 @@
 """Tests for the Quint triage step and validator, with fake backends (no live Quint or backend)."""
 
+import asyncio
 import json
+import logging
 import os
 import subprocess
+from dataclasses import replace
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -11,7 +15,12 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_review as qr
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER
-from dotharness.pr_review.runners.quint_analysis import TypecheckResult
+from dotharness.pr_review.runners.quint_analysis import (
+    AnalysisResult,
+    InvariantOutcome,
+    TypecheckResult,
+    WitnessOutcome,
+)
 
 KNOWLEDGE = Path(qr.__file__).parents[2] / "knowledge" / "pr-review"
 CHANGED = ["src/a.py", "src/b.py"]
@@ -605,3 +614,389 @@ def test_missing_names_matches_whole_words(tmp_path):
     model = tmp_path / "m.qnt"
     model.write_text("val inv10 = true\nval witA = true")
     assert qr.missing_names(model, ["inv1", "witA", "inv10"]) == ["inv1"]
+
+
+# --- report step, failure semantics, timeouts, pilot logging ---
+
+QUINT_ERR = "QNT404 secret quint error text"
+SPEC_TEXT = "// ASSUMPTION: queue is bounded\nmodule m {\n val inv1 = true\n val witA = true\n}"
+DISCLOSURE = (
+    "These findings come from an agent-written model of the change, not from the code itself or from running it."
+)
+
+
+class ApiDown(Exception):
+    pass
+
+
+class NamedBackend:
+    backend_name = "fakebackend"
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def run(self, *a, **kw):
+        return await self.inner.run(*a, **kw)
+
+
+class SpecWriter(SpecBackend):
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        done = await super().run(instructions, cwd, opencode_dir, context)
+        marker = "Write the spec to exactly this path: "
+        if done.returncode == 0 and marker in instructions:
+            line = next(ln for ln in instructions.splitlines() if marker in ln)
+            Path(line.split(marker)[1]).write_text(SPEC_TEXT)
+        return done
+
+
+class ReportBackend:
+    def __init__(self, code=0, post=True, hang=False):
+        self.code, self.post, self.hang = code, post, hang
+        self.runs: list[tuple[str, str, str | None]] = []
+        self.posted = False
+        self.cancelled = False
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        if self.hang:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+        self.posted = self.post and self.code == 0
+        return subprocess.CompletedProcess(["fake"], self.code, b"", b"")
+
+
+class FakeTC:
+    def __init__(self, fail_for=None):
+        self.fail_for = fail_for
+
+    def __call__(self, path, cfg, binary=None):
+        if self.fail_for and self.fail_for in str(path):
+            return TypecheckResult(False, QUINT_ERR)
+        return TypecheckResult(True)
+
+
+def good_analysis(**kw):
+    base: dict[str, Any] = {
+        "typecheck": TypecheckResult(True),
+        "invariants": [InvariantOutcome("inv1", False)],
+        "witnesses": [WitnessOutcome("witA", True)],
+        "verify": "ok",
+        "durations": {"typecheck": 0.1},
+    }
+    return AnalysisResult(**{**base, **kw})
+
+
+class PassEnv:
+    def __init__(self, tmp_path, analysis=None, tc=None, triage_reply=None, report=None, **backends):
+        self.tmp = tmp_path
+        self.comments: list[str] = []
+        self.analysis_calls = 0
+        self.analysis = analysis or good_analysis()
+        self.tc = tc or FakeTC()
+        self.report = report or ReportBackend()
+        self.by_phase = {
+            "quint_triage": NamedBackend(FakeBackend(triage_reply or model_reply(entry("src/a.py")))),
+            "quint_spec": NamedBackend(SpecWriter()),
+            "quint_consolidate": NamedBackend(ConsolidateBackend(content=SPEC_TEXT)),
+            "quint_report": NamedBackend(self.report),
+        }
+        self.by_phase.update({k: NamedBackend(v) for k, v in backends.items()})
+        self.phases: list[str] = []
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.by_phase[step]
+
+    def analyse(self, model, cfg, **kw):
+        self.analysis_calls += 1
+        if isinstance(self.analysis, Exception):
+            raise self.analysis
+        return self.analysis
+
+    async def post(self, body):
+        self.comments.append(body)
+
+    async def has_comment(self):
+        return self.report.posted
+
+    async def exists(self, path):
+        return True
+
+    async def go(self, quint=None, **kw):
+        args: dict[str, Any] = {
+            "knowledge_dir": KNOWLEDGE,
+            "pr_number": 7,
+            "changed_files": CHANGED,
+            "pr_context": "ctx",
+            "clone_dir": "/clone",
+            "skills_dir": Path("/vendor/quint/skills"),
+            "java_available": True,
+            "path_exists": self.exists,
+            "post_comment": self.post,
+            "has_comment": self.has_comment,
+            "host_variables": {"host-post-comment-cmd": "post-it"},
+            "typecheck_fn": self.tc,
+            "analyse_fn": self.analyse,
+            "temp_base": self.tmp,
+        }
+        args.update(kw)
+        return await qr.run_quint_pass(quint or QuintConfig(), self.backend_for, **args)
+
+    def leftovers(self):
+        return [p for p in self.tmp.iterdir() if p.name.startswith("harness-pr-quint-")]
+
+
+def pilot_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("quint pilot:")]
+
+
+def test_report_template_requirements():
+    text = render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+    assert QUINT_REVIEW_MARKER in text and DISCLOSURE in text and "post-it" in text
+    assert 'Never write "proved"' in text
+    for needle in ("assumptions", "Does not cover", "No Quint source", "checker trace"):
+        assert needle in text
+
+
+async def test_happy_path_runs_steps_in_order_and_reports(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path)
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    assert env.phases == ["quint_triage", "quint_spec", "quint_consolidate", "quint_report"]
+    prompt, cwd, ctx = env.report.runs[0]
+    assert QUINT_REVIEW_MARKER in prompt and DISCLOSURE in prompt and "post-it" in prompt
+    assert "queue is bounded" in prompt and "inv1: no violation found" in prompt and "witA: reached" in prompt
+    assert "module m" not in prompt and "[State" not in prompt
+    assert cwd != "/clone" and "Quint review" in (ctx or "")
+    assert env.leftovers() == [] and env.comments == []
+    assert len(pilot_lines(caplog)) == 1
+
+
+async def test_violation_trace_reaches_the_report_prompt_only_when_produced(tmp_path):
+    bad = good_analysis(invariants=[InvariantOutcome("inv1", True, "[State 0] boom-trace")])
+    env = PassEnv(tmp_path, analysis=bad)
+    await env.go()
+    assert "VIOLATED" in env.report.runs[0][0] and "boom-trace" in env.report.runs[0][0]
+    env2 = PassEnv(tmp_path)
+    await env2.go()
+    assert "VIOLATED" not in env2.report.runs[0][0]
+
+
+def test_describe_analysis_truncates_long_traces(tmp_path):
+    model = tmp_path / "m.qnt"
+    bad = good_analysis(invariants=[InvariantOutcome("i", True, "x" * 10000)], verify="did not finish")
+    text = qr.describe_analysis([sel("src/a.py")], [], bad, model)
+    assert "[trace truncated]" in text and len(text) < 6000 and "did not finish" in text
+
+
+def test_discover_names_and_assumptions(tmp_path):
+    model = tmp_path / "m.qnt"
+    model.write_text(
+        "// ASSUMPTION: a\n  val invOne = true\n pure val observedDone = x\nval other = 1\n// ASSUMPTION: b\n"
+    )
+    assert qr.discover_names(model) == (["invOne"], ["observedDone"])
+    assert qr.extract_assumptions(model) == ["ASSUMPTION: a", "ASSUMPTION: b"]
+
+
+async def test_skip_is_not_modelled_and_marked(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    reply = json.dumps({"verdict": "skip", "reason": "docs only"})
+    env = PassEnv(tmp_path, triage_reply=reply)
+    result = await env.go()
+    assert result == qr.QuintPassResult("not modelled", True)
+    assert env.phases == ["quint_triage"] and len(env.comments) == 1
+    assert QUINT_REVIEW_MARKER in env.comments[0]
+    (line,) = pilot_lines(caplog)
+    assert "outcome=not modelled" in line and "triage_verdict=skip" in line and "triage_reason=docs only" in line
+
+
+async def test_not_eligible_makes_no_call_and_no_comment(tmp_path):
+    env = PassEnv(tmp_path)
+    result = await env.go(QuintConfig(paths=["lib/**/*.py"]))
+    assert result.outcome == "not modelled" and env.phases == [] and env.comments == []
+
+
+async def test_triage_failure_is_unmarked_and_names_step_and_backend(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path, quint_triage=FakeBackend(returncode=1, stdout="secret backend output"))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and env.comments == []
+    assert "triage" in result.failure and "fakebackend" in result.failure and "secret" not in result.failure
+    (line,) = pilot_lines(caplog)
+    assert "outcome=failed" in line
+
+
+async def test_invalid_triage_reply_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, triage_reply="not json")
+    result = await env.go()
+    assert not result.marked and result.outcome == "failed" and env.comments == []
+
+
+async def test_no_backend_fallback_only_phase_keys_are_requested(tmp_path):
+    env = PassEnv(tmp_path)
+    await env.go()
+    assert set(env.phases) == {"quint_triage", "quint_spec", "quint_consolidate", "quint_report"}
+    env = PassEnv(tmp_path, quint_spec=SpecBackend(fail={"": 1}))
+    result = await env.go()
+    assert not result.marked and "spec" in result.failure and "fakebackend" in result.failure
+    assert env.phases == ["quint_triage", "quint_spec"]
+
+
+async def test_all_specs_failing_without_exhaustion_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, quint_spec=SpecBackend(write=False))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and env.comments == []
+
+
+async def test_d15_spec_repair_exhausted_posts_fixed_comment_and_marks(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"))
+    result = await env.go()
+    assert result.outcome == "failed" and result.marked
+    assert env.comments == [qr.failure_comment_body()]
+    body = env.comments[0]
+    assert body.endswith(QUINT_REVIEW_MARKER) and QUINT_ERR not in body and "QNT" not in body
+    assert env.phases == ["quint_triage", "quint_spec"] and env.report.runs == []
+    assert QUINT_ERR not in result.failure and env.leftovers() == []
+    (line,) = pilot_lines(caplog)
+    assert "outcome=failed" in line and "repair_rounds=3" in line and "typecheck=fail,fail,fail,fail" in line
+
+
+async def test_d15_consolidate_repair_exhausted(tmp_path):
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for="consolidated"))
+    result = await env.go()
+    assert result.marked and env.comments == [qr.failure_comment_body()]
+    assert env.report.runs == [] and env.analysis_calls == 0
+
+
+async def test_failure_comment_post_error_leaves_pr_unmarked(tmp_path):
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"))
+
+    async def boom(body):
+        raise ApiDown
+
+    result = await env.go(post_comment=boom)
+    assert not result.marked and result.outcome == "failed"
+
+
+async def test_consolidate_call_failure_is_unmarked_without_comment(tmp_path):
+    env = PassEnv(tmp_path, quint_consolidate=ConsolidateBackend(code=1))
+    result = await env.go()
+    assert not result.marked and env.comments == [] and "consolidate" in result.failure
+
+
+@pytest.mark.parametrize("status", [False, None])
+async def test_report_comment_not_confirmed_is_unmarked(tmp_path, status):
+    env = PassEnv(tmp_path)
+
+    async def has_comment():
+        return status
+
+    result = await env.go(has_comment=has_comment)
+    assert result.outcome == "failed" and not result.marked and "report" in result.failure
+
+
+async def test_report_backend_failure_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, report=ReportBackend(code=1))
+    result = await env.go()
+    assert not result.marked and result.outcome == "failed" and env.comments == []
+
+
+async def test_step_timeout_kills_backend_and_leaves_unmarked(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    hang = ReportBackend(hang=True)
+    env = PassEnv(tmp_path, report=hang)
+    result = await env.go(replace(QuintConfig(), step_timeout_minutes=cast("int", 0.002)))
+    assert result.outcome == "unfinished" and not result.marked
+    assert hang.cancelled and "report" in result.failure and env.leftovers() == []
+    (line,) = pilot_lines(caplog)
+    assert "outcome=unfinished" in line and "report:" in line
+
+
+async def test_pass_budget_exhausted_is_unfinished(tmp_path):
+    ticks = iter(range(0, 10_000, 100))
+    env = PassEnv(tmp_path)
+    result = await env.go(QuintConfig(budget_minutes=1), clock=lambda: float(next(ticks)))
+    assert result.outcome == "unfinished" and not result.marked and env.phases == []
+
+
+async def test_budget_caps_the_quint_step_timeout(tmp_path):
+    seen: list[float] = []
+
+    def tc(path, cfg, binary=None):
+        seen.append(cfg.step_timeout_minutes)
+        return TypecheckResult(True)
+
+    env = PassEnv(tmp_path, tc=tc)
+    await env.go(QuintConfig(budget_minutes=5, step_timeout_minutes=20))
+    assert seen and max(seen) <= 5
+
+
+async def test_partial_analysis_is_reported_with_a_note(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    partial = good_analysis(timed_out=True, verify="did not finish", witnesses=[])
+    env = PassEnv(tmp_path, analysis=partial)
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    assert "results above are partial" in env.report.runs[0][0]
+    (line,) = pilot_lines(caplog)
+    assert "verify_completed=false" in line
+
+
+async def test_analysis_timeout_with_no_result_is_unfinished(tmp_path):
+    empty = AnalysisResult(typecheck=TypecheckResult(True), timed_out=True)
+    env = PassEnv(tmp_path, analysis=empty)
+    result = await env.go()
+    assert result.outcome == "unfinished" and not result.marked and env.report.runs == []
+
+
+async def test_analysis_typecheck_failure_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, analysis=AnalysisResult(typecheck=TypecheckResult(False, QUINT_ERR)))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and QUINT_ERR not in result.failure
+    assert env.comments == []
+
+
+async def test_unexpected_error_is_unmarked_and_cleans_up(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path, analysis=RuntimeError("secret detail"))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and "secret detail" not in result.failure
+    assert env.leftovers() == [] and len(pilot_lines(caplog)) == 1
+
+
+async def test_pilot_record_has_the_fr_11_1_fields_and_no_trace_length(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path)
+    await env.go()
+    (line,) = pilot_lines(caplog)
+    for field in (
+        "outcome=reported",
+        "triage_verdict=model",
+        "triage_reason=r",
+        "typecheck=pass,pass",
+        "repair_rounds=0",
+        "durations=",
+        "triage:",
+        "report:",
+        "verify_completed=true",
+    ):
+        assert field in line
+    assert "trace" not in line and "moving" not in line
+
+
+def test_log_skipped_unavailable_uses_the_fixed_vocabulary(caplog):
+    caplog.set_level(logging.INFO)
+    line = qr.log_skipped_unavailable("quint binary not found")
+    assert "outcome=skipped-unavailable" in line and line in pilot_lines(caplog)
+    assert set(qr.quint_analysis.OUTCOMES) == {
+        qr.OUTCOME_REPORTED,
+        qr.OUTCOME_NOT_MODELLED,
+        qr.OUTCOME_FAILED,
+        qr.OUTCOME_SKIPPED_UNAVAILABLE,
+        qr.OUTCOME_UNFINISHED,
+    }

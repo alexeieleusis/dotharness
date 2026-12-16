@@ -68,6 +68,7 @@ NEW_KNOWLEDGE_FILES = {
     "pr-review/review-quint-triage.md",
     "pr-review/review-quint-spec.md",
     "pr-review/review-quint-consolidate.md",
+    "pr-review/review-quint-report.md",
 }
 
 

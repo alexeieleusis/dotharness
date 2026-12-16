@@ -1,4 +1,5 @@
-"""Quint review: triage step and its reply validator, the per-file spec step, and the shared typecheck repair loop.
+"""Quint review: triage step and its reply validator, the per-file spec step, the shared typecheck repair loop, and
+the pass orchestration (report step, failure semantics, timeouts, pilot logging).
 
 The triage step decides whether a PR is worth modelling (``model``) or not (``skip``) with one backend call under the
 ``quint_triage`` phase key, and validates the untrusted reply in Python before any later step uses it. A failed
@@ -7,6 +8,10 @@ validation or a failed run raises :class:`TriageError`; whether that is a failed
 
 The spec step writes one ``.qnt`` per selected file under the ``quint_spec`` phase key, then runs the shared repair
 loop once on each. One file failing never stops the others.
+
+``run_quint_pass`` runs triage, spec, consolidate, analyse and report in order (FR-9.1 to FR-9.3). Only a D-15
+failure (repair rounds exhausted) posts the harness failure comment and marks the PR; every other failure leaves it
+unmarked so the next cycle retries.
 """
 
 from __future__ import annotations
@@ -16,16 +21,18 @@ import json
 import logging
 import re
 import subprocess
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import QuintConfig
-from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, run_cmd
-from dotharness.pr_review.runners.quint_analysis import TypecheckResult
+from dotharness.pr_review.runners import quint_analysis
+from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, run_cmd, run_pr_level_pass
+from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
 
 logger = logging.getLogger(__name__)
 
@@ -566,3 +573,407 @@ async def consolidate_specs(
     if missing_names(model, required_names):
         return ConsolidateOutcome(model, repair, _ERR_CONSOLIDATE_LOST_NAMES)
     return ConsolidateOutcome(model, repair, None)
+
+
+# --- report step, failure semantics, timeouts and pilot logging (FR-7.1, FR-7.2, FR-7.4, FR-9.1 to FR-9.3, FR-11.1) ---
+
+REPORT_PHASE = "quint_report"
+REPORT_TEMPLATE = "review-quint-report.md"
+REPORT_LABEL = "Quint review"
+MAX_TRACE_CHARS = 4000
+
+OUTCOME_REPORTED = "reported"
+OUTCOME_NOT_MODELLED = "not modelled"
+OUTCOME_FAILED = "failed"
+OUTCOME_SKIPPED_UNAVAILABLE = "skipped-unavailable"
+OUTCOME_UNFINISHED = "unfinished"
+
+# O-A33-1: the D-15 failure comment is a fixed constant. It names no step, backend or Quint text (FR-7.4, NG8).
+FAILURE_COMMENT = (
+    "Quint review did not complete: the throwaway model of this change still failed its checks after the repair "
+    "attempts, so no result is reported for this pull request."
+)
+_FAIL_UNEXPECTED = "unexpected error"
+_FAIL_ALL_SPECS = "no spec could be written"
+_FAIL_ANALYSIS_TYPECHECK = "consolidated model failed its final typecheck"
+_FAIL_REPORT = "report call failed or its comment was not confirmed"
+_FAIL_TIMEOUT = "step exceeded its time limit"
+_FAIL_BUDGET = "pass exceeded its time budget"
+_FAIL_ANALYSIS_NO_RESULT = "analysis timed out before any result"
+
+_INVARIANT_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(inv\w*)", re.IGNORECASE | re.MULTILINE)
+_WITNESS_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(observed\w*|wit\w*)", re.IGNORECASE | re.MULTILINE)
+
+
+def failure_comment_body() -> str:
+    """The harness-posted D-15 failure comment: fixed text plus the shared marker, no Quint text."""
+    return f"{FAILURE_COMMENT}\n\n{QUINT_REVIEW_MARKER}"
+
+
+@dataclass(frozen=True)
+class QuintPassResult:
+    """What the pass did. ``marked`` is True when the PR is done and must not be retried (a result, skip or D-15
+    failure comment carries the marker). ``failure`` is a fixed reason naming step, backend and cause (FR-9.2); it
+    goes to logs only, never to the PR."""
+
+    outcome: str
+    marked: bool
+    failure: str | None = None
+
+
+def discover_names(model: Path) -> tuple[list[str], list[str]]:
+    """Invariant and witness names declared in ``model``: ``val inv*`` and ``val observed*``/``val wit*``."""
+    text = model.read_text(encoding="utf-8", errors="replace")
+    return list(dict.fromkeys(_INVARIANT_RE.findall(text))), list(dict.fromkeys(_WITNESS_RE.findall(text)))
+
+
+def extract_assumptions(model: Path) -> list[str]:
+    """The ``// ASSUMPTION:`` lines of ``model``, in file order, without the comment marker."""
+    lines = model.read_text(encoding="utf-8", errors="replace").splitlines()
+    return [ln.strip()[2:].strip() for ln in lines if ln.strip().startswith("// ASSUMPTION:")]
+
+
+def _trim(text: str | None) -> str:
+    text = text or ""
+    return text if len(text) <= MAX_TRACE_CHARS else text[:MAX_TRACE_CHARS] + "\n[trace truncated]"
+
+
+def describe_analysis(
+    files: Sequence[SelectedFile], assumptions: Sequence[str], result: AnalysisResult, model: Path
+) -> str:
+    """The analysis section of the report prompt. Traces appear only for violations found in this pass (D-4)."""
+    out = ["## Analysis result", "", "Modelled files:"]
+    out += [f"- {f.path}: {f.behaviour}" for f in files] or ["- (none)"]
+    out += ["", "Assumptions recorded in the model:"]
+    out += [f"- {a}" for a in assumptions] or ["- (none recorded)"]
+    out += ["", "Invariants (checked by random simulation):"]
+    for inv in result.invariants:
+        if inv.violated:
+            out.append(f"- {inv.name}: VIOLATED. Checker trace from this run:\n{_trim(inv.trace)}")
+        elif inv.error:
+            out.append(f"- {inv.name}: could not be checked")
+        else:
+            out.append(f"- {inv.name}: no violation found in the sampled runs")
+    if not result.invariants:
+        out.append("- (none checked)")
+    out += ["", "Witnesses (is the scenario reachable?):"]
+    for wit in result.witnesses:
+        state = "could not be checked" if wit.error else ("reached" if wit.reached else "NOT reached")
+        out.append(f"- {wit.observation}: {state}")
+    if not result.witnesses:
+        out.append("- (none checked)")
+    verify = result.verify or "not run"
+    out += ["", f"Exhaustive check (verify): {verify}"]
+    if result.verify == quint_analysis.VERIFY_VIOLATION:
+        out.append(f"Checker trace from this run:\n{_trim(result.verify_trace)}")
+    if result.timed_out:
+        out.append("The analysis hit its time limit: the results above are partial. Say so in the comment.")
+    out += ["", f"The model file (read-only, for your reference): {model}", ""]
+    return "\n".join(out)
+
+
+def render_report_prompt(knowledge_dir: Path, host_variables: Mapping[str, str], analysis_text: str) -> str:
+    """The report template rendered with the host's variables, then the analysis section."""
+    template = render_prompt((knowledge_dir / REPORT_TEMPLATE).read_text(encoding="utf-8"), host_variables)
+    return f"{template.rstrip()}\n\n{analysis_text}"
+
+
+def _attempts(repairs: Sequence[RepairResult]) -> list[bool]:
+    """Typecheck pass/fail per attempt, derived from the repair loop results (counts only)."""
+    attempts: list[bool] = []
+    for r in repairs:
+        attempts += [False] * max(r.typecheck_runs - 1, 0) + [r.passed]
+    return attempts
+
+
+def log_skipped_unavailable(reason: str) -> str:
+    """Log the pilot record for a pass skipped because Quint is unavailable (FR-11.1). One record per run."""
+    return quint_analysis.log_pilot(outcome=OUTCOME_SKIPPED_UNAVAILABLE, triage_reason=reason)
+
+
+class _StepTimeout(Exception):
+    """A step or the whole pass ran out of time."""
+
+
+class _Stop(Exception):
+    """End the pass with this result."""
+
+    def __init__(self, result: QuintPassResult):
+        super().__init__(result.outcome)
+        self.result = result
+
+
+@dataclass
+class _Pilot:
+    triage_verdict: str | None = None
+    triage_reason: str | None = None
+    verify_completed: bool | None = None
+    repairs: list[RepairResult] = field(default_factory=list)
+    durations: dict[str, float] = field(default_factory=dict)
+
+
+class _QuintPass:
+    """State of one pass. Each ``_step_*`` raises :class:`_Stop` to end the pass early."""
+
+    def __init__(self, quint, backend_for, args, clock, binary, typecheck_fn, analyse_fn, discover):
+        self.quint, self.args, self.clock, self.binary = quint, args, clock, binary
+        self.typecheck_fn, self.analyse_fn, self.discover = typecheck_fn, analyse_fn, discover
+        self._backend_for = backend_for
+        self.started = clock()
+        self.pilot = _Pilot()
+        self.backends: dict[str, Backend] = {}
+
+    def backend_for(self, phase: str) -> Backend:
+        self.backends[phase] = self._backend_for(phase)
+        return self.backends[phase]
+
+    def remaining(self) -> float:
+        return self.quint.budget_minutes * 60 - (self.clock() - self.started)
+
+    def limited(self) -> QuintConfig:
+        """Config whose step timeout is capped by what is left of the pass budget (so Quint children get killed)."""
+        step = min(self.quint.step_timeout_minutes, self.remaining() / 60)
+        return replace(self.quint, step_timeout_minutes=max(step, 0.0))
+
+    def typecheck(self, path: Path) -> TypecheckResult:
+        return self.typecheck_fn(path, self.limited(), binary=self.binary)
+
+    def _text(self, step: str, cause: str) -> str:
+        backend = self.backends.get(f"quint_{step}")
+        name = getattr(backend, "backend_name", "unknown") if backend is not None else "unknown"
+        return f"quint {step} step failed on backend {name}: {cause}"
+
+    def failed(self, step: str, cause: str) -> _Stop:
+        return _Stop(QuintPassResult(OUTCOME_FAILED, False, self._text(step, cause)))
+
+    def unfinished(self, step: str, cause: str) -> _Stop:
+        return _Stop(QuintPassResult(OUTCOME_UNFINISHED, False, self._text(step, cause)))
+
+    async def exhausted(self, step: str) -> _Stop:
+        """D-15: the harness (never the agent) posts the fixed failure comment, and the PR is marked."""
+        try:
+            await self.args.post_comment(failure_comment_body())
+        except Exception:
+            logger.exception("PR #%d: could not post the quint failure comment", self.args.pr_number)
+            return self.failed(step, "failure comment could not be posted")
+        return _Stop(QuintPassResult(OUTCOME_FAILED, True, self._text(step, "repair rounds exhausted")))
+
+    async def timed(self, step: str, make: Callable[[], Awaitable[Any]]) -> Any:
+        step_limit = self.quint.step_timeout_minutes * 60
+        limit = min(step_limit, self.remaining())
+        if limit <= 0:
+            raise self.unfinished(step, _FAIL_BUDGET)
+        begin = self.clock()
+        try:
+            return await asyncio.wait_for(make(), timeout=limit)
+        except TimeoutError as e:
+            raise self.unfinished(step, _FAIL_TIMEOUT if limit >= step_limit else _FAIL_BUDGET) from e
+        finally:
+            self.pilot.durations[step] = self.clock() - begin
+
+
+@dataclass(frozen=True)
+class PassArgs:
+    knowledge_dir: Path
+    pr_number: int
+    changed_files: Sequence[str]
+    pr_context: str
+    clone_dir: str
+    skills_dir: Path
+    java_available: bool
+    path_exists: PathExists
+    post_comment: PostComment
+    has_comment: Callable[[], Awaitable[bool | None]]
+    host_variables: Mapping[str, str]
+
+
+async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
+    a, pilot = p.args, p.pilot
+
+    try:
+        triaged = await p.timed(
+            "triage",
+            lambda: triage(
+                p.quint,
+                p.backend_for,
+                knowledge_dir=a.knowledge_dir,
+                changed_files=a.changed_files,
+                pr_context=a.pr_context,
+                cwd=a.clone_dir,
+                path_exists=a.path_exists,
+                post_comment=a.post_comment,
+            ),
+        )
+    except TriageError as e:
+        raise p.failed("triage", str(e)) from e
+    if isinstance(triaged, TriageSkip):
+        pilot.triage_verdict, pilot.triage_reason = VERDICT_SKIP, triaged.reason
+        return QuintPassResult(OUTCOME_NOT_MODELLED, True)
+    pilot.triage_verdict, pilot.triage_reason = VERDICT_MODEL, triaged.reason
+
+    files = triaged.files
+    model = await _spec_and_consolidate(p, files, temp_dir)
+    analysis = await _analyse(p, model)
+    prompt = render_report_prompt(
+        a.knowledge_dir, a.host_variables, describe_analysis(files, extract_assumptions(model), analysis, model)
+    )
+
+    async def build_prompt() -> str:
+        return prompt
+
+    reported = await p.timed(
+        "report",
+        lambda: run_pr_level_pass(
+            a.pr_number,
+            p.backend_for(REPORT_PHASE),
+            str(temp_dir),
+            is_done=False,
+            build_prompt=build_prompt,
+            has_comment_fn=a.has_comment,
+            label=REPORT_LABEL,
+        ),
+    )
+    if reported is not True:
+        raise p.failed("report", _FAIL_REPORT)
+    return QuintPassResult(OUTCOME_REPORTED, True)
+
+
+async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], temp_dir: Path) -> Path:
+    """Spec per file, then consolidate; returns the consolidated model or raises :class:`_Stop`."""
+    a, pilot = p.args, p.pilot
+    specs = await p.timed(
+        "spec",
+        lambda: write_specs(
+            p.quint,
+            p.backend_for,
+            knowledge_dir=a.knowledge_dir,
+            files=files,
+            pr_context=a.pr_context,
+            clone_dir=a.clone_dir,
+            skills_dir=a.skills_dir,
+            temp_dir=temp_dir,
+            typecheck=p.typecheck,
+        ),
+    )
+    pilot.repairs += [o.repair for o in specs if o.repair is not None]
+    good = [o for o in specs if o.ok]
+    if not good:
+        if any(o.repair is not None and not o.repair.passed for o in specs):
+            raise await p.exhausted("spec")
+        raise p.failed("spec", _FAIL_ALL_SPECS)
+
+    paths = [o.spec for o in good]
+    required = list(dict.fromkeys(n for path in paths for names in p.discover(path) for n in names))
+    outcome = await p.timed(
+        "consolidate",
+        lambda: consolidate_specs(
+            p.backend_for,
+            knowledge_dir=a.knowledge_dir,
+            specs=paths,
+            pr_context=a.pr_context,
+            clone_dir=a.clone_dir,
+            skills_dir=a.skills_dir,
+            temp_dir=temp_dir,
+            typecheck=p.typecheck,
+            required_names=required,
+        ),
+    )
+    if outcome.repair is not None:
+        pilot.repairs.append(outcome.repair)
+    if not outcome.ok or outcome.model is None:
+        if outcome.repair is not None and not outcome.repair.passed:
+            raise await p.exhausted("consolidate")
+        raise p.failed("consolidate", outcome.failure or _FAIL_ALL_SPECS)
+    return outcome.model
+
+
+async def _analyse(p: _QuintPass, model: Path) -> AnalysisResult:
+    invariants, witnesses = p.discover(model)
+    analysis: AnalysisResult = await p.timed(
+        "analyse",
+        lambda: asyncio.to_thread(
+            p.analyse_fn,
+            model,
+            p.limited(),
+            invariants=invariants,
+            witnesses=witnesses,
+            java_available=p.args.java_available,
+            binary=p.binary,
+        ),
+    )
+    p.pilot.durations.update({f"analyse:{k}": v for k, v in analysis.durations.items()})
+    p.pilot.verify_completed = analysis.verify_completed
+    if not analysis.typecheck.passed and not analysis.timed_out:
+        raise p.failed("analyse", _FAIL_ANALYSIS_TYPECHECK)
+    # O-A33-3: only the analyse step defines a partial result; with nothing finished there is nothing to report.
+    if analysis.timed_out and not (analysis.invariants or analysis.witnesses):
+        raise p.unfinished("analyse", _FAIL_ANALYSIS_NO_RESULT)
+    return analysis
+
+
+async def run_quint_pass(
+    quint: QuintConfig,
+    backend_for: BackendFor,
+    *,
+    knowledge_dir: Path,
+    pr_number: int,
+    changed_files: Sequence[str],
+    pr_context: str,
+    clone_dir: str,
+    skills_dir: Path,
+    java_available: bool,
+    path_exists: PathExists,
+    post_comment: PostComment,
+    has_comment: Callable[[], Awaitable[bool | None]],
+    host_variables: Mapping[str, str],
+    binary: str | None = None,
+    typecheck_fn: Callable[..., TypecheckResult] = quint_analysis.typecheck,
+    analyse_fn: Callable[..., AnalysisResult] = quint_analysis.analyse,
+    discover: Callable[[Path], tuple[list[str], list[str]]] = discover_names,
+    clock: Callable[[], float] = time.monotonic,
+    temp_base: Path | None = None,
+) -> QuintPassResult:
+    """Run triage, spec, consolidate, analyse and report in order, with one pilot log record (FR-11.1).
+
+    Backends come only from ``backend_for(step)``; none falls back to another (FR-9.2). Any failure other than D-15
+    returns ``marked=False`` so the pass retries next cycle (FR-9.1). D-15 (a repair loop that ran out of rounds)
+    posts :data:`FAILURE_COMMENT` with the marker via ``post_comment`` and ends the pass with ``marked=True``. Each
+    step is limited to ``step_timeout_minutes`` and the pass to ``budget_minutes`` (FR-9.3): a backend step is
+    cancelled, which kills its process, and the analysis helper kills its own Quint child. Partial results are
+    reported only for the analyse step (O-A33-3). Nothing here writes to the clone; scratch files live in a temp dir.
+    """
+    args = PassArgs(
+        knowledge_dir,
+        pr_number,
+        changed_files,
+        pr_context,
+        clone_dir,
+        skills_dir,
+        java_available,
+        path_exists,
+        post_comment,
+        has_comment,
+        host_variables,
+    )
+    state = _QuintPass(quint, backend_for, args, clock, binary, typecheck_fn, analyse_fn, discover)
+    try:
+        with quint_analysis.analysis_dir(quint.keep, base=temp_base) as temp_dir:
+            result = await _steps(state, temp_dir)
+    except _Stop as stop:
+        result = stop.result
+    except Exception:
+        logger.exception("PR #%d: quint pass crashed", pr_number)
+        result = QuintPassResult(OUTCOME_FAILED, False, f"quint pass failed: {_FAIL_UNEXPECTED}")
+    if result.failure:
+        logger.error("PR #%d: %s", pr_number, result.failure)
+    pilot = state.pilot
+    quint_analysis.log_pilot(
+        outcome=result.outcome,
+        triage_verdict=pilot.triage_verdict,
+        triage_reason=pilot.triage_reason,
+        typecheck_attempts=_attempts(pilot.repairs),
+        repair_rounds=sum(r.repair_rounds for r in pilot.repairs) if pilot.repairs else None,
+        durations=pilot.durations,
+        verify_completed=pilot.verify_completed,
+    )
+    return result
