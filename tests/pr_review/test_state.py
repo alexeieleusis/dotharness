@@ -660,3 +660,57 @@ def test_legacy_state_file_without_conventions_key_does_not_raise(tmp_xdg):
     assert state.prune_self_review_state("acme-frontend", {1})["conventions_reviewed_prs"] == []
     state.add_conventions_reviewed_pr("acme-frontend", 1)
     assert state.get_conventions_reviewed_prs("acme-frontend") == {1}
+
+
+def test_add_quint_reviewed_pr_is_independent_of_other_state(tmp_xdg):
+    state.write_self_review_state("acme-frontend", [7])
+    state.add_design_reviewed_pr("acme-frontend", 8)
+    state.add_conventions_reviewed_pr("acme-frontend", 85)
+    state.add_quint_reviewed_pr("acme-frontend", 9)
+    got = state.get_quint_reviewed_prs("acme-frontend")
+    assert got == {9}
+    assert isinstance(got, set)
+    assert state.get_design_reviewed_prs("acme-frontend") == {8}
+    assert state.get_conventions_reviewed_prs("acme-frontend") == {85}
+    assert state.read_self_review_state("acme-frontend")["reviewed_prs"] == [7]
+
+
+def test_add_quint_reviewed_pr_is_idempotent_and_sorted(tmp_xdg, monkeypatch):
+    state.add_quint_reviewed_pr("acme-frontend", 9)
+    state.add_quint_reviewed_pr("acme-frontend", 3)
+    assert state.read_self_review_state("acme-frontend")["quint_reviewed_prs"] == [3, 9]
+    calls = []
+    monkeypatch.setattr(state, "atomic_write_text", lambda *a: calls.append(a))
+    state.add_quint_reviewed_pr("acme-frontend", 9)
+    assert calls == []
+
+
+def test_prune_self_review_state_drops_quint_reviewed_prs_too(tmp_xdg, monkeypatch):
+    state.write_self_review_state("acme-frontend", [9])
+    state.add_quint_reviewed_pr("acme-frontend", 7)
+    state.add_quint_reviewed_pr("acme-frontend", 9)
+    calls = []
+    real = state.atomic_write_text
+    monkeypatch.setattr(state, "atomic_write_text", lambda *a: (calls.append(a), real(*a)))
+    result = state.prune_self_review_state("acme-frontend", {9})
+    assert result["quint_reviewed_prs"] == [9]
+    assert len(calls) == 1
+    assert state.get_quint_reviewed_prs("acme-frontend") == {9}
+
+
+def test_quint_key_is_lazy_so_inactive_state_bytes_are_unchanged(tmp_xdg):
+    state_file = tmp_xdg / "state" / "acme-frontend" / "self_review.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        '{"version": 1, "reviewed_prs": [1], "partial_reviews": {}, "design_reviewed_prs": [],'
+        ' "traceability_reviewed_prs": [], "regret_reviewed_prs": [], "conventions_reviewed_prs": []}'
+    )
+    assert "quint_reviewed_prs" not in state.read_self_review_state("acme-frontend")
+    assert state.get_quint_reviewed_prs("acme-frontend") == set()
+    result = state.prune_self_review_state("acme-frontend", {1})
+    assert "quint_reviewed_prs" not in result
+    state.add_design_reviewed_pr("acme-frontend", 1)
+    state.add_conventions_reviewed_pr("acme-frontend", 1)
+    assert "quint_reviewed_prs" not in state_file.read_text()
+    state.add_quint_reviewed_pr("acme-frontend", 1)
+    assert state.get_quint_reviewed_prs("acme-frontend") == {1}

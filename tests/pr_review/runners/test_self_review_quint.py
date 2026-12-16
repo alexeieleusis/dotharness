@@ -1,0 +1,199 @@
+"""self_review wiring for the Quint pass: the call site, the quint_reviewed_prs marker, and byte-identical behaviour
+when Quint is inactive (A4a-G1..G4, NF3, NF5). run_quint_pass itself is covered in test_quint_review.py."""
+
+import json
+import logging
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from dotharness.pr_review import state
+from dotharness.pr_review.config import QuintAvailability
+from dotharness.pr_review.runners import quint_review, self_review
+from dotharness.pr_review.runners.quint_review import QuintPassResult
+from tests.pr_review.runners.runner_support import make_change_request, make_scaffold
+from tests.pr_review.runners.test_self_review import _cfg, _setup_knowledge
+
+_SR = "dotharness.pr_review.runners.self_review"
+_SLUG = "acme-frontend"
+_AVAILABLE = QuintAvailability(
+    active=True, binary="/bin/quint", skills_dir=Path("/vendor/quint/skills"), java_available=True
+)
+_UNAVAILABLE = QuintAvailability(active=False, reason="quint binary not found")
+
+
+@pytest.fixture(autouse=True)
+def _no_reviewer_lookup():
+    with patch("dotharness.pr_review.runners.common.was_review_requested", return_value=False):
+        yield
+
+
+def _done_state(number, **extra):
+    """Every non-Quint pass finished for PR ``number``, as a file written before the Quint key existed."""
+    data = {
+        "version": 1,
+        "reviewed_prs": [number],
+        "partial_reviews": {},
+        "design_reviewed_prs": [number],
+        "traceability_reviewed_prs": [number],
+        "regret_reviewed_prs": [number],
+        "conventions_reviewed_prs": [],
+        **extra,
+    }
+    path = state._state_path(_SLUG, state.SELF_REVIEW_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+    return path
+
+
+class Cycle:
+    def __init__(self):
+        self.run_pass = AsyncMock()
+        self.check = MagicMock()
+        self.build_backend = MagicMock()
+        self.checkout = AsyncMock()
+        self.backend = None
+
+
+async def _cycle(tmp_path, number, *, enabled=True, availability=_AVAILABLE, result=None, error=None, prs=None):
+    _setup_knowledge(tmp_path)
+    cfg = _cfg(tmp_path)
+    cfg.quint.enabled = enabled
+    c = Cycle()
+    c.check.return_value = availability
+    outcome = result or QuintPassResult("reported", True)
+
+    async def run_pass(quint, backend_for, **kwargs):
+        if error:
+            raise error
+        backend_for("quint_triage")
+        return outcome
+
+    c.run_pass.side_effect = run_pass
+    prs = prs or [number]
+    with (
+        patch(f"{_SR}.open_host", return_value=make_scaffold()),
+        patch(f"{_SR}.host_current_user", return_value="alice"),
+        patch(f"{_SR}._list_my_prs", return_value=[make_change_request(n, url="u", head_reference="b") for n in prs]),
+        patch(f"{_SR}.check_review_summary_comment_status", return_value=True),
+        patch(f"{_SR}.git_detach_and_record", return_value="sha"),
+        patch(f"{_SR}.git_fetch_and_checkout", c.checkout),
+        patch(f"{_SR}.git_restore"),
+        patch(f"{_SR}.get_vibe_heal_context", return_value=None),
+        patch(f"{_SR}.get_pr_description", return_value=None),
+        patch(f"{_SR}.get_pr_base_branch", return_value="main"),
+        patch(f"{_SR}.get_pr_head_sha", return_value="abc123"),
+        patch(f"{_SR}.get_change_request", return_value=make_change_request(number)),
+        patch(f"{_SR}.get_changed_files", return_value=["a.py"]),
+        patch(f"{_SR}.Backend") as backend,
+        patch(f"{_SR}.check_quint_availability", c.check),
+        patch(f"{_SR}.build_backend", c.build_backend),
+        patch.object(quint_review, "run_quint_pass", c.run_pass),
+    ):
+        await self_review._run_locked(cfg)
+    c.backend = backend
+    return c
+
+
+async def test_quint_only_outstanding_pr_runs_pass_and_is_marked(tmp_xdg, tmp_path):
+    _done_state(80)
+    c = await _cycle(tmp_path, 80)
+    c.run_pass.assert_awaited_once()
+    args, kwargs = c.run_pass.call_args
+    assert args[0].enabled is True
+    assert kwargs["pr_number"] == 80
+    assert kwargs["changed_files"] == ["a.py"]
+    assert kwargs["skills_dir"] == Path("/vendor/quint/skills")
+    assert kwargs["binary"] == "/bin/quint"
+    assert kwargs["java_available"] is True
+    assert state.get_quint_reviewed_prs(_SLUG) == {80}
+    # The backend factory handed over resolves phases through build_backend, never the self_review backend.
+    assert c.build_backend.call_args.args[1] == "quint_triage"
+
+
+async def test_quint_pass_not_rerun_once_marked(tmp_xdg, tmp_path):
+    _done_state(81, quint_reviewed_prs=[81])
+    c = await _cycle(tmp_path, 81)
+    c.run_pass.assert_not_called()
+    c.check.assert_not_called()
+    c.checkout.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "result", [QuintPassResult("failed", False, "boom"), QuintPassResult("unfinished", False, "slow")]
+)
+async def test_unmarked_result_leaves_pr_for_next_cycle(tmp_xdg, tmp_path, result):
+    _done_state(82)
+    c = await _cycle(tmp_path, 82, result=result)
+    c.run_pass.assert_awaited_once()
+    assert 82 not in state.get_quint_reviewed_prs(_SLUG)
+
+
+async def test_exception_in_pass_is_logged_and_not_marked(tmp_xdg, tmp_path, caplog):
+    _done_state(83)
+    with caplog.at_level(logging.ERROR):
+        await _cycle(tmp_path, 83, error=RuntimeError("boom"))
+    assert 83 not in state.get_quint_reviewed_prs(_SLUG)
+    assert "quint review error" in caplog.text
+
+
+async def test_unavailable_skips_silently_without_state_change(tmp_xdg, tmp_path, caplog):
+    path = _done_state(84)
+    before = path.read_bytes()
+    with caplog.at_level(logging.INFO):
+        c = await _cycle(tmp_path, 84, availability=_UNAVAILABLE)
+    c.run_pass.assert_not_called()
+    c.build_backend.assert_not_called()
+    c.checkout.assert_not_called()
+    assert path.read_bytes() == before
+    assert caplog.text.count("quint pilot:") == 1
+    assert "skipped-unavailable" in caplog.text
+    assert "quint binary not found" in caplog.text
+
+
+async def test_availability_checked_once_per_cycle_for_many_prs(tmp_xdg, tmp_path):
+    _done_state(85)
+    c = await _cycle(tmp_path, 85, prs=[85, 86])
+    c.check.assert_called_once()
+
+
+async def test_nothing_outstanding_skips_availability_check(tmp_xdg, tmp_path):
+    _done_state(87, quint_reviewed_prs=[87])
+    c = await _cycle(tmp_path, 87)
+    c.check.assert_not_called()
+
+
+async def test_marker_state_is_pruned_for_closed_prs(tmp_xdg, tmp_path):
+    _done_state(88, quint_reviewed_prs=[88, 99])
+    await _cycle(tmp_path, 88)
+    assert state.get_quint_reviewed_prs(_SLUG) == {88}
+
+
+@pytest.mark.parametrize("enabled", [False, None])
+async def test_inactive_is_byte_identical_and_touches_nothing_quint(tmp_xdg, tmp_path, enabled):
+    # PR 89 is not in reviewed_prs but its summary comment exists, so the cycle writes other state
+    # (reviewed_prs) through write_self_review_state: the file is rewritten whole.
+    path = _done_state(89, reviewed_prs=[])
+    expected = json.loads(path.read_text())
+    expected["reviewed_prs"] = [89]
+    if enabled is None:
+        # No [quint] section at all: the untouched default config.
+        c = await _cycle(tmp_path, 89, enabled=False)
+    else:
+        c = await _cycle(tmp_path, 89, enabled=enabled)
+    assert path.read_bytes() == json.dumps(expected).encode()
+    assert "quint_reviewed_prs" not in path.read_text()
+    c.check.assert_not_called()
+    c.build_backend.assert_not_called()
+    c.run_pass.assert_not_called()
+    c.backend.assert_called_once()  # only self_review's own backend, built as before
+    c.checkout.assert_not_called()
+
+
+async def test_active_cycle_writes_key_only_for_marked_pr(tmp_xdg, tmp_path):
+    path = _done_state(90)
+    await _cycle(tmp_path, 90, result=QuintPassResult("failed", False, "x"))
+    assert "quint_reviewed_prs" not in path.read_text()
+    await _cycle(tmp_path, 90)
+    assert json.loads(path.read_text())["quint_reviewed_prs"] == [90]
