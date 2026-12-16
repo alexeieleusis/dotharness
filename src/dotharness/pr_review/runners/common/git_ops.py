@@ -249,7 +249,8 @@ async def _preserve_unpushed_commits(branch: str, cwd: str, env: dict, pr_number
     else:
         logger.error(
             "git_restore: %s has unpushed commit(s) at %s that could NOT be preserved under a recovery ref "
-            "— they will be lost when the local branch is deleted",
+            "— keeping the local branch so they are not lost",
             branch,
             branch_sha,
         )
+        raise RuntimeError(f"could not save recovery ref {recovery_ref} for {branch}")  # noqa: TRY003

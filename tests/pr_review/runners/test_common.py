@@ -223,7 +223,10 @@ async def test_git_restore_skips_preserve_check_when_branch_empty(tmp_path):
 
 
 async def test_git_restore_logs_error_when_recovery_ref_cannot_be_saved(tmp_path, caplog):
+    calls = []
+
     def side_effect(cmd, **kwargs):
+        calls.append(cmd)
         if "rev-parse" in cmd:
             return MagicMock(returncode=0, stdout=b"deadbeef1234\n", stderr=b"")
         if "merge-base" in cmd:
@@ -238,6 +241,8 @@ async def test_git_restore_logs_error_when_recovery_ref_cannot_be_saved(tmp_path
     ):
         await git_restore("orig-sha", "my-branch", str(tmp_path), {})
     assert any("could NOT be preserved" in r.message for r in caplog.records)
+    # the branch must be kept: no `branch -D` when the recovery ref could not be written
+    assert not any(c[:3] == ["git", "branch", "-D"] for c in calls)
 
 
 async def test_git_restore_completes_when_cancelled(tmp_path):
