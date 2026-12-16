@@ -103,3 +103,23 @@ def test_handoff_contract_strings_with_real_confirm(tmp_path, monkeypatch, capsy
     assert f"Prompt written to: {tmp_path / 'stage_prompt.md'}" in out
     assert f"Expected output at: {output_path}" in out
     assert out.count("Agent finished writing output? [y/N]") == 2
+
+
+def test_en_prompt_file_is_byte_identical(tmp_path, monkeypatch):
+    monkeypatch.setattr(handoff.typer, "confirm", _confirm_and_write(tmp_path / "stage_output.md", "x"))
+
+    run_handoff("do the thing\n", tmp_path, "stage", target_language="en")
+
+    assert (tmp_path / "stage_prompt.md").read_bytes() == b"do the thing\n"
+
+
+def test_es_prompt_file_starts_with_input_and_ends_with_directive(tmp_path, monkeypatch):
+    from dotharness.language import language_directive
+
+    monkeypatch.setattr(handoff.typer, "confirm", _confirm_and_write(tmp_path / "stage_output.md", "x"))
+
+    run_handoff("do the thing", tmp_path, "stage", target_language="es")
+
+    text = (tmp_path / "stage_prompt.md").read_text()
+    assert text.startswith("do the thing")
+    assert text.endswith(language_directive("es"))
