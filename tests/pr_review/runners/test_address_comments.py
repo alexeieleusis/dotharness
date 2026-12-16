@@ -455,6 +455,7 @@ async def _run_with_real_restore(tmp_path, push_rc):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd", side_effect=fake) as mock_run,
         patch("dotharness.pr_review.runners.common.run_cmd", side_effect=fake),
+        patch("dotharness.pr_review.runners.common.git_diff.run_cmd", side_effect=fake),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
         patch("dotharness.pr_review.runners.address_comments.state.record_replied_comment") as rec_replied,
         patch("dotharness.pr_review.runners.address_comments.state.record_handled_comment") as rec_handled,
@@ -530,6 +531,7 @@ async def test_stops_processing_comments_after_history_rewrite(tmp_xdg, tmp_path
         patch("dotharness.pr_review.runners.address_comments.git_restore") as mock_restore,
         patch("dotharness.pr_review.runners.address_comments.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_diff.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -985,6 +987,7 @@ async def test_address_single_comment_history_rewrite_detection(
     with (
         patch("dotharness.pr_review.runners.address_comments.run_cmd", run_cmd_mock),
         patch("dotharness.pr_review.runners.common.run_cmd", run_cmd_mock),
+        patch("dotharness.pr_review.runners.common.git_diff.run_cmd", run_cmd_mock),
         caplog.at_level("ERROR"),
     ):
         post_sha, rewritten = await _address_single_comment(
