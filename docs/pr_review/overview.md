@@ -2,8 +2,7 @@
 
 Generic PR automation with configurable AI backends.
 
-The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ on purpose: the config files keep the
-old prefix so existing setups keep working.
+The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ on purpose. The config files keep the old prefix so existing setups keep working.
 
 - [Configuration](configuration.md) — the `.harness.toml` file every command reads.
 - [Commands](commands/index.md) — `review-prs`, `focused-review`, `review-requested`, `self-review`, `address-comments`, and `local-review` (offline, with an optional `--address` phase).

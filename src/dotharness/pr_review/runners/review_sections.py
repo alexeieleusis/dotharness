@@ -160,7 +160,7 @@ def build_file_review_section(file: str, diff: str, abs_path: str) -> str:
                 reason = f"The diff touches {diff_lines} of {total_lines} lines ({pct}% of the file)."
 
     if omit:
-        note = f"Note: {reason} The diff has been omitted; please review the whole file instead."
+        note = f"Note: {reason} The diff has been omitted. Please review the whole file instead."
         return f"\n\n{file_ref}\n\n## File: {file}\n{note}"
     return f"\n\n{file_ref}\n\n## Diff for {file}\n{diff}"
 
@@ -278,13 +278,14 @@ def build_test_layer_section(enabled: bool, summary: str | None) -> str:
             "\n\n## Test Layers\n"
             "The separate test-layer pass could NOT run (backend failure or timeout), so its result is "
             "unknown. Do not say it found no issues. Include a `## Test Layers` subsection in your "
-            "PR-level comment stating that the test-layer review did not complete and needs a re-run."
+            "PR-level comment. The subsection must state that the test-layer review did not complete "
+            "and needs a re-run."
         )
     return (
         "\n\n## Test Layers\n"
         "A separate test-layer pass has already run and posted its own inline comments. Include the "
-        "text between the lines below verbatim in your single `# Design Review` PR-level comment, "
-        "under a `## Test Layers` subheading placed after your design summary and before the "
-        "marker. Do not re-post those inline findings.\n\n"
+        "text between the lines below verbatim in your single `# Design Review` PR-level comment. "
+        "Add a `## Test Layers` subheading after your design summary and before the marker. Do not "
+        "re-post those inline findings.\n\n"
         f"---\n{summary}\n---"
     )

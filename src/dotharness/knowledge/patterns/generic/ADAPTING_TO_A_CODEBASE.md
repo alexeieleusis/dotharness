@@ -75,11 +75,11 @@ Serialization  → serializers.py (output)
 
 - **Framework unit ≈ role.** Sometimes the framework provides a unit that already has one responsibility (a "controller", a "reducer", a "use-case", a "hook", a "saga", a "resolver"). Use it for the closest role.
 - **The framework's required classes are usually Entry points or Adapters.** Keep them thin.
-- **Where the framework offers no home for pure logic, create one.** A plain module/file of functions with no framework imports is almost always possible.
+- **Where the framework offers no home for pure logic, create one.** Creating a plain module/file of functions with no framework imports is almost always possible.
 - **Merge roles when the framework fuses them.** Keep the *logic placement* rule: rules still go in pure functions.
 - **Active Record / ORM-heavy frameworks**: treat the model as Contracts + Adapter. Put rules in standalone domain functions that take plain data, not in model callbacks.
 - **Declarative/config-driven frameworks** (schemas, DSLs, workflow definitions): the config is Contracts/Domain. Keep logic you'd otherwise embed in config as testable functions invoked from it, if the framework permits.
-- **Functional vs. OO**: functions-and-data or classes-with-injected-collaborators are equally valid. Pick the local style.
+- **Functional vs. OO**: functions with data, or classes with injected collaborators, are equally valid. Pick the local style.
 
 ---
 
@@ -104,7 +104,7 @@ If the codebase makes a non-negotiable impossible (rare), say so explicitly. Not
 
 - **Match the neighbors.** New code should look like the best nearby code, plus pure domain functions.
 - **Introduce at most one new idea per change.** Adding a `domain` module is one idea. Restructuring directories is a separate PR.
-- **Prove the seam with a test.** The first domain test is the evidence the extraction worked.
+- **Prove the seam with a test.** The first domain test is the evidence that the extraction worked.
 - **Leave the code a little cleaner, not rebuilt.** Don't migrate unrelated code unless asked (see [QUICK_START_MIGRATION.md](./QUICK_START_MIGRATION.md)).
 
 ---

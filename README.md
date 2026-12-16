@@ -34,15 +34,15 @@ uv run pytest         # confirm it works
 uv tool install --editable ~/.harness
 ```
 
-The first four tools are migrated into `dotharness` (see
-[`docs/migration-ledger.md`](docs/migration-ledger.md)); `code_health` was written
+The first four tools were migrated into `dotharness` (see
+[`docs/migration-ledger.md`](docs/migration-ledger.md)). `code_health` was written
 in `dotharness` directly.
 
 ## Layout
 
 - `src/dotharness/` — The `dotharness` Python package, including
-  `src/dotharness/knowledge/`: the packaged Markdown knowledge files consumed by AI
-  runners, model- and tool-agnostic
+  `src/dotharness/knowledge/`: the packaged Markdown knowledge files that AI runners
+  consume. They are model- and tool-agnostic
 - `tests/` — Tests for the package
 - `docs/` — Documentation site (built with `uv run zensical build -s`), including
   the migration ledger and contributor notes

@@ -27,7 +27,7 @@
 - **Incremental.** The code works after every step. Each step is independently shippable.
 - **Characterize before you change.** Pin current behavior with tests first.
 - **Extract before you rewrite.** Move logic as-is, then improve.
-- **Domain first.** Pull rules out before rearranging anything else.
+- **Domain first.** Extract the rules before rearranging anything else.
 - **Keep the public interface stable** while internals change.
 - **Scope tightly.** Migrate the code you're touching, not the whole module.
 
@@ -113,7 +113,7 @@ Find direct calls inside code that contains business rules. They target the data
 
 1. Create (or reuse) an adapter exposing simple operations.
 2. Move the call behind it. Translate external shapes to your contracts.
-3. Inject the adapter into the code that used the raw call.
+3. Inject the adapter into the code that made the direct call.
 4. Add an in-memory fake. Use it in unit tests.
 
 **Check:** domain functions no longer use I/O directly. The characterization tests still pass.
@@ -151,7 +151,7 @@ Now that seams exist:
 1. Domain tests for every extracted rule (already added in Step 2).
 2. Action tests with fake adapters.
 3. Integration test for the orchestrator.
-4. Keep or trim the characterization tests. Keep the ones that still express meaningful end-to-end behavior. Delete the redundant ones.
+4. Keep or trim the characterization tests. Keep the ones that still capture meaningful end-to-end behavior. Delete the redundant ones.
 
 ---
 

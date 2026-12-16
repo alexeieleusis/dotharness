@@ -204,7 +204,7 @@ async def test_supplied_block_is_rendered_with_scope_and_stop_wording(env: Env) 
 
 def test_build_execution_prompt_covers_both_cases() -> None:
     text = " ".join(knowledge_file("spec-prism-flow/build-execution-prompt.md").read_text().split())
-    assert "declared `Scope`, plus the files in the leaf's" in text
+    assert "outside the declared `Scope`. It may also touch the files in the leaf's" in text
     assert "Without such a list, the declared `Scope` alone applies" in text
 
 

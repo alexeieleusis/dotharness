@@ -15,7 +15,7 @@ page uses them. The design page's "Terms used here" list (under Inventory) is th
 1. List the capability interfaces in the design page section "Interfaces" (`Session`, `Repository`, `ChangeRequests`,
    `Discussion`, `Checks`, `WorkItems`).
 2. Pick the subset that `examplehost` can honor.
-3. Leave the others undeclared. An unimplemented capability is declared absent, not stubbed.
+3. Leave the others undeclared. Declare an unimplemented capability absent, not stubbed.
 
 Pointers: "Interfaces" and "Declarations", subsection "Capabilities".
 
@@ -25,7 +25,7 @@ Pointers: "Interfaces" and "Declarations", subsection "Capabilities".
    rules.
 2. Declare the capabilities chosen in section 1.
 3. Declare the limits (time and list bounds) the host enforces.
-4. Declare the anchor rules for inline review comments, if `Discussion` is declared.
+4. Declare the anchor rules for inline review comments, if you declare `Discussion`.
 
 Pointers: "Declarations" (subsections "Capabilities", "Limits" and "Anchor and anchor rules") and "Reference implementation
 values", which shows what the reference implementation declares.
@@ -38,7 +38,7 @@ values", which shows what the reference implementation declares.
 3. Raise `OSError` from `for_current_branch` and `post_review` when the host client is not installed. `Session.available()` returns
    `False` instead and never raises.
 4. Return `reason` in `ReviewPostResult` only when `fell_back` is true.
-5. Provide the comments script (added in interface version 3; the current version is 4). `Discussion.comments_script()` returns the path of a stdlib-only Python
+5. Provide the comments script. Interface version 3 added it, and the current version is 4. `Discussion.comments_script()` returns the path of a stdlib-only Python
    file with the `fetch` and `reply` subcommands. It must exist, must not import `dotharness`, and must make its own host calls
    (the reference host ships `src/dotharness/code_host/scripts/pr-comments.py`). Runners run this file as a child process and
    no consumer names a script path. A host that cannot provide one does not declare `Capability.DISCUSSION`.
@@ -55,17 +55,17 @@ These points are easy to miss. The conformance suite asserts each one.
    `CodeHostTimeoutError` with `write=False`. A failure message holds the exit code only: no command text, no token.
 2. **Agent environment.** `Session.agent_environment_names()` returns the variable names as data. `Session.agent_environment(base)`
    returns the base entries first, in their own order, and then the credential variables. A credential variable overrides a
-   base entry of the same name. `base` is not changed. The reference returns `GITHUB_TOKEN` and `GH_TOKEN` (DEV-5): the names
-   of `examplehost` are its own, and a consumer reads them from this method.
+   base entry of the same name. `agent_environment` does not change `base`. The reference returns `GITHUB_TOKEN` and `GH_TOKEN` (DEV-5): the names
+   are `examplehost`'s own, and a consumer reads them from this method.
 3. **Checks.** Declare `Capability.CHECKS` only when all four methods work: `list_checks` (every run of every check, the
-   `required_only` subset, an empty sequence when there are none), `list_workflows` (the active workflows; more than the declared
+   `required_only` subset, an empty sequence when there are none), `list_workflows` (the active workflows, and more than the declared
    bound raises), `failed_log` (the failing part of a job log, or a `CodeHostError` when the check names no job or run) and
    `get_job` (the job and its first failed step, `None` when no step failed). Pending checks are a result, not an error.
-4. **Failed is not empty.** A request that failed raises `CodeHostError`. A result that is empty is returned. Only a confirmed
+4. **Failed is not empty.** A request that failed raises `CodeHostError`. If the result is empty, return it. Only a confirmed
    absence is `None` (`WorkItems.get`) or an empty sequence.
 5. **Reads that page.** A read declared unbounded (`None`) returns every item over a page boundary. Retry a failed page as the
    declaration says (`page_attempts`, `page_retry_delay_seconds`), but never retry a timeout or an authentication error. A read
-   over its declared bound raises. It never cuts the result short.
+   over its declared bound raises. It never truncates the result.
 6. **Timeouts.** A read that times out raises `CodeHostTimeoutError` with `write=False`. A write raises it with `write=True`,
    including the write step of a method that reads first (`mark_viewed`).
 7. **Writes that pin a revision.** `squash_merge(expected_head=...)` raises `CodeHostError` and changes nothing when the head
@@ -83,34 +83,35 @@ The rule did not change the interface version (it adds only defaulted fields and
 1. **Append in the three posting methods.** `Discussion.post_comment`, `post_review` and `reply` end every text they post with the
    disclaimer, after a blank line, as plain text. `post_review` does this for the review body, every inline comment and the
    fallback comment. Use `append_disclaimer`, `DISCLAIMER`, `DISCLAIMER_SEPARATOR` and `DISCLAIMER_SUFFIX_LEN` from
-   `dotharness.code_host.limits`. The append is idempotent: a text that already ends with the disclaimer is not given a second
+   `dotharness.code_host.limits`. The append is idempotent: a text that already ends with the disclaimer does not get a second
    copy. A marker at the end of the caller's text stays before the disclaimer.
 2. **Truncation keeps it.** When you truncate a review or fallback body for `max_review_body_chars`, reserve
-   `DISCLAIMER_SUFFIX_LEN` (55) beside the notice, so the result is the text, the notice, then the disclaimer, and fits the
-   limit. Inline comments are not truncated. Do not append to change request bodies (`ChangeRequests.create_draft`): Sisyphus
+   `DISCLAIMER_SUFFIX_LEN` (55) beside the notice. The result is the text, the notice, then the disclaimer, and it fits
+   the limit. Do not truncate inline comments. Do not append to change request bodies (`ChangeRequests.create_draft`): Sisyphus
    does that itself.
 3. **Supply `host-disclaimer`.** When the disclaimer is on, `Discussion.prompt_variables()` returns the disclaimer text under
    `host-disclaimer`. When it is off, leave the variable out, so `render_prompt` drops the
-   `<!-- if host-disclaimer -->` ... `<!-- endif host-disclaimer -->` block and the instruction is omitted from the prompt.
+   `<!-- if host-disclaimer -->` ... `<!-- endif host-disclaimer -->` block and omits the instruction from the prompt.
    The variable is optional, so a host that never supplies it still renders every prompt.
-4. **The opt-out is optional.** To let a tool switch the disclaimer off (`HostSelection.disclaimer = False`), set
-   `HostRegistration.supports_disclaimer_opt_out = True` and accept the keyword `disclaimer` in your factory (it is passed only as
+4. **The opt-out is optional.** To let a tool disable the disclaimer (`HostSelection.disclaimer = False`), set
+   `HostRegistration.supports_disclaimer_opt_out = True` and accept the keyword `disclaimer` in your factory (the tool passes it only as
    `False`). With it off, append nothing, reserve nothing and leave `host-disclaimer` out. A host that does not set the flag is
-   refused with a `ConfigurationError` ("host does not support turning the disclaimer off") when a tool turns the disclaimer off.
+   refused with a `ConfigurationError` ("host does not support turning the disclaimer off") when a tool
+   disables the disclaimer.
 
 The conformance behaviors that check it, in `CodeHostConformance` (their docstrings cite `B-DIS-4`, a different group from the
 anchor row of that id): `test_review_texts_end_with_disclaimer`, `test_body_truncated_with_notice` (B-LIM-3),
 `test_marker_stays_before_disclaimer`, `test_comments_and_post_comment` and `test_review_threads_and_reply`. Your seeder must fill
-`PostedItem.inline_bodies`. The suite assumes the disclaimer is on; test the off switch yourself, as the reference host and the
+`PostedItem.inline_bodies`. The suite assumes the disclaimer is on. Test the off switch yourself, as the reference host and the
 fake do (`TestDisclaimerOptOut`, `TestFakeDisclaimerOptOut`).
 
-Pointers: "Interfaces", subsection "Disclaimer"; "Declarations", subsection "Limits"; "Factory and selection", subsections
-"Factory" and "Version and stability contract"; "Conformance suite and in-memory fake", subsection "Behaviors asserted".
+Pointers: "Interfaces", subsection "Disclaimer", "Declarations", subsection "Limits", "Factory and selection", subsections
+"Factory" and "Version and stability contract", "Conformance suite and in-memory fake", subsection "Behaviors asserted".
 
 ## 4. Exposing the typed options model
 
 1. Define the options model that validates the host's own settings.
-2. Pass it to the settings layer through the registration value. The layer passes the untyped options through, and the model
+2. Pass it to the settings layer through the registration value. The layer forwards the untyped options, and the model
    validates them.
 
 Pointers: "Factory and selection", subsections "Factory" (rule on typed options) and "Extension mechanism".
@@ -120,7 +121,7 @@ Pointers: "Factory and selection", subsections "Factory" (rule on typed options)
 1. By entry point: publish the registration value in the entry-point group the design page reserves, under the name
    `examplehost`.
 2. By dotted path: point the selection at the module and attribute holding the registration. For example, use
-   `examplehost_pkg.registration:REGISTRATION`. The value must contain a colon: a name without `:` is looked up as a
+   `examplehost_pkg.registration:REGISTRATION`. The value must contain a colon: a name without `:` resolves as a
    registered name, never as a dotted path.
 
 Pointers: "Factory and selection" (subsections "Factory", "Extension mechanism" and "Selection per tool") and "Reserved
@@ -128,7 +129,7 @@ names", which lists the names you must not use.
 
 ## 6. Running the conformance suite
 
-1. Install the dotharness wheel in the environment where `examplehost` is developed. The suite and the in-memory fake are
+1. Install the dotharness wheel in the environment where you develop `examplehost`. The suite and the in-memory fake are
    included in the wheel.
 2. Subclass the suite base class in your own test file. Supply the one hook that returns a fresh target. Use `<token>`
    where a token value is needed.
@@ -143,10 +144,10 @@ names", which lists the names you must not use.
 5. Consumer tests that need a host without a network can use the in-memory fake instead.
 
 Worked example. The file below is the test module for `examplehost`. `ExampleTransport` is the stub of the host's
-transport that you write. It implements `HostSeeder` (`dotharness.code_host.testing`). The host is built through the public
+transport that you write. It implements `HostSeeder` (`dotharness.code_host.testing`). The module builds the host through the public
 factory, with the token `<token>` (the constant `SECRET` in the suite). The selection uses the dotted-path form, so the
 module runs without an installed entry point. A bare name such as `examplehost` resolves only when the distribution is
-installed (`pip install -e .`) with its entry point; otherwise `create_code_host` raises `ConfigurationError`:
+installed (`pip install -e .`) with its entry point. Otherwise `create_code_host` raises `ConfigurationError`:
 
 ```python
 from dotharness.code_host import HostSelection, create_code_host
@@ -180,18 +181,18 @@ Pointers: "Conformance suite and in-memory fake", subsections "Module, packaging
 
 1. State the interface version the host targets in its registration value. It is 4 for this dotharness release (the value of
    `CODE_HOST_INTERFACE_VERSION`). A host registered for version 2 does not provide `comments_script()`, and a host registered
-   for version 3 does not provide `Repository.origin_matches`; both fail the exact-match version check.
+   for version 3 does not provide `Repository.origin_matches`. Both fail the exact-match version check.
 2. When dotharness changes the version, re-run the suite and update the statement.
 
 Pointer: "Factory and selection", subsection "Version and stability contract".
 
 ## 8. Checklist
 
-- [ ] The capabilities are chosen, and the rest are left undeclared ("Interfaces" and "Declarations", "Capabilities").
-- [ ] The declaration is written with limits and anchor rules ("Declarations").
-- [ ] The errors are mapped, and no secret appears in any message ("Error model").
-- [ ] The posting methods append the disclaimer, truncation keeps it, and `host-disclaimer` is supplied when it is on (section 3b).
-- [ ] The options model is exposed through the registration ("Factory and selection", "Factory" and "Extension mechanism").
-- [ ] The host is registered by entry point or dotted path ("Factory and selection", "Extension mechanism").
+- [ ] Choose the capabilities, and leave the rest undeclared ("Interfaces" and "Declarations", "Capabilities").
+- [ ] Build the declaration with limits and anchor rules ("Declarations").
+- [ ] Map the errors, and never place a secret in any message ("Error model").
+- [ ] Append the disclaimer in the posting methods, keep it through truncation, and supply `host-disclaimer` when the disclaimer is on (section 3b).
+- [ ] Expose the options model through the registration ("Factory and selection", "Factory" and "Extension mechanism").
+- [ ] Register the host by entry point or dotted path ("Factory and selection", "Extension mechanism").
 - [ ] Conformance suite passes ("Conformance suite and in-memory fake").
-- [ ] The targeted interface version is stated ("Factory and selection", "Version and stability contract").
+- [ ] State the targeted interface version ("Factory and selection", "Version and stability contract").

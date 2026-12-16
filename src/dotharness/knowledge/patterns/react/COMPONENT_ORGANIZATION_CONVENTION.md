@@ -7,7 +7,7 @@ This document defines the standard pattern for organizing complex components wit
 - Adhere to SOLID principles and software engineering best practices
 - Make components easier to understand and maintain
 - Establish conventions so every team member can contribute anywhere in the app
-- Avoid hooks becoming too large and difficult to maintain
+- Prevent hooks from becoming too large and difficult to maintain
 - Keep the main hook "boring" and easily readable
 - Ensure linear, predictable data flow
 
@@ -66,7 +66,7 @@ feature-name/
 
 - Use `use-*` prefix for all hooks
 - Suffix indicates responsibility: `-form`, `-state`, `-mutations`, `-actions`, `-domain`, `-render`
-- Keep presentational component name simple (no `-component` suffix)
+- Keep the presentation component name simple (no `-component` suffix)
 - Query hooks live in consolidated files, not feature-specific files
 
 ---
@@ -235,7 +235,7 @@ export type UseFeatureNameHook = {
 
 **File:** `use-feature-name.ts`
 
-The main hook should be "boring" and highly readable - just composition and wiring, no business logic.
+The main hook should be "boring" and readable - just composition and wiring, no business logic.
 
 #### Standard Pattern
 
@@ -291,7 +291,7 @@ export function useFeatureName(props: FeatureNameProps): UseFeatureNameHook {
 
 A generic `createHookOrchestrator<TProps, TForm, TState, TMutations, TActions>(config)` utility can encapsulate the build-form → build-state → build-mutations → build-actions wiring behind builder functions, enforcing the dependency flow at the type level instead of by convention.
 
-**Recommendation:** Use the standard pattern by default. Only reach for this if you have many complex features following this exact shape and want the dependency flow enforced at compile time - it trades explicitness for reduced boilerplate.
+**Recommendation:** Use the standard pattern by default. Only use this utility if you have many complex features following this exact shape and want the dependency flow enforced at compile time - it trades explicitness for reduced boilerplate.
 
 **Key Principles:**
 
@@ -1316,7 +1316,7 @@ The `.test.ts`/`.test.tsx` suffix runs in Vitest's `unit` project (`happy-dom`, 
 
 ### Choosing the Right Test Type
 
-Work down this list - reach for the cheapest test that can actually prove the behavior:
+Work down this list - choose the cheapest test that can actually prove the behavior:
 
 1. **Pure calculation or business rule?** → Domain test
 2. **A single hook's behavior in isolation?** → Hook unit test
@@ -1535,7 +1535,7 @@ describe('useFeatureName integration', () => {
 
 ### 4. Component Tests (Optional)
 
-Test the presentational component with React Testing Library when it has non-trivial rendering logic not already covered by hook tests. This runs in `happy-dom` (no real browser) - it can't verify hover, real layout, or focus order. Use an [Interaction Test](#5-interaction-tests-componentspectsx-real-browser) for that.
+Test the presentation component with React Testing Library when it has non-trivial rendering logic not already covered by hook tests. This runs in `happy-dom` (no real browser) - it can't verify hover, real layout, or focus order. Use an [Interaction Test](#5-interaction-tests-componentspectsx-real-browser) for that.
 
 ```typescript
 // feature-name.test.tsx
@@ -1581,14 +1581,14 @@ describe('FeatureName', () => {
 **Key Points:**
 
 - File is `feature-name.test.tsx` (plain `.test.tsx`, not `.spec.tsx`) - picked up by the `unit` Vitest project alongside domain/hook tests
-- `vi.mock` out heavy child components or hooks that aren't the point of the test
+- `vi.mock` heavy child components or hooks that aren't the point of the test
 - Wrap in whatever providers the component needs (`FormProvider`, a query client, etc.) via a small `Host` helper
 - Focus on rendering logic and accessibility, not interaction sequences
 - Use sparingly - hook tests already cover most logic
 
 ### 5. Interaction Tests (`.component.spec.tsx`, Real Browser)
 
-Runs in a real, headless Chromium via Vitest's browser mode (`@vitest/browser-playwright`), not simulated DOM. Reach for this when behavior depends on something `happy-dom` can't fake: hover, focus order, real CSS layout/animation, portal positioning, keyboard navigation.
+Runs in a real, headless Chromium via Vitest's browser mode (`@vitest/browser-playwright`), not simulated DOM. Use this when behavior depends on something `happy-dom` can't fake: hover, focus order, real CSS layout/animation, portal positioning, keyboard navigation.
 
 ```typescript
 // feature-name.component.spec.tsx

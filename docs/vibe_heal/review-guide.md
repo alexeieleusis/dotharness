@@ -2,7 +2,7 @@
 
 ## Overview
 
-The `vibe_heal review` command analyzes SonarQube issues **scoped to the lines you actually changed** in your branch. It is a read-only companion to `cleanup`: it reports issues instead of fixing them, and can post the findings as inline PR review comments on your code host.
+The `vibe_heal review` command analyzes SonarQube issues **scoped to the lines you actually changed** in your branch. It is a read-only companion to `cleanup`. It reports issues instead of fixing them, and it can post the findings as inline PR review comments on your code host.
 
 The workflow has two phases, plus a third standalone mode for CI baseline maintenance:
 
@@ -75,7 +75,7 @@ No AI tool configuration is required for the review command — it only reads, n
 
 ## sonar-project.properties Support
 
-If your project has a `sonar-project.properties` file, vibe_heal uses it automatically. vibe_heal appends only those auth or host-URL flags to the `sonar-scanner` command that are absent from both the file and the environment. All other scanner settings (exclusions, language plugins, coverage paths, etc.) are preserved as-is.
+If your project has a `sonar-project.properties` file, vibe_heal uses it automatically. vibe_heal appends to the `sonar-scanner` command only the auth or host-URL flags that are absent from both the file and the environment. All other scanner settings (exclusions, language plugins, coverage paths, etc.) are preserved as-is.
 
 For the temporary SonarQube project created during `review`, vibe_heal patches `sonar.projectKey` and `sonar.projectName` in the file while the scanner runs, then restores the originals. vibe_heal writes a recovery comment first so you can restore manually if the process is interrupted. See the [Branch Cleanup Guide](branch-cleanup-guide.md#sonar-projectproperties-support) for full details.
 
@@ -129,7 +129,7 @@ vibe_heal review --post --report-file /tmp/my-review.json
 
 | Flag | Default | Description |
 |---|---|---|
-| `--base-branch` / `-b` | auto (see chain) | Base branch to compare against. When omitted, auto-detects the current branch's open PR base via `gh pr view` and diffs against `origin/<that>`. If no open PR is found or `gh` is unavailable, it uses `DOTHARNESS_BASE_BRANCH`, then the repository default branch, then `origin/main`. Full chain: explicit `--base-branch` > PR base of the current branch (auto-detected via `gh pr view`) > `DOTHARNESS_BASE_BRANCH` > repository default branch > `origin/main`; see [Resolution chains](branch-cleanup-guide.md#resolution-chains) for the terms and the [`DOTHARNESS_BASE_BRANCH`](branch-cleanup-guide.md#dotharness_base_branch) semantics. Passing an explicit value skips detection. |
+| `--base-branch` / `-b` | auto (see chain) | Base branch to compare against. When omitted, auto-detects the current branch's open PR base via `gh pr view` and diffs against `origin/<that>`. If no open PR is found or `gh` is unavailable, it uses `DOTHARNESS_BASE_BRANCH`, then the repository default branch, then `origin/main`. Full chain: explicit `--base-branch` > PR base of the current branch (auto-detected via `gh pr view`) > `DOTHARNESS_BASE_BRANCH` > repository default branch > `origin/main`. See [Resolution chains](branch-cleanup-guide.md#resolution-chains) for the terms and the [`DOTHARNESS_BASE_BRANCH`](branch-cleanup-guide.md#dotharness_base_branch) semantics. Passing an explicit value skips detection. |
 | `--pattern` / `-p` | (all files) | Glob pattern to filter files (repeatable) |
 | `--report-file` | auto | Override report output path |
 | `--env-file` | `.env.vibeheal` | Path to custom config file |
@@ -142,9 +142,9 @@ vibe_heal review --post --report-file /tmp/my-review.json
 
 ### Stacked PRs
 
-If your branch's PR targets another branch instead of the base branch (a "stacked" PR), `review` diffs against that real base automatically — no flag needed. This avoids re-reporting issues that belong to the branch below yours in the stack. Those issues would otherwise appear twice (once on each branch's review) and increase the odds of merge conflicts as both branches "fix" the same lines independently.
+If your branch's PR targets another branch instead of the base branch (a "stacked" PR), `review` diffs against that real base automatically — no flag needed. This avoids re-reporting issues that belong to the branch below yours in the stack. Those issues would otherwise appear twice, once on each branch's review. They would also increase the odds of merge conflicts, because both branches "fix" the same lines independently.
 
-This requires an open PR (so `gh pr view` can report its base) and a local `origin/<base>` remote-tracking ref. If the base branch hasn't been fetched locally, the diff will fail with a "branch not found" error rather than silently falling back to the setting, the host default branch or `origin/main`. Run `git fetch origin <base-branch>` first if you hit this.
+This requires an open PR (so `gh pr view` can report its base) and a local `origin/<base>` remote-tracking ref. If the base branch hasn't been fetched locally, the diff fails with a "branch not found" error. It does not silently fall back to the setting, the host default branch, or `origin/main`. Run `git fetch origin <base-branch>` first if you hit this.
 
 Pass `--base-branch` explicitly to skip auto-detection entirely (e.g. in CI, or before a PR exists).
 
@@ -237,13 +237,13 @@ Each issue becomes an inline comment anchored to the relevant line. Comments inc
 
 Duplication findings appear as comments noting the other locations where the same code exists.
 
-Resolved duplications (code that was duplicated on the base branch but is no longer duplicated in your branch — possibly meaning you fixed only one copy) appear with a warning to check the remaining copies.
+Resolved duplications (code that was duplicated on the base branch but is no longer duplicated in your branch) appear with a warning to check the remaining copies. This may mean you fixed only one copy.
 
-When the report contains coverage data (i.e. you ran `review` with `--coverage`), the PR review body includes a **Coverage on changed lines** section listing each file's coverage percentage and instrumented line counts.
+When the report contains coverage data (i.e. you ran `review` with `--coverage`), the PR review body includes a **Coverage on changed lines** section. It lists each file's coverage percentage and instrumented line counts.
 
 ## Coverage Reporting
 
-When `--coverage` is passed, vibe_heal fetches SonarQube's `lineHits` data for each changed file and computes coverage metrics scoped to the lines you actually changed.
+When you pass `--coverage`, vibe_heal fetches SonarQube's `lineHits` data for each changed file and computes coverage metrics scoped to the lines you actually changed.
 
 ### What is counted
 
@@ -258,7 +258,7 @@ Coverage data must be present in SonarQube. This typically means:
 1. Running your test suite with a coverage tool (e.g. `pytest --cov`, `jest --coverage`, `jacoco`) and generating a coverage report.
 2. Passing the coverage report path to `sonar-scanner` (e.g. `sonar.python.coverage.reportPaths=coverage.xml`) before vibe_heal runs its analysis.
 
-If SonarQube has no coverage data for a file, `--coverage` shows `—` for that file when the Coverage column is present, and omits the file from the Coverage section in PR/Markdown output. With `--verbose`, vibe_heal prints the note: `no coverage data available`.
+If SonarQube has no coverage data for a file, `--coverage` shows `—` for that file when the Coverage column is present. It also omits the file from the Coverage section in PR/Markdown output. With `--verbose`, vibe_heal prints the note: `no coverage data available`.
 
 ### Example
 
@@ -280,11 +280,11 @@ The review command reports two types of duplication findings:
 
 ## Baseline Mode
 
-`vibe_heal review --baseline` refreshes the real SonarQube project's analysis directly. It exists for CI harnesses that need SonarQube's baseline for the base branch to stay current (see the [glossary](branch-cleanup-guide.md#glossary); `--baseline` takes no ref, and "main" in the vibe_heal names is explained in [Main means the configured base branch](branch-cleanup-guide.md#main-means-the-configured-base-branch)) between PR review cycles, so later PR reviews get accurate duplicate-code comparisons. The "resolved duplications" check queries the real project's most recent analysis, not a temp project (see [Duplication Findings](#duplication-findings)).
+`vibe_heal review --baseline` refreshes the real SonarQube project's analysis directly. It exists for CI harnesses that need SonarQube's baseline for the base branch to stay current between PR review cycles. As a result, later PR reviews get accurate duplicate-code comparisons. `--baseline` takes no ref, and "main" in the vibe_heal names is explained in [Main means the configured base branch](branch-cleanup-guide.md#main-means-the-configured-base-branch) (see the [glossary](branch-cleanup-guide.md#glossary)). The "resolved duplications" check queries the real project's most recent analysis, not a temp project (see [Duplication Findings](#duplication-findings)).
 
 ### Why it's a separate mode
 
-The normal `review` analyze phase (see [How It Works](#how-it-works)) always scans a **temporary, disposable SonarQube project** and deletes it afterward — it never re-analyzes the real project. If you run `review` on a checkout of the base branch with no diff against the base branch, it short-circuits with "No modified files to review" and no scan runs at all, so the real project's SonarQube analysis goes stale.
+The normal `review` analyze phase (see [How It Works](#how-it-works)) always scans a **temporary, disposable SonarQube project** and deletes it afterward — it never re-analyzes the real project. If you run `review` on a checkout of the base branch and no diff against the base branch exists, it short-circuits with "No modified files to review". No scan runs at all, so the real project's SonarQube analysis goes stale.
 
 `--baseline` bypasses all of that: it computes no diff, creates no temporary project, and writes no report. It runs `sonar-scanner` directly against `config.sonarqube_project_key` — the same thing a normal CI build of the base branch would do.
 

@@ -19,7 +19,7 @@ Parse the printed output carefully. Each inline comment includes:
 - A **file path and line** to navigate to
 - The **comment body** describing what needs to change
 
-Read the saved JSON for full `diff_hunk` context if needed:
+Read the saved JSON for the full `diff_hunk` context if needed:
 
 ```
 ~/.harness/cache/pr-<NUMBER>-comments.json
@@ -38,7 +38,7 @@ For every inline and review-level comment:
 1. Read the relevant file(s).
 2. Make the smallest change that satisfies the feedback.
 3. Do **not** fix unrelated issues — stay focused on what was asked.
-4. Write a tailored reply for each comment — what was changed, why, or a respectful pushback if you disagree. Be specific. Avoid generic phrases like "addressed" or "fixed".
+4. Write a tailored reply for each comment. Say what you changed and why, or respectfully explain why you disagree. Be specific. Avoid generic phrases like "addressed" or "fixed".
 
 ---
 

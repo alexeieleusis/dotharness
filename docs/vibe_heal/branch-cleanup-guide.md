@@ -17,7 +17,7 @@ Use `vibe_heal cleanup` when:
 
 ## How It Works
 
-1. **Analyzes branch**: Compares current branch against the [base branch](#base-branch) (resolved as described in [Resolution chains](#resolution-chains); `origin/main` is the final fallback)
+1. **Analyzes branch**: Compares current branch against the [base branch](#base-branch) (resolved as described in [Resolution chains](#resolution-chains). `origin/main` is the final fallback)
 2. **Creates temporary project**: Creates a unique SonarQube project for analysis
    - Project naming format: `{base_key}_{sanitized_email}_{sanitized_branch}_{timestamp}`
    - Timestamp format: `yymmdd-hhmm` (e.g., `251024-1630` for October 24, 2025 at 4:30 PM UTC)
@@ -102,7 +102,7 @@ Repositories whose base branch is `main` behave as before.
 
 ### `-b` / `--base-branch`
 
-The `--base-branch` / `-b` option is passed to git as given, with no `origin/` prefix added and no `gh` auto-detection (`review` is the exception, see the [review guide](review-guide.md#stacked-prs)). Pass a full ref such as `origin/develop`. A short name such as `develop` is read by git as the local branch `develop`. The option shows its default as "auto" in the option tables, because the default is resolved at run time. This is the only place that states what `-b` accepts. The `DOTHARNESS_BASE_BRANCH` setting follows different rules, below.
+vibe_heal passes the `--base-branch` / `-b` option to git as given, with no `origin/` prefix added and no `gh` auto-detection (`review` is the exception, see the [review guide](review-guide.md#stacked-prs)). Pass a full ref such as `origin/develop`. Git reads a short name such as `develop` as the local branch `develop`. The option shows its default as "auto" in the option tables, because the default is resolved at run time. This is the only place that states what `-b` accepts. The `DOTHARNESS_BASE_BRANCH` setting follows different rules, below.
 
 ### `DOTHARNESS_BASE_BRANCH`
 
@@ -119,7 +119,7 @@ DOTHARNESS_BASE_BRANCH=develop
 
 ### Separate knobs per tool
 
-vibe_heal uses its own knob, `DOTHARNESS_BASE_BRANCH`. It is not shared with pr_review `[repo].base_branch` (see the [configuration page](../pr_review/configuration.md) and [Base branch resolution](../pr_review/commands/review-prs.md#base-branch-resolution)) or with sisyphus `[project].base_branch`. For a repo that uses several tools, set the same short name in each; a mismatch is not detected. vibe_heal does not read `.harness.toml` or `.sisyphus.toml`.
+vibe_heal uses its own knob, `DOTHARNESS_BASE_BRANCH`. It is not shared with pr_review `[repo].base_branch` (see the [configuration page](../pr_review/configuration.md) and [Base branch resolution](../pr_review/commands/review-prs.md#base-branch-resolution)) or with sisyphus `[project].base_branch`. For a repository that uses several tools, set the same short name in each. A mismatch is not detected. vibe_heal does not read `.harness.toml` or `.sisyphus.toml`.
 
 ### Worked example
 
@@ -178,7 +178,7 @@ Hint: authentication may be configured via environment variable
 auth to be picked up automatically.
 ```
 
-If auth is already in the properties file or env, vibe_heal will not add it again, so check both places.
+If auth is already in the properties file or env, vibe_heal does not add it again, so check both places.
 
 ## Basic Usage
 
@@ -197,7 +197,7 @@ This will:
 
 ### Specify base branch
 
-When you omit the option, the base branch is resolved as described in [Resolution chains](#resolution-chains).
+When you omit the option, vibe_heal resolves the base branch as described in [Resolution chains](#resolution-chains).
 
 ```bash
 # Compare against develop branch
@@ -400,7 +400,7 @@ vibe_heal cleanup-pr --include-main-duplications
 | `--max-iterations`, `-i` | `10` | Maximum analyze -> fix rounds for the whole branch |
 | `--pattern`, `-p` | none | Glob filters (repeatable), same as `cleanup` (matched with `Path.match`) |
 | `--min-severity` | none | Minimum severity (`BLOCKER`, `CRITICAL`, `MAJOR`, `MINOR`, `INFO`). Applies to issues only |
-| `--dry-run` | off | Run analysis and scoping, attempt each in-scope fix with the AI tool, and report what would be fixed. No commits are made. The uncommitted edits remain in the working tree (discard with `git checkout -- .`). Runs a single round |
+| `--dry-run` | off | Run analysis and scoping, attempt each in-scope fix with the AI tool, and report what would be fixed. Makes no commits. The uncommitted edits remain in the working tree (discard with `git checkout -- .`). Runs a single round |
 | `--ai-tool` | auto-detect | Same as `cleanup` |
 | `--env-file` | `.env.vibeheal` / `.env` | Same as `cleanup` |
 | `--verbose`, `-v` | off | Same as `cleanup` |
@@ -426,13 +426,13 @@ vibe_heal cleanup-pr --include-main-duplications
 3. **Baseline scan** (only with `--include-main-duplications`, see below).
 4. **Temporary project**: the command creates a temporary SonarQube project for the analysis.
 5. **Iteration loop**, up to `--max-iterations` rounds: analyze the whole repository, recompute the diff against the base, then for each file fix in-scope duplications first and issues second. If a duplication commit lands in a file, the loop defers that file's issues to the next round and re-evaluates them against the new code. Issues introduced by cleanup-pr's own commits are in scope on the next round. The loop stops early once nothing in scope remains. It waits 5 seconds between rounds.
-6. **Cleanup**: the temporary project is always deleted afterwards. A deletion failure is only a warning.
+6. **Cleanup**: the command always deletes the temporary project afterwards. A deletion failure is only a warning.
 
 ### Main duplications (`--include-main-duplications`)
 
 > **Warning:** this flag runs a baseline scan of the base ref, in a temporary detached `git worktree`, against your **real** SonarQube project key. This **overwrites the real project's analysis on the SonarQube server, including with `--dry-run`**. With the flag, a run performs two full-repository analyses. The scan is skipped when no files are selected. If it fails, the run stops with `Baseline scan failed: ...`.
 
-A *main duplication* is a duplication that existed in the base branch, was modified or removed by your branch, and is no longer active. For each one, the command asks the AI tool to extract the shared code into a helper, update all other locations, and then re-apply your branch's change on top, with no behavior change beyond your diff. Each one gets its own commit. With `--dry-run` they are only counted as would-fix.
+A *main duplication* is a duplication that existed in the base branch, was modified or removed by your branch, and is no longer active. For each one, the command asks the AI tool to extract the shared code into a helper, update all other locations, and then re-apply your branch's change on top, with no behavior change beyond your diff. Each one gets its own commit. With `--dry-run`, the command only counts them as would-fix.
 
 ### Main means the configured base branch
 
@@ -864,13 +864,13 @@ cleanup:
 
 ### Q: Can I cancel cleanup mid-way?
 
-**A**: Yes, press Ctrl+C. The command cleans up the temporary project. Commits made so far remain.
+**A**: Yes, press Ctrl+C. The command deletes the temporary project. Commits made so far remain.
 
 ### Q: What happens if my internet connection drops?
 
 **A**: The cleanup will fail, but:
 - Commits made before the failure remain
-- Temporary project should be cleaned up in finally block
+- The temporary project should be deleted in the finally block
 - If temp project remains, manually delete it (see Troubleshooting)
 
 ### Q: Can I use cleanup on main branch?

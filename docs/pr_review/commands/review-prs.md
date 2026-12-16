@@ -1,7 +1,7 @@
 # review-prs
 
-Runs an automated static-analysis review against open pull requests in a repo (drafts are skipped unless the
-acting user authored them), using the external `vibe_heal` tool. It posts the results as PR comments.
+Runs an automated static-analysis review against open pull requests in a repo, using the external
+`vibe_heal` tool. It skips drafts unless the acting user authored them. It posts the results as PR comments.
 
 It is a batch command meant to run on a schedule, for example via `pr_review schedule install review-prs`.
 That way, every open PR gets vibe_heal/SonarQube-style feedback without anyone triggering it by hand.
@@ -44,43 +44,44 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
 3a. **Prune stale projects** (`prune_projects.run`): if `vibe_heal.prune_projects_enabled` is `true`, runs
    `vibe_heal prune-projects --yes --older-than <vibe_heal.prune_older_than_minutes>` once in each
    `repo.subdir`. Each subdir's SonarQube project key comes from its `env_file` when configured (passed to
-   vibe-heal as `--env-file`), otherwise from vibe-heal's default `.env.vibeheal` / `.env` lookup in the subdir,
-   so there is no single repo-wide project key to prune against. If a subdir's configured `env_file` is not an
+   vibe-heal as `--env-file`). Otherwise it comes from vibe-heal's default `.env.vibeheal` / `.env`
+    lookup in the subdir.
+   So there is no single repo-wide project key to prune against. If a subdir's configured `env_file` is not an
    existing regular file, a warning is logged, that subdir is skipped, and pruning continues. `--yes` skips vibe_heal's own confirmation
-   prompt. Stale projects that match (temp projects created by an interrupted vibe_heal run, with zero
-   finished analyses, older than the threshold) are deleted immediately. A failure or timeout in one subdir
+   prompt. Stale projects are deleted immediately: temp projects created by an interrupted vibe_heal
+   run, with zero finished analyses, older than the threshold. A failure or timeout in one subdir
    (bounded by `vibe_heal.prune_projects_timeout`) is logged and does not stop pruning in the remaining
    subdirs. It never blocks the baseline analysis or the PR review below. This step is best-effort cleanup,
    not a prerequisite. It is a no-op (not even attempted) if `prune_projects_enabled` is `false` (the
    default). It is also a no-op, regardless of `prune_projects_enabled`, if `vibe_heal.enabled` is `false`
-   (see step 2 above) or `repo.subdirs` is empty — in either case, `_run_locked` returns before reaching
+   (see step 2 above) or `repo.subdirs` is empty. In either case, `_run_locked` returns before reaching
    this step.
 3b. **Baseline analysis** (`_run_base_analysis`): resolves the base branch (see
    [Base branch resolution](#base-branch-resolution) below), fetches `origin/<B>`, resolves its SHA, and
-   compares `<ref>@<sha>` with the stored `last_main_sha` in the `vibe_heal.json` state file. If it has
-   changed since the last run, detaches HEAD, checks out `origin/<B>` (`--recurse-submodules`), and runs
-   `vibe_heal review --baseline` in every `repo.subdir` (a subdir whose configured `env_file` is not an existing regular file fails fast, before its pre-commands, and the baseline step fails). On success, persists the new `last_main_sha`. A
-   timeout (60 s) or non-zero exit of the fetch, rev-parse or checkout call logs a warning, skips PR review
-   for the run and ends it with exit code 1 and no traceback (both `pr_review run all` and
-   `pr_review run review-prs`, with or without `--pr`). A failing `vibe_heal --baseline` subdir or a fatal git
+   compares `<ref>@<sha>` with the stored `last_main_sha` in the `vibe_heal.json` state file. If the current value has
+   changed since the last run, the step detaches HEAD, checks out `origin/<B>` (`--recurse-submodules`), and runs
+   `vibe_heal review --baseline` in every `repo.subdir`. A subdir whose configured `env_file` is not an existing regular file fails fast, before its pre-commands, and the baseline step fails. On success, the step persists the new `last_main_sha`.
+   The fetch, rev-parse, and checkout calls each have a 60-second timeout. A timeout or non-zero exit from one of them logs a warning, skips PR review
+   for the run and ends it with exit code 1 and no traceback. This applies to both `pr_review run all` and
+   `pr_review run review-prs`, with or without `--pr`. A failing `vibe_heal --baseline` subdir or a fatal git
    error still returns `False`, still skips PR review and still exits 0. The warning texts are
    `Base analysis: git <cmd> timed out after <N>s` and `Base analysis: git <cmd> failed: <stderr>`. No PR
-   comments are posted when the step fails. The `vibe_heal.vibe_heal_timeout` config value is reused as the
-   timeout for each `--baseline` invocation. After the step completes (success or failure), the working directory is
-   restored to its original state.
+   comments are posted when the step fails. The step reuses the `vibe_heal.vibe_heal_timeout` config value as the
+   timeout for each `--baseline` invocation. After the step completes (success or failure), the command restores the working directory
+   to its original state.
 4. Looks up the current host user's login.
 5. Builds the list of PRs to process:
    - If `--pr` was given, resolves just that PR through the code host's change-request read (number, head and base branch,
      head revision).
    - Otherwise, lists open PRs through the code host (at most 1000). Filters to PRs
-     that are **not a draft** (or are a draft authored by the acting user, the owner of the code-host token) and
-     whose author matches `vibe_heal.authors` (`"*"` or an explicit login list). Then drops any PR that is ineligible per its `reviewed_shas` entry (see [State and
-     idempotency](#state-and-idempotency)). A PR is ineligible if either its current head commit
-     (`headRefOid`) matches the SHA already recorded for it (unchanged since the last successful review), or
-     it changed but less than `vibe_heal.min_reanalysis_interval_hours` has passed since that last
+     that are **not a draft**, or are a draft authored by the acting user (the owner of the code-host token).
+     Also keeps only PRs whose author matches `vibe_heal.authors` (`"*"` or an explicit login list). Then drops any PR that is ineligible per its `reviewed_shas` entry (see [State and
+     idempotency](#state-and-idempotency)). A PR is ineligible if its current head commit
+     (`headRefOid`) matches the SHA already recorded for it (unchanged since the last successful review). It is also ineligible if the head
+     changed but less than `vibe_heal.min_reanalysis_interval_hours` has passed since that last
      successful review. What's left is sorted ascending by number.
-   - Before any checkout, this step uses the full open, author-matching set of PR numbers to prune
-     `reviewed_shas` of entries for PRs that are no longer open (closed/merged). This runs even if the list
+   - Before any checkout, this step uses the full open, author-matching set of PR numbers to remove the
+     `reviewed_shas` entries for PRs that are no longer open (closed/merged). This runs even if the list
      of PRs left to process is empty.
 6. If there are no PRs left to process, the command exits.
 7. Detaches HEAD and records the current SHA, then processes each remaining PR in order:
@@ -93,28 +94,28 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
      step is skipped and every subdir is treated as changed.
    - For each `repo.subdir`: skips it if it is not the root and none of the changed files fall under its
      path. Otherwise, if the subdir has a configured `env_file` that is not an existing regular file, fails
-     that subdir before running pre-commands (see the `repo.subdir[].env_file` row below). Then runs its `pre_commands`, then `vibe_heal review --pr <N>` (with `--coverage` if the
-     subdir has `coverage = true`, and with `--env-file <path>` on each `vibe_heal` call when `env_file` is set), then `vibe_heal review --post --pr <N>`. The `--post` invocation is
+     that subdir before running pre-commands (see the `repo.subdir[].env_file` row below). Then runs its `pre_commands`. Then runs `vibe_heal review --pr <N>`, with `--coverage` if the
+     subdir has `coverage = true` and with `--env-file <path>` on each `vibe_heal` call when `env_file` is set. Then runs `vibe_heal review --post --pr <N>`. The `--post` invocation is
      what actually posts the analysis findings as PR comments. A failing (non-critical) pre-command is
      logged and skipped. A failing `critical` pre-command, or a failing `vibe_heal` invocation, stops
-     processing for that subdir only. It does not raise, so it does not affect the rest of the PR's
+     processing for that subdir only. The failure does not raise, so it does not affect the rest of the PR's
      processing below.
-   - If any subdir posted a review and the user was a requested reviewer before checkout, re-requests them
+   - If any subdir posted a review and the user was a requested reviewer before checkout, re-requests the user
      as a reviewer. Submitting a review via the GitHub API clears the submitter from the PR's
      requested-reviewer list. That would hide the PR from `review-requested`'s search for the rest of a
      `run all` cycle.
    - Unless running with `--pr`, records this PR's current head SHA and the current time in `reviewed_shas`
      **only if every subdir it was processed in succeeded**. This write happens immediately, right after
-     this PR finishes, and does not depend on how any other PR in this batch turns out. A PR that fails (or
+     this PR finishes, and does not depend on what happens to any other PR in this batch. A PR that fails (or
      partially fails across subdirs) is retried against the same head SHA on the next run.
-   - A git failure while processing a PR (a `FatalGitError`, for example a checkout timeout) skips that PR
-     (no `reviewed_shas` credit, so it is retried next run) and is logged at ERROR as
-     `PR #N skipped: git failure: <first line of git's stderr>`. The working directory is then cleaned and
-     probed with `git status --porcelain`. If the cleanup succeeded and the tree is clean, the failure is
-     identified and processing continues with the next PR; otherwise the cycle stops. Either way, a cycle
+   - A git failure while processing a PR (a `FatalGitError`, for example a checkout timeout) skips that PR.
+     The failure is logged at ERROR as `PR #N skipped: git failure: <first line of git's stderr>`.
+     The skipped PR gets no `reviewed_shas` credit, so it is retried next run. The command then cleans the working
+     directory and probes it with `git status --porcelain`. If the cleanup succeeded and the tree is clean, the failure is
+     identified and processing continues with the next PR. Otherwise the cycle stops. Either way, a cycle
      that skipped at least one PR for a git failure ends with exit code 1, even if later PRs succeeded.
      Any other exception is logged and processing continues to the next PR.
-   - After each PR (success, failure, or exception), the working directory is restored to the SHA recorded
+   - After each PR (success, failure, or exception), the command restores the working directory to the SHA recorded
      in step 7.
 
 ## Configuration
@@ -123,7 +124,7 @@ Only the fields below affect this command. See [`../configuration.md`](../config
 
 | Field | Effect |
 |---|---|
-| `harness.host_token_cmd` | Command used to obtain the host token passed to host and git subprocesses. The former `harness.gh_token_cmd` key was removed and fails config load; see the removed-key note in [configuration.md](../configuration.md). |
+| `harness.host_token_cmd` | Command used to obtain the host token passed to host and git subprocesses. The former `harness.gh_token_cmd` key was removed and fails config load. See the removed-key note in [configuration.md](../configuration.md). |
 | `harness.path_prepend` | Directories prepended to `PATH` for all subprocesses this runner spawns. |
 | `harness.env` | Extra environment variables merged into the subprocess environment. |
 | `repo.name` | GitHub repo (`org/repo`) queried through the code host and used for posting comments. |
@@ -159,7 +160,7 @@ The resolution chain, in order. The first link that yields a branch wins, and it
 1. `[repo].base_branch` (source `config`).
 2. The code host's default branch, read via `Repository.default_branch` when the host supports it. A failure
    degrades silently to the next link (source `host default`).
-3. A local-repo check in the clone: the branch `main`, or the branch `origin/HEAD` points at, if it exists as
+3. A local-repo check in the clone: the branch `main`, or the branch that `origin/HEAD` references, if it exists as
    `origin/<name>`. No other guessing (source `local branch`).
 4. `main`, the documented final fallback (source `final fallback`).
 
@@ -185,7 +186,7 @@ before, apart from one re-baseline on the first run after upgrade, because `last
 `<ref>@<sha>` format.
 
 <a id="base-branch-per-tool-knobs"></a>
-**Per-tool knobs.** Per-tool knobs are separate. `[repo].base_branch` (`.harness.toml`, pr_review) is not
+**Per-tool knobs.** These knobs are separate. `[repo].base_branch` (`.harness.toml`, pr_review) is not
 shared with sisyphus or vibe_heal. For a repo using several tools, set the same short name in each. A mismatch
 is not detected.
 
@@ -194,8 +195,8 @@ is not detected.
 State is stored at `~/.local/share/dotharness/state/<repo_slug>/vibe_heal.json` (`repo_slug` is `repo.name`
 with `/` replaced by `-`). It tracks two fields:
 - `reviewed_shas` — a map of PR number (as a string) to `{"sha": ..., "reviewed_at": ...}`: the head commit
-  SHA and epoch-seconds timestamp of the PR's last *successful* review. A batch run skips a PR if either
-  its current `headRefOid` matches the recorded `sha` (nothing changed since the last review), or the head
+  SHA and epoch-seconds timestamp of the PR's last *successful* review. A batch run skips a PR if
+  its current `headRefOid` matches the recorded `sha` (nothing changed since the last review). It also skips a PR if the head
   changed but fewer than `vibe_heal.min_reanalysis_interval_hours` have passed since `reviewed_at` (too soon
   to re-run, even though new commits landed). Each entry is written the moment that PR finishes
   successfully, independent of every other PR in the same run. It is removed once that PR is no longer

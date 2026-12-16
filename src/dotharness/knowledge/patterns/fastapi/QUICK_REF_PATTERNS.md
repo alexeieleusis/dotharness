@@ -85,7 +85,7 @@ For error mapping and API tests, see [the convention](./FASTAPI_ORGANIZATION_CON
 | Type/range/format of the payload (`gt=0`, `max_length`, enum) | Pydantic schema |
 | Business limits, uniqueness, state transitions, pricing | `domain.py` |
 | Anything needing fetched data | `domain.py`, data passed in by the service |
-| Authorization rule | `domain.py` (takes the principal). Authentication is a `Depends` |
+| Authorization rule | `domain.py` (takes the principal). Authentication is handled by a `Depends` |
 | Fetch/save, query building, ORM models | adapter |
 | Commit/rollback | unit of work (session dependency), not repositories or domain |
 | `now()`, `uuid4()`, env, settings | injected providers |
@@ -158,7 +158,7 @@ Async tests: `httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url
 
 - [ ] Every rule is a pure function with a parametrized test
 - [ ] `domain.py` has no `fastapi`/`pydantic`/`sqlalchemy` imports
-- [ ] Routers and `deps.py` contain no rules. Services read "call, call, call"
+- [ ] Routers and `deps.py` contain no rules. Services are sequences of calls.
 - [ ] Separate In/Out schemas. No ORM objects in responses or Protocols
 - [ ] `now`/ids injected. One session per request, one commit point
 - [ ] `def`/`async def` choice matches the I/O clients used

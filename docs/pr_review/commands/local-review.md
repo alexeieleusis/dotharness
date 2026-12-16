@@ -13,7 +13,7 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
 
 
 - `--config PATH` — path to the `.harness.toml` config file. Defaults to `./.harness.toml`. This option belongs to the `run` group, so it must come before `local-review` on the command line.
-- `--verbose` — enables DEBUG-level logging. It also streams logs to stdout. Logs are written to `~/.local/share/dotharness/logs/local-review/<date>.log` regardless of this flag.
+- `--verbose` — enables DEBUG-level logging. It also streams logs to stdout. The command writes logs to `~/.local/share/dotharness/logs/local-review/<date>.log` regardless of this flag.
 - `--base REF` — the base ref to compare against. See [Base ref and diff](#base-ref-and-diff).
 - `--output-dir DIR` — the output root. See [Output layout](#output-layout).
 - `--force` — ignore earlier results for this head commit and run every pass again. See [Re-runs](#re-runs).
@@ -35,9 +35,9 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
     - There are no uncommitted changes to tracked files. Untracked files are ignored. Uncommitted changes are not reviewed, so commit or stash them first.
     - The base ref resolves (see [Base ref and diff](#base-ref-and-diff)).
 4. If the branch has no commits beyond the base, it prints `Nothing to review: <branch> has no commits beyond <base ref>` and exits 0.
-5. Loads the prompt templates `local-review-file.md`, `local-review-summary.md`, `local-review-design.md`, `local-review-test-layers.md` and `local-review-conventions.md` from `harness.knowledge_dir/pr-review/`. It also loads the optional `harness.review_knowledge_file`, which is added to every prompt as an "Additional Review Guide" section.
+5. Loads the prompt templates `local-review-file.md`, `local-review-summary.md`, `local-review-design.md`, `local-review-test-layers.md` and `local-review-conventions.md` from `harness.knowledge_dir/pr-review/`. It also loads the optional `harness.review_knowledge_file`, which the tool adds to every prompt as an "Additional Review Guide" section.
 6. For each changed file that is not yet `done`, builds a prompt from the file diff. If the file is new or the diff touches 75% or more of it, uses the whole file instead. The prompt also holds a description of the change (the branch commits) and any matching vibe-heal static-analysis context. It runs the backend once. The backend writes its findings to `files/<changed file path>.md`.
-7. Runs one summary pass, then one design pass, unless each is already `done`. The design pass gets the diffs of all changed files in one prompt. Just before the design pass, a test-layer pass runs as its own backend call (see [Test Layers](#test-layers-within-the-design-review)). The summary pass runs even if some file passes failed. It is then recorded as `failed`, so it runs again next time together with the failed files.
+7. Runs one summary pass, then one design pass, unless each is already `done`. The design pass gets the diffs of all changed files in one prompt. Just before the design pass, a test-layer pass runs as its own backend call (see [Test Layers](#test-layers-within-the-design-review)). The summary pass runs even if some file passes failed. If any file pass failed, the tool records the summary as `failed`, so it runs again next time together with the failed files.
 8. Runs one convention pass after the design pass (see [Convention pass](#convention-pass)).
 9. After each pass, it rewrites `manifest.json`. After the last pass, it writes `index.md`.
 10. Checks, after every backend call, that the backend did not change the repository (see [Security](#security)).
@@ -45,7 +45,7 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
 
 The command prints the base ref and merge base, the head commit, the review directory, and the status of each pass (`per-file: N/M done`, `summary`, `design`, and `conventions` once it has run). With `--address` it also prints the review directory it addresses, how many findings are open, and a one-line summary of the outcomes.
 
-With `--skip-review`, the checks on the review prompt templates and the "nothing to review" check are skipped. Only the git checks, the output directory check, and the address template check apply.
+With `--skip-review`, the command skips the checks on the review prompt templates and the "nothing to review" check. Only the git checks, the output directory check, and the address template check apply.
 
 ## Base ref and diff
 
@@ -75,7 +75,7 @@ The review directory is:
 <output_root>/<repo_slug>/<branch>/<head_sha>/
 ```
 
-A `/` in the branch name stays a directory separator. `repo_slug` comes from `repo.name`. When `repo.name` is absent, it is the working directory name plus a short hash of its path (see [Configuration](../configuration.md)).
+A `/` in the branch name stays a directory separator. `repo_slug` comes from `repo.name`. When `repo.name` is absent, `repo_slug` is the working directory name plus a short hash of its path (see [Configuration](../configuration.md)).
 
 The review directory contains:
 
@@ -93,19 +93,19 @@ The review directory contains:
 
 Local review also checks whether a test at a higher layer (component or integration) re-asserts a case that a logic-layer test already covers. The check is one extra backend call that runs immediately before the design pass. It uses `local-review-test-layers.md` and reports P1 findings only. The per-file prompt (`local-review-file.md`) also has one line that catches obvious cases in a single file.
 
-- The findings are appended to `design.md` under a `## Test Layers` subsection, in the same finding-block format as the design findings, and get `design-` IDs. They appear in the address phase with the design findings. When there is nothing to report, the subsection is omitted.
+- The pass appends the findings to `design.md` under a `## Test Layers` subsection, in the same finding-block format as the design findings, and gives them `design-` IDs. They appear in the address phase with the design findings. When there is nothing to report, the tool omits the subsection.
 - The pass runs only when `[test_layer_review].enabled` is true (the default) and the changed files include both a test file and a non-test file. Otherwise there is no backend call.
-- It is best effort. A failed or timed-out test-layer call is logged and the design pass runs anyway. The pass has no entry of its own in `manifest.json`, so older manifests keep working, and it runs again only when the design pass runs again.
+- It is best effort. The tool logs a failed or timed-out test-layer call, and the design pass runs anyway. The pass has no entry of its own in `manifest.json`, so older manifests keep working. It runs again only when the design pass runs again.
 
 ## Convention pass
 
 After the design pass, one more backend call checks the change against the repository's own convention documents and looks for existing code the change should have reused. It uses `local-review-conventions.md`.
 
 - It is its own pass. It has its own manifest key (`conventions`), its own output file (`conventions.md`) and its own `done` or `failed` status. It is never merged into `design.md`. Its findings get `conventions-` IDs.
-- The convention docs are read from the merge base commit, never from your working tree, so a change in the branch cannot edit its own rules. The docs are `AGENTS.md` and the markdown files it links to (one level), or one fallback file when there is no `AGENTS.md`, plus the paths in `[repo].extra_convention_docs`. They are cut to fit `[convention_docs].max_chars`.
+- The tool reads the convention docs from the merge base commit, never from your working tree, so a change in the branch cannot edit its own rules. The docs are `AGENTS.md` and the markdown files it links to (one level), or one fallback file when there is no `AGENTS.md`, plus the paths in `[repo].extra_convention_docs`. The tool cuts them to fit `[convention_docs].max_chars`.
 - It runs only when `[convention_docs].enabled` is true (the default) and at least one convention doc is found. Otherwise there is no backend call and nothing is recorded in the manifest, so a doc added later is picked up on the next run.
 - A reuse finding must cite an existing path. A convention finding must quote the doc path and the matched rule text. A finding without its evidence is not written.
-- It is the only pass that may report P2 findings (a smaller deviation worth fixing). The file, design and test-layer passes still allow only P0 and P1 (the test-layer pass only P1). A P2 finding is stamped and addressed in the address phase exactly like a P0 or P1 finding.
+- It is the only pass that may report P2 findings (a smaller deviation worth fixing). The file, design and test-layer passes still allow only P0 and P1 (the test-layer pass only P1). The address phase stamps and addresses a P2 finding exactly like a P0 or P1 finding.
 - A failed convention pass is recorded as `failed`, makes the run exit 1 (like the design pass), and runs again on the next run.
 
 ## Finding format
@@ -152,7 +152,7 @@ A file pass that exits 0 without writing a file is `done`, and the tool writes `
 
 If you run the command again for the same head commit, `done` passes are skipped, and only `failed` or missing passes run. `--force` ignores the manifest and runs every pass again. It overwrites the output files, including any status you edited by hand.
 
-A new commit gives a new head commit, so it gets a new review directory. The tool never deletes old review directories.
+A new commit gives a new head commit, so the command gets a new review directory. The tool never deletes old review directories.
 
 To delete all reviews of this repo, run:
 ```
@@ -201,9 +201,9 @@ The address phase retries nothing by itself. A finding that ends `failed` keeps 
 
 The backend runs with unrestricted shell access in `repo.working_dir`. For `claude`, the tool passes `--dangerously-skip-permissions`. The backend can run any command and read or write any file in the checkout, including `.git/`. See [Security in `self-review`](self-review.md#security) for the backend mitigations that also apply here.
 
-- **Mutation guard.** After every backend call, the tool checks that `HEAD` did not move and that no tracked file changed. Untracked files are ignored. If the check fails, that pass is marked `failed`, no further passes run, and the command exits non-zero. The message names what changed. The guard detects changes. It does not undo them. Inspect the repository and restore it yourself.
+- **Mutation guard.** After every backend call, the tool checks that `HEAD` did not move and that no tracked file changed. Untracked files are ignored. If the check fails, the tool marks that pass `failed`, no further passes run, and the command exits non-zero. The message names what changed. The guard detects changes. It does not undo them. Inspect the repository and restore it yourself.
 - **The address phase edits your branch.** With `--address`, the backend can create commits on your checked-out branch. The tool never pushes, but the commits are real and stay in your history until you remove them. Review them (`git log`, `git show`) before you push.
-- **Address checks detect, they do not undo.** After every backend call in the address phase, the tool checks that the old `HEAD` is still an ancestor of the new `HEAD` (so history was not rewritten). It also checks that the branch did not change and that no tracked file has uncommitted changes. If a check fails, the finding is marked `failed`, the phase stops, and the command exits non-zero. The tool resets and repairs nothing. Inspect the repository and restore it yourself.
+- **Address checks detect, they do not undo.** After every backend call in the address phase, the tool checks that the old `HEAD` is still an ancestor of the new `HEAD` (so history was not rewritten). It also checks that the branch did not change and that no tracked file has uncommitted changes. If a check fails, the tool marks the finding `failed`, the phase stops, and the command exits non-zero. The tool resets and repairs nothing. Inspect the repository and restore it yourself.
 - **No `GITHUB_TOKEN`.** The tool does not export `GITHUB_TOKEN` to the backend. This is a smaller exposure than `self-review`. The backend can still reach the network if the host allows it.
 - **Output outside the repo.** The command refuses an output directory inside `repo.working_dir` (including the directory itself). This keeps review files out of your working tree and out of the guard check.
 
@@ -248,7 +248,7 @@ pr_review run local-review --address --skip-review --review-dir ~/.local/share/d
 - With `--address --skip-review`, the review phase does not run. The tool picks the review directory of the same branch whose head commit is `HEAD` or an ancestor of `HEAD`. It chooses the one with the newest committer date. If two have the same date, the one with the newer `manifest.json` modification time wins. If there is none, the command exits with an error that tells you to run `local-review` first.
 - With `--review-dir DIR`, the tool uses that directory. It must contain a `manifest.json` for the same branch, and its head commit must be `HEAD` or an ancestor of `HEAD`. Otherwise the command exits with an error.
 
-Only passes marked `done` in the manifest are read. If some review passes failed, the address phase still runs on the passes that are `done`, and the command exits non-zero at the end.
+The tool reads only the passes marked `done` in the manifest. If some review passes failed, the address phase still runs on the passes that are `done`, and the command exits non-zero at the end.
 
 ### Curating findings
 
@@ -263,11 +263,11 @@ The address phase acts only on findings with `status: open`. Before you run it, 
 
 To drop a finding, set `status: wontfix` or delete the whole block. Do not change the `id` line. A block with a missing or invalid field, or with no `id`, cannot be used. The tool counts it as unparseable, ignores it, and exits non-zero at the end.
 
-Findings are addressed in this order: the per-file findings, by file path and then by line, then the design findings in file order, then the convention findings.
+The tool addresses findings in this order: the per-file findings, by file path and then by line, then the design findings in file order, then the convention findings.
 
 ### What happens for each finding
 
-1. The tool checks that you are still on the branch that was reviewed and that no tracked file has uncommitted changes. Untracked files are ignored. If not, the finding is marked `failed` and the phase stops.
+1. The tool checks that you are still on the branch that was reviewed and that no tracked file has uncommitted changes. Untracked files are ignored. If not, the tool marks the finding `failed` and the phase stops.
 2. It records the current `HEAD` and runs the backend once. The prompt contains:
     - the instructions from `local-address-finding.md`
     - the finding, its file, and its line
@@ -283,11 +283,11 @@ Findings are addressed in this order: the per-file findings, by file path and th
 | `declined` | `HEAD` did not move and no uncommitted changes to tracked files | The finding gets `status: declined` |
 | Anything else | A missing, empty or malformed resolution file, a backend error or timeout, no commit or two commits for `fixed`, or a commit for `declined` | The finding is `failed` and keeps `status: open` |
 
-A `failed` finding is not a status in the file. It is only reported in the summary line.
+A `failed` finding is not a status in the file. It appears only in the summary line.
 
 ### Stopping the phase
 
-After every backend call, the tool also checks that the recorded `HEAD` is still an ancestor of the new `HEAD`, that you are still on the same branch, and that no tracked file has uncommitted changes. If any check fails, the finding is marked `failed`, no further backend call is made, and the command exits non-zero. The remaining findings are not tried. They count as "skipped (not open)" in the summary line. The tool does not reset or repair anything. See [Security](#security).
+After every backend call, the tool also checks that the recorded `HEAD` is still an ancestor of the new `HEAD`, that you are still on the same branch, and that no tracked file has uncommitted changes. If any check fails, the tool marks the finding `failed`, makes no further backend call, and the command exits non-zero. The tool does not try the remaining findings. They count as "skipped (not open)" in the summary line. The tool does not reset or repair anything. See [Security](#security).
 
 ### Commit messages
 
@@ -301,7 +301,7 @@ fix: address review finding <id> [on <path/to/file.ext>]
 Ref: local-review finding <id> (reviewed at <head sha of the review, 12 chars>)
 ```
 
-The backend is told to create a new commit on top of `HEAD`, to stage only the files it changed, and never to amend, rebase, reset, push or use `--no-verify`. If pre-commit hooks in your repository fail, the commit does not happen and the finding is `failed`.
+The instructions tell the backend to create a new commit on top of `HEAD`, to stage only the files it changed, and never to amend, rebase, reset, push or use `--no-verify`. If pre-commit hooks in your repository fail, the commit does not happen and the finding is `failed`.
 
 ### Output and exit code
 

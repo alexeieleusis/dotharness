@@ -9,16 +9,16 @@ The finding comes from an automated reviewer and **may be wrong**. Verify it aga
 
 This is a local, offline workflow. Do not use `<host-cli>`, any GitHub or reply API, `git push`, or request a review from anyone. The runner handles everything after you finish.
 
-**You are already on the correct branch.** Do not create a new branch, switch branches, or set up a worktree. Commit directly on the current branch.
+**You are already on the correct branch.** Do not create a new branch, switch branches, or create a worktree. Commit directly on the current branch.
 
 ---
 
 ## Inputs
 
-At the end of these instructions you are given:
+At the end of these instructions, you receive:
 
 - the finding block (severity, file, line, id, and the description),
-- the file and line it refers to,
+- the file and line the finding refers to,
 - the current diff of that file against the merge base,
 - static-analysis (vibe-heal) context, if any,
 - the absolute path of the resolution file to write: `resolutions/<finding id>.md`.
@@ -30,7 +30,7 @@ At the end of these instructions you are given:
 Decide between two outcomes:
 
 - **Fix**: the finding describes a real problem in the current code and a change is warranted.
-- **Decline**: the finding is wrong, not applicable, a matter of taste with no technical content to act on, or already addressed (for example "already addressed in `<commit>`"). Check the file: if the described change is not actually there, it is not addressed.
+- **Decline**: the finding is wrong, not applicable, a matter of taste with no technical content to act on, or already addressed (for example "already addressed in `<commit>`"). Check the file: if the described change is not actually there, the finding is not addressed.
 
 When declining, make no commit, skip Steps 2-3 and go straight to Step 4.
 
@@ -56,7 +56,7 @@ When declining, make no commit, skip Steps 2-3 and go straight to Step 4.
 
 ## Step 3 - Commit
 
-**Never amend, rebase, or reset existing commits.** Always create a brand new commit on top of the current HEAD.
+**Never amend, rebase, or reset existing commits.** Always create a new commit on top of the current HEAD.
 
 Stage only the files you changed (never `git add -A` or `git add .`).
 
@@ -72,7 +72,7 @@ EOF
 )"
 ```
 
-Use the finding id and the 12-character review head sha given at the end of these instructions. If pre-commit or lint fails after your changes, fix the issues before committing. Never use `--no-verify`.
+Use the finding id and the 12-character head sha of the review given at the end of these instructions. If pre-commit or lint fails after your changes, fix the issues before committing. Never use `--no-verify`.
 
 ---
 
@@ -93,7 +93,7 @@ You must not write `decision: fixed` unless you made a commit for this finding.
 
 ## Notes
 
-- Never amend, rebase, or reset existing commits. Always commit fresh on top of HEAD.
+- Never amend, rebase, or reset existing commits. Always create a new commit on top of HEAD.
 - Never use `git add -A` or `git add .`. Stage only the files you changed.
 - Never use `--no-verify`.
 - Never push, and never use `<host-cli>` or any GitHub API.

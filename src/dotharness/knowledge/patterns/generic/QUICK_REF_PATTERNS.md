@@ -25,7 +25,7 @@ feature-name/
     └── e2e            # Few
 ```
 
-**Follow the codebase:** use files, folders, classes, or modules as it does.
+**Follow the codebase:** use files, folders, classes, or modules the way the codebase does.
 
 ---
 
@@ -229,7 +229,7 @@ domain imports adapters
 | Concern               | Role           | Contains                                   | Pure? | I/O? |
 | --------------------- | -------------- | ------------------------------------------ | ----- | ---- |
 | Shapes & interfaces   | Contracts      | Types, schemas, interfaces                 | n/a   | No   |
-| Business rules        | Domain         | Validation, transforms, predicates, calcs  | ✅    | No   |
+| Business rules        | Domain         | Validation, transforms, predicates, calculations | ✅    | No   |
 | External systems      | Adapters       | Drivers, clients, translation, retries     | ❌    | ✅   |
 | Lifetime state        | State          | Flags, progress, derived values            | ❌    | No   |
 | Use-cases             | Actions        | Sequencing of domain + adapter calls       | ❌    | Via adapters |

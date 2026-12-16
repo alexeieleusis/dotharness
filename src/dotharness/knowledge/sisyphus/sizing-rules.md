@@ -10,7 +10,7 @@ This file is the single source for leaf sizing bands. Read this before sizing or
 
 ## Forced split
 
-`decompose` forces a split when a leaf is over 15 files or over 1500 words. It repeats up to --depth-cap (default 4).
+`decompose` forces a split when a leaf is over 15 files or over 1500 words. It repeats the split up to --depth-cap (default 4).
 
 ## Source
 

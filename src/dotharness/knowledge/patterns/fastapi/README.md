@@ -83,7 +83,7 @@ the Pydantic schema or the domain?
 2. **This FastAPI set**
 3. **The [generic patterns](../generic/README.md)**
 
-Repo conventions win over this set. Where this set and the generic patterns conflict on idiom, this set wins. Some repos use a different layering, such as `routers/ services/ crud/ models/ schemas/` or a hexagonal layout. Map the roles onto that layering using [ADAPTING_TO_A_CODEBASE.md](../generic/ADAPTING_TO_A_CODEBASE.md). Do not rename things.
+Repo conventions take precedence over this set. Where this set and the generic patterns conflict on idiom, this set wins. Some repos use a different layering, such as `routers/ services/ crud/ models/ schemas/` or a hexagonal layout. Map the roles onto that layering using [ADAPTING_TO_A_CODEBASE.md](../generic/ADAPTING_TO_A_CODEBASE.md). Do not rename existing files or directories.
 
 ## Versions Assumed
 

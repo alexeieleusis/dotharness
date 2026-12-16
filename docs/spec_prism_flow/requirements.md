@@ -15,10 +15,10 @@ end to end, from a high-level idea to merged code. It has two halves. `plan` (Fe
 single high-level system prompt or product goal into exhaustive, validated, deterministic
 technical requirements. It then recursively splits those requirements into chunks (§4). Formally,
 this is an `unfoldr`-style corecursion: a generate-and-split process that keeps recursing until each
-piece is small enough to stop on, or a depth cap is hit and the tool flags the oversized chunk for human
-review instead (§7.2 step 6 gives it a precise definition). The goal is to explore a feature space
+piece is small enough to stop on. If a depth cap is hit instead, the tool flags the oversized chunk
+for human review (§7.2 step 6 gives this process a precise definition). The goal is to explore a feature space
 and map edge cases *before* a single line of application code is generated. `build` (Feature B, §8)
-then executes the resulting phase corpus. It is the same tool, carried through to the code it
+then executes the resulting phase corpus. It is the same tool, extended to the code it
 planned for (§11 #8).
 
 This is risk mitigation, not risk removal. `plan`'s rigor is meant to prevent rework and to keep an
@@ -35,8 +35,8 @@ coding agent. It worked: each phase was self-contained enough that a coding agen
 it, get it reviewed, and merge it in one session. But it succeeded only by reverse-engineering
 requirements from a **finished reference implementation**: full source, full git history, in-app
 docs, and a narrated walkthrough video. Spec Prism Flow is what's left when that reference doesn't
-exist. It keeps the same two capabilities — turning requirements into agent-sized phases and
-executing those phases safely — but is built for the normal case of starting from a rough idea
+exist. It keeps the same two capabilities: turning requirements into agent-sized phases and
+executing those phases safely. But it is built for the normal case of starting from a rough idea
 instead of a finished product.
 
 ## 1. Problem statement
@@ -54,7 +54,7 @@ already there, flagging the handful of real discrepancies for human judgment. Mo
 including whatever the user builds next — start with no such reference. The requirements exist only
 as an idea, a rough brief, maybe a competitor to point at. Getting from that starting point to a
 phase corpus with the same tight, low-ambiguity properties needs a *process*, not just a
-transcription pass. The process needs to be repeatable, because this tool is meant to be used on
+transcription pass. The process needs to be repeatable. This tool is meant to be used on
 every new greenfield (or well-scoped brownfield) effort going forward, not built once for a single
 project.
 
@@ -98,11 +98,11 @@ project.
   (`implementation-plan.md` §1) was specific to that experiment's purpose. Spec Prism Flow runs a
   single track against a single target repo.
 - Not split into separate `plan`/`build` tools behind a shared library. That split was considered
-  (§11 #8) and rejected: with the user as the only current consumer of either half, maintaining a
+  (§11 #8) and rejected. With the user as the only current consumer of either half, maintaining a
   shared abstraction library across two repos is overkill. This tool doesn't need it yet.
 - Does not hardcode any UI/architecture convention. A target project's own conventions (fractal
   components, hexagonal architecture, whatever) are an input the elicitation flow reads and quotes
-  into phase files — never a built-in assumption of the tool itself.
+  into phase files. They are never a built-in assumption of the tool itself.
 - Not a replacement for human review. Manual-test checklists and merge decisions still involve a
   human checkpoint — advisory by default, blocking only with `--strict` (§8, §11 #2).
 
@@ -119,7 +119,7 @@ introduced.
   chunks that become the next seeds in the recursion.
 - **Leaf.** A chunk for which running `requirements-doc-drafting-prompt.md`'s elicitation process
   would already produce a requirements doc for a task that is already correctly scoped. Its own
-  Feature/component-breakdown section comes back trivial (one feature, nothing left to split), and
+  Feature/component-breakdown section is trivial (one feature, nothing left to split), and
   it fits the sizing bands (§9, derived from G2). Reaching a leaf is the unfold's termination
   signal (§7.2 step 6). A leaf becomes exactly one phase file (§6), drafted by `draft-phases`
   (§7.2 step 7). A leaf is always a terminal node of the phase tree, never an internal one.
@@ -159,9 +159,9 @@ Every one of them follows it exactly, with zero structural deviation:
   scope guard enforces mechanically at review time, not a suggestion.
 - **`Requirements`** quotes the relevant excerpt(s) of the master `requirements.md` **verbatim**,
   not by reference — the agent should never need to open a second document to know what to build.
-  Where a phase's boundary cuts across a requirements section (some of it belongs to an earlier or
-  later phase), that carve-out is stated explicitly ("this phase's scope is limited to X; Y belongs
-  to Phase N").
+  A phase's boundary can cut across a requirements section: part of the section belongs to an
+  earlier or later phase. State that carve-out explicitly ("this phase's scope is limited to X; Y
+  belongs to Phase N").
 - Known ambiguities, discrepancies, or "don't fix this" traps relevant to the phase are quoted
   directly, with an explicit instruction not to resolve them unilaterally.
 - **`Acceptance criteria`** is an exhaustive, testable bullet list — including, where relevant,
@@ -216,7 +216,7 @@ the stage is done. This protocol is expected to iterate if it proves too manual 
      Neighboku's `fractal_component.md` equivalent)
    - reference links
 
-   It sets up the project's planning workspace at the location the project's config (§10)
+   It creates the project's planning workspace at the location the project's config (§10)
    declares. It never hardcodes a `docs/` tree it assumes it can create (§11 #4, resolved). It
    matches `pr-review`'s `.harness.toml`-style per-project config, since a project the user
    contributes to but doesn't control the layout of may not tolerate an auto-scaffolded directory.
@@ -257,10 +257,10 @@ the stage is done. This protocol is expected to iterate if it proves too manual 
      sub-draft over one padded with unrelated context. The cost: an extra iteration when the
      sub-draft surfaces a gap that fuller context would have already answered (§9). A chunk is a
      **leaf** (§4) exactly when this run produces a requirements doc for a task that is already
-     correctly scoped. Then its own Feature/component-breakdown section (that prompt's §6) comes
-     back empty or trivial — one feature, nothing left to split — and it fits the sizing bands
-     (§9). That's the **termination signal**. The mini-doc this run produced is kept and feeds
-     directly into `draft-phases` (step 7). No requirements are re-derived at leaf time. If
+     correctly scoped. Then its own Feature/component-breakdown section (that prompt's §6) is
+     empty or trivial — one feature, nothing left to split — and it fits the sizing bands
+     (§9). That's the **termination signal**. The mini-doc this run produced is kept, and `draft-phases`
+     (step 7) uses it directly. No requirements are re-derived at leaf time. If
      instead the run's own Feature/component breakdown is non-trivial (more than one feature), the
      generator returns one child chunk per breakdown entry. Each becomes a new seed the traversal
      recurses into next.
@@ -272,8 +272,8 @@ the stage is done. This protocol is expected to iterate if it proves too manual 
      unchanged input would likely reproduce the same verdict. The goal is to force a new leaf:
      `decompose` splices it into the DFS order immediately before whatever chunk would otherwise
      follow, rather than halting the run. This forced-split retry is capped at one attempt per
-     chunk, matching the **Termination safeguard** two bullets below. If the retry still comes
-     back trivial, the chunk is flagged for human review rather than retried indefinitely. Each
+     chunk, matching the **Termination safeguard** two bullets below. If the retry still returns
+     a trivial verdict, the chunk is flagged for human review rather than retried indefinitely. Each
      occurrence (retry or escalation) is logged (§9, §11 #6). v1 does no automatic tuning of the
      generator prompt or sizing bands.
      Only *oversize* (over the file-scope ceiling or above the word-count band) triggers this
@@ -303,7 +303,7 @@ the stage is done. This protocol is expected to iterate if it proves too manual 
      this checkpoint is operated).
 7. **`spec_prism_flow plan draft-phases`** — it walks the approved tree in DFS order. For each
    **leaf only**, it repackages the mini-requirements doc that `decompose`'s generator already
-   produced for it (step 6) into the Phase-File Spec's five-section format (§6). The mapping:
+   produced for that leaf (step 6) into the Phase-File Spec's five-section format (§6). The mapping:
    - the doc's detailed functional requirements become the `Requirements` section verbatim
    - its file-scope estimate becomes `Scope`
    - its testable requirements drive `Acceptance criteria`/`Manual test checklist`
@@ -418,7 +418,7 @@ In parallel mode this pipeline runs once per concurrently-eligible leaf.
   matches the Phase-File Spec's (§6) verbatim-quoting discipline.
 - **No abridged elicitation pass at chunk level.** Every `decompose` generator call runs
   `requirements-doc-drafting-prompt.md`'s full structure. An abridged variant was considered and
-  rejected: producing an abridged version would itself cost an LLM pass, cancelling out whatever
+  rejected: producing an abridged version would itself cost an LLM pass, offsetting whatever
   the shorter pass would have saved.
 - **Scope-guard invariant (§6, §8).** A diff may never touch a file outside its phase's declared
   `Scope`. This is enforced mechanically, not advisory. In parallel mode (§8) this extends to the
@@ -481,7 +481,7 @@ than decided unilaterally by an agent building it:
 5. ~~**Parallel-mode git/branching strategy.**~~ **Resolved:** left entirely to the human (§8).
    `spec_prism_flow` limits itself to surfacing task order (the linear DFS chain and `graph.json`,
    §6). Branch stacking and merge-order decisions across concurrently-eligible leaves are
-   expected to be rare enough to hand off to dedicated tooling (e.g. git-spice), rather than
+   expected to be rare enough to leave to dedicated tooling (e.g. git-spice), rather than
    building and maintaining that logic in-house.
 6. ~~**Feedback loop for trivial-breakdown deadlocks (§9).**~~ **Resolved:** just log it (§9). v1
    has no automatic adjustment of the generator prompt or sizing bands.
@@ -509,5 +509,5 @@ Once this draft is reviewed, with all of §11's open decisions now resolved:
 2. Move this document to `spec-prism-flow/docs/requirements.md`.
 3. Write Spec Prism Flow's own `docs/phases/NN-name-leaf.md` files for building Feature A and
    Feature B — dogfooding the very spec this document defines.
-4. Run them through `scripts/orchestrate`'s existing engine (or an early hand-run of `build`
-   itself, once it exists) to implement Spec Prism Flow.
+4. Use `scripts/orchestrate`'s existing engine to implement Spec Prism Flow (or an early hand-run of `build`
+   itself, once it exists).

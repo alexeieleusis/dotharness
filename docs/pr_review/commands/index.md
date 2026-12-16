@@ -13,7 +13,7 @@ pr_review run [--config PATH] [--verbose] <command> [command options]
 | Command | Scope | Purpose |
 |---|---|---|
 | [`review-prs`](review-prs.md) | Every open, non-draft PR in the repo | Sweep all open PRs and post `vibe_heal`/SonarQube-style static-analysis feedback. It tracks progress with a persisted watermark. |
-| [`focused-review`](focused-review.md) | Open PRs (drafts included) where the current `gh` user is author, assignee, or requested reviewer | Expand SonarQube comments into a detailed refactor description, citing a `jpablo/vibe-types` knowledge file. Post the description as a reply. If the finding is judged a false positive, post a reply saying so, then resolve the review thread and minimise the comment. |
+| [`focused-review`](focused-review.md) | Open PRs (drafts included) where the current `gh` user is author, assignee, or requested reviewer | Expand SonarQube comments into a detailed refactor description, citing a `jpablo/vibe-types` knowledge file. Post the description as a reply. If the finding is judged a false positive, post a reply saying so, then resolve the review thread and minimize the comment. |
 | [`review-requested`](review-requested.md) | PRs where review was explicitly requested from the `gh` account | Have the configured AI backend produce inline + summary code review comments. The command reacts to GitHub review-request state, not a schedule. |
 | [`self-review`](self-review.md) | Your own open PRs (`--author @me`) | Get an automated first-pass AI review of your own PRs before asking a human. |
 | [`address-comments`](address-comments.md) | Open PRs (drafts included) you authored or are assigned to, with pending reviewer feedback | Have the AI backend read unresolved review comments, make the smallest fix (or reply), commit, and push. |
@@ -40,14 +40,13 @@ continues to the next. If any command fails, `all` exits non-zero.
 
 - cron form: `<bin> run --config <cfg> <command>`. This is the working form. `schedule install` writes it for both
   `cron` and `launchd` entries (`<bin>` is the `pr_review` executable).
-- launchd form: `<bin> run <command> --config <cfg>`. The old harness launchd plists used this order. It fails
+- launchd form: `<bin> run <command> --config <cfg>`. The old harness launchd plists used this order. This form fails
   today (D-8): the command does not accept `--config` after the command name.
 
 The typer CLI test (`tests/pr_review/test_scheduler.py`,
 `test_run_config_then_runner_works_and_runner_then_config_is_usage_error`) confirms this behavior.
 `pr_review run review-prs --config <cfg>` exits with code 2 and prints `Error: No such option: --config`.
-`pr_review run --config <cfg> review-prs` parses. Entries installed by the old `harness` binary (crontab lines or launchd plists using the old binary name or the
-launchd order) must be reinstalled with `pr_review schedule install`.
+`pr_review run --config <cfg> review-prs` parses. Entries installed by the old `harness` binary must be reinstalled with `pr_review schedule install`. These entries are crontab lines or launchd plists using the old binary name or the launchd order.
 
 ## Shared behavior
 

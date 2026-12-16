@@ -34,15 +34,15 @@ def _skill_path() -> Path:
 
 def _build_prompt(skill_path: Path, relative_target: Path) -> str:
     return (
-        f"Read {skill_path} and apply it, in Strict mode, to {relative_target}.\n\n"
-        f"Edit {relative_target} in place using your own file-editing tools. Do not print "
-        "the rewritten text back as your response instead of editing the file -- the "
-        "skill's own default behavior of returning rewritten text and nothing else does "
-        "not apply here; there is no human to paste it back in.\n\n"
-        "Preserve the document's meaning, its section structure, and every code "
-        "identifier, CLI command, file path, and quoted name exactly, per the skill's "
-        "own 'Code and names' rule.\n\n"
-        "Do not add, remove, or reorder sections, and do not add any commentary about "
+        f"Read {skill_path}. Apply it, in Strict mode, to {relative_target}.\n\n"
+        f"Edit {relative_target} in place using your file-editing tools. Do not print "
+        "the rewritten text back as your response instead of editing the file. The "
+        "skill's default behavior of returning rewritten text and nothing else does "
+        "not apply here. There is no human to paste it back in.\n\n"
+        "Preserve the document's meaning and its section structure. Preserve every "
+        "code identifier, CLI command, file path, and quoted name exactly, per the "
+        "skill's 'Code and names' rule.\n\n"
+        "Do not add, remove, or reorder sections. Do not add any commentary about "
         "the changes you made."
     )
 

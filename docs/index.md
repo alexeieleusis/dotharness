@@ -14,5 +14,5 @@ until the issue that migrates the tool lands.
 | `spec_prism_flow` | Spec-driven build flow | [spec_prism_flow](spec_prism_flow.md) |
 | `sisyphus` | Issue-to-PR automation | [sisyphus](sisyphus.md) |
 
-See [Contributing](contributing.md) for the branch rule and the
+See [Contributing](contributing.md) for the branch rule. See
 [Migration ledger](migration-ledger.md) for the progress of the migration.

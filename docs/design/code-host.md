@@ -151,7 +151,7 @@ Consumers: `vibe_heal/review/orchestrator.py`, `vibe_heal/cli.py`.
 Host side: the reference host and the fake implement every method these rows need (A-1), and the shared conformance suite
 covers them. All 47 rows are migrated (Phase 3). The pr-review runners no longer run `gh` themselves. The reference host runs it
 behind the capability interfaces. The "Today's gh call" and "File and function" cells describe the code before Phase 3.
-Notes on rows that keep a name or a script: INV-PR-18 spawns the host's comments script (`Discussion.comments_script()`) by path; its own `gh` calls are
+Notes on rows that keep a name or a script: INV-PR-18 spawns the host's comments script (`Discussion.comments_script()`) by path. Its own `gh` calls are
 INV-LO-02..05 (Phase 4, migrated into `code_host/scripts/pr-comments.py`). INV-PR-46 (`shutil.which("gh")` in `cmd_validate`) keeps its name. INV-PR-47 (the `gh_token_cmd` key) was
 removed in Phase 4: only `host_token_cmd` exists.
 
@@ -205,7 +205,7 @@ removed in Phase 4: only `host_token_cmd` exists.
 | INV-PR-46 | check gh installed | `shutil.which("gh")` | `pr_review/cli.py` `cmd_validate` | Ses | migrated (Phase 3) |
 | INV-PR-47 | config default / template | `gh_token_cmd = "gh auth token"` | `pr_review/cli.py` `TEMPLATE`; `pr_review/config.py` `gh_token_cmd` field and TOML default | Ses | migrated (Phase 3) |
 
-Error types (error surface of the rows): `_IssueFetchError` (INV-PR-08, `common.py`, deleted in Phase 3; work-item read failures
+Error types (error surface of the rows): `_IssueFetchError` (INV-PR-08, `common.py`, deleted in Phase 3. Work-item read failures
 are `CodeHostError`), `MergeError` (INV-PR-34),
 `AutoApproveError` (INV-PR-27, raised when the `pr list` fails or a PR fails), `CiFixError` (INV-PR-25, INV-PR-26). Each class
 exists at the audited commit. Consumers of INV-PR-07 that are not direct gh callers: `_check_timing_gate` and
@@ -353,7 +353,7 @@ reference host (`identity_check`). The knowledge prompt files carry `<host-...>`
 
 Git code (`git fetch origin refs/pull/{n}/head` in `auto_approve.py`) is in no list. The origin URL decision of `repo_guard.py` is `Repository.origin_matches` (interface version 4).
 
-Not users, named so nobody adds them: `sisyphus/orchestrator.py` `PullRequestClient` (existing seam, a Consumer contract; Phase 2 kept it and the CLI adapter `HostPullRequestClient` implements it over the interface), `sisyphus/cleanup.py` (consumes `PrInfo`), and `vibe_heal/review/orchestrator.py`
+Not users, named so nobody adds them: `sisyphus/orchestrator.py` `PullRequestClient` (existing seam, a Consumer contract. Phase 2 kept it and the CLI adapter `HostPullRequestClient` implements it over the interface), `sisyphus/cleanup.py` (consumes `PrInfo`), and `vibe_heal/review/orchestrator.py`
 and `vibe_heal/cli.py` (consume `GitHubReviewClient`, updated in Phase 1 with the client).
 
 ### Shared users
@@ -407,9 +407,9 @@ The rejected alternative (the script receives already-fetched data) stays reject
 Disclaimer amendment: the script is not outside the disclaimer rule. `scripts/pr-comments.py reply` appends the disclaimer to
 every reply it posts, after a blank line and as the last text of the body, and does not add it twice (an agent-written trailing
 disclaimer is removed first, so it appears once). The script stays stdlib only and does not import `dotharness`, so it carries its
-own copy of the disclaimer text; a test checks that the copy equals `DISCLAIMER` in `code_host/limits.py`. The opt-out is the
-`reply --no-disclaimer` flag or the environment variable `PR_COMMENTS_NO_DISCLAIMER` set to `1`, `true`, `yes` or `on`; the
-default is on. No dotharness runner runs `reply` today (the runners run only `fetch`; the `address-comment.md` prompt forbids
+own copy of the disclaimer text. A test checks that the copy equals `DISCLAIMER` in `code_host/limits.py`. The opt-out is the
+`reply --no-disclaimer` flag or the environment variable `PR_COMMENTS_NO_DISCLAIMER` set to `1`, `true`, `yes` or `on`. The
+default is on. No dotharness runner runs `reply` today (the runners run only `fetch`. The `address-comment.md` prompt forbids
 running `reply`), so the command is reached only by hand or through the manual `address-pr-comments` skill. A runner that ever
 runs `reply` must set `PR_COMMENTS_NO_DISCLAIMER=1` in the child environment when the disclaimer is switched off.
 
@@ -607,18 +607,18 @@ checked, and does not restate the assignment.
 5. Failures raise subclasses of `CodeHostError` (Error model section). A name used below is `CodeHostError` or one of
    `AuthenticationError`, `CodeHostTimeoutError`, `UnsupportedCapabilityError`, `ConfigurationError`,
    `NoChangeRequestError`. A method may also raise `OSError` when the host client is not installed or cannot be started
-   (contract change of Phase 1: `for_current_branch` and `post_review` do so for an unavailable client; `Session.available()`
+   (contract change of Phase 1: `for_current_branch` and `post_review` do so for an unavailable client. `Session.available()`
    never raises and reports the same fact as `False`). This section is the one place that says which method raises which type. The Error model section
    defines the types only. A confirmed absence is returned as `None` or an empty sequence where the signature says so (no
    not-found type exists, DEC-20). A consumer that needs exactly one change request for a branch (INV-VH-02)
    raises `NoChangeRequestError` when `find_by_branch` returns an empty sequence, or calls `for_current_branch`, which raises it itself.
 6. Naming: new names use "change request". Existing code keeps "PR" until the phase that migrates it (Rename plan).
-7. Import direction: `sisyphus` may import `code_host`; `code_host` must not import `sisyphus`. A shared value that both
+7. Import direction: `sisyphus` may import `code_host`. `code_host` must not import `sisyphus`. A shared value that both
    sides need lives in `code_host` and the consumer re-exports it (the change-request body limit is
    `DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS` in `code_host/limits.py`, re-exported as `sisyphus.prbody.MAX_BODY_CHARS`).
-   Trade-offs (D-6): constant in `code_host` (chosen: lower layer, no cycle, the consumer re-exports for compatibility);
-   constant in `sisyphus` (rejected: `code_host` would import its consumer, a cycle risk since `orchestrator` imports
-   `code_host.errors`); a third shared module (rejected: a new module for one integer). A test scans `code_host` for
+   Trade-offs (D-6): a constant in `code_host` (chosen: lower layer, no cycle, the consumer re-exports for compatibility).
+   A constant in `sisyphus` (rejected: `code_host` would import its consumer, a cycle risk since `orchestrator` imports
+   `code_host.errors`). A third shared module (rejected: a new module for one integer). A test scans `code_host` for
    `sisyphus` imports.
 
 ### Repository resolution: explicit and cwd-based
@@ -892,7 +892,7 @@ Added after interface version 4 without a version change (see "Version and stabi
   the disclaimer and can exceed `max_chars`, because the header is never truncated (the orchestrator already warns).
 - **Idempotent append.** `append_disclaimer(body)` returns a body that already ends with the disclaimer unchanged, so the
   disclaimer is never given a second copy. A marker the caller wrote (for example `<!-- pr-review:... -->`) stays in the
-  text; the disclaimer comes after it.
+  text. The disclaimer comes after it.
 - **Truncation budget.** A review or fallback body over `max_review_body_chars` is cut so that the result is the text, the
   truncation notice and then the disclaimer, and fits `max_review_body_chars`. The host reserves
   `DISCLAIMER_SUFFIX_LEN` (55: the separator plus the 53 code points of the disclaimer) in addition to the notice length.
@@ -903,7 +903,7 @@ Added after interface version 4 without a version change (see "Version and stabi
   wraps the instruction in a conditional block, with each marker alone on its line:
   `<!-- if host-disclaimer -->` ... `<!-- endif host-disclaimer -->`. When the variable is supplied the block text is kept and
   the two marker lines are dropped. When it is not supplied the whole block is dropped, so the instruction is omitted from the
-  prompt text. A host with the disclaimer on returns it from `Discussion.prompt_variables()`; a host with it off returns a map
+  prompt text. A host with the disclaimer on returns it from `Discussion.prompt_variables()`. A host with it off returns a map
   without it. `render_prompt` raises `PromptVariableError` for a block headed by a non-optional name, a nested block, an
   unclosed block, a stray `endif`, or `host-disclaimer` used outside a block when it is not supplied. The eight posting prompts
   use it: `review-file.md`, `review-design.md`, `review-conventions.md`, `review-traceability.md`, `review-test-layers.md`,
@@ -1035,7 +1035,7 @@ repository. No consumer reads, splits or builds it (the three forms observed tod
 - Creation is host-defined: consumers receive a ref from `Repository.current()` or `Repository.resolve(identity)` (Interfaces,
   "Repository resolution"). How each of the three identity forms is turned into a ref is the Session and Repository
   sections' business, not this one.
-- Origin matching is host-owned. `Repository.origin_matches(repo, origin_url)` decides whether a remote URL names `repo`; consumers (the identity guard in `repo_guard.py`) never parse a URL or `value` themselves. The guard owns only the git steps (toplevel, `origin` present) and fails closed with `RepoIdentityError` when the matcher says no or raises.
+- Origin matching is host-owned. `Repository.origin_matches(repo, origin_url)` decides whether a remote URL names `repo`. Consumers (the identity guard in `repo_guard.py`) never parse a URL or `value` themselves. The guard owns only the git steps (toplevel, `origin` present) and fails closed with `RepoIdentityError` when the matcher says no or raises.
 - There is no `Repository` model: the default branch is `Repository.default_branch(repo)` (DEC-15), so `defaultBranchRef` does not map to a field.
 
 ### Models
@@ -1651,7 +1651,7 @@ def supports_operation(declaration: HostDeclaration, operation: str) -> bool: ..
   rejected (D-1): it would break the rule that `Capability` values are the interface names verbatim (DEC-26) and would grow
   the enum for every operation. A per-operation gap is a key in `unsupported_operations` instead.
 - The shape also permits `WorkItems.get` and `WorkItems.linked_work_items` to be declared unsupported later. Sisyphus
-  consults only `WorkItems.remove_label` now (D-5); no other WorkItems operation gets per-operation handling.
+  consults only `WorkItems.remove_label` now (D-5). No other WorkItems operation gets per-operation handling.
 
 ### Limits
 
@@ -1901,8 +1901,8 @@ class HostRegistration:
    rejects the options, a duplicate entry-point name or a version mismatch raises `ConfigurationError` from
    `create_code_host`. The tool calls the factory at startup, before its first host call, prints the message and exits
    non-zero. The message names the setting and its value and the reason, in the form
-   `code host setting <setting> = "<value>": <reason>`. It never contains the token, `token_cmd` or any option value: the
-   reason for an options failure lists field names and error kinds only, and the factory builds messages itself instead of
+   `code host setting <setting> = "<value>": <reason>`. It never contains the token, `token_cmd` or any option value. The
+   reason for an options failure lists field names and error kinds only. The factory builds messages itself instead of
    passing the exception text of the options model or of an import error through (Error model, "Message and secret rules").
    `__cause__` is cleared with `from None`.
 
@@ -1984,7 +1984,7 @@ placeholder `examplehost`.
   field or an optional keyword: `HostSelection.disclaimer` (default `True`) and `HostRegistration.supports_disclaimer_opt_out`
   (default `False`), the same precedent as `page_attempts` and `page_retry_delay_seconds` ("added in A-1, with defaults, so the
   interface version did not change"). The factory call is unchanged when the disclaimer is on, and the host variable
-  `host-disclaimer` is optional for hosts. No method and no required field is added; a new method or a new required field would
+  `host-disclaimer` is optional for hosts. No method and no required field is added. A new method or a new required field would
   bump the version to 5. The disclaimer rule changes what the write methods post, not their signatures, return types or errors.
 - **Not breaking** (the constant is unchanged):
   - Adding a new capability interface that hosts may leave undeclared
@@ -2001,9 +2001,9 @@ placeholder `examplehost`.
   `interface_version` is not an `int` is also a load failure.
 - **Aliases and the deprecation window (Rename plan, task 8).** Backward-compatible aliases for the old `GitHub*` / `Gh*`
   names and the `gh_token_cmd` key are added in the migrating phase of each tool (Phase 1 vibe-heal, Phase 2 sisyphus,
-  Phase 3 pr-review) and removed in Phase 4 (#196). The window is therefore "until Phase 4", counted in phases and not in Phase 4 removed them.
-  interface versions. The aliases are not part of the interface and are not covered by `CODE_HOST_INTERFACE_VERSION`. No
-  `DeprecationWarning` is emitted (DEC-7). `gh_token_cmd` no longer works: the loader raises a `ConfigError` that names `harness.host_token_cmd` (REN-31). Release notes must say so, and must also say that the renamed key is not a drop-in rename: the command string is split with `shlex.split` and no longer shell-interpreted, so a command such as `pass show gh/token | head -1` must be wrapped, for example `sh -c 'pass show gh/token | head -1'`.
+  Phase 3 pr-review) and removed in Phase 4 (#196). The window is therefore "until Phase 4", counted in phases, not in
+  interface versions. Phase 4 removed them. The aliases are not part of the interface and are not covered by `CODE_HOST_INTERFACE_VERSION`. No
+  `DeprecationWarning` is emitted (DEC-7). `gh_token_cmd` no longer works: the loader raises a `ConfigError` that names `harness.host_token_cmd` (REN-31). Release notes must say so. They must also say that the renamed key is not a drop-in rename. The command string is split with `shlex.split` and no longer shell-interpreted, so a command such as `pass show gh/token | head -1` must be wrapped, for example `sh -c 'pass show gh/token | head -1'`.
 - The conformance suite (Declarations and Error model readers) runs against `CODE_HOST_INTERFACE_VERSION` and the fake
   registers itself with that value.
 
@@ -2203,7 +2203,7 @@ call, or the runner itself failing. The host maps it back to the error type.
 | B-SEC-1 | With the sentinel `<token>`, no exception message, `__cause__` chain, log record, `repr` (host, declaration, results) or `ReviewPostResult.reason` contains it, across the failure scenarios above. |
 
 **Disclaimer behaviors.** The conformance base class also checks the disclaimer rule (Interfaces, "Disclaimer"). The tests cite
-`B-DIS-4` in their docstrings; this is a separate group from the anchor behavior B-DIS-4 in the table above, and the tests are
+`B-DIS-4` in their docstrings. This is a separate group from the anchor behavior B-DIS-4 in the table above, and the tests are
 named, not numbered, here:
 
 | Test (in `CodeHostConformance`) | Behavior |
@@ -2215,7 +2215,7 @@ named, not numbered, here:
 | `test_review_threads_and_reply` | `reply` posts text that ends with the disclaimer; the returned `Comment.body` equals the posted text. |
 
 A seeder must fill `PostedItem.inline_bodies` (one entry per inline comment, so its length equals `inline_count`). The suite
-assumes the disclaimer is on. A host that supports the opt-out is checked with the switch off by its own tests; the reference
+assumes the disclaimer is on. A host that supports the opt-out is checked with the switch off by its own tests. The reference
 host and the fake do this in `TestDisclaimerOptOut` (`tests/code_host/test_reference.py`) and `TestFakeDisclaimerOptOut`
 (`tests/code_host/test_in_memory.py`).
 
@@ -2224,10 +2224,10 @@ B-ERR-4 and B-ERR-6 are run by the same class: every method of each undeclared c
 
 `InMemoryCodeHost` in Phase 1 implements the review-flow subset: Session (`available`, `current_user`), Repository, ChangeRequests
 (`for_current_branch`, `find_by_branch`) and Discussion (`post_review`). It declares the limits and anchor
-rules of the reference host. Its declaration lists Session, Repository, ChangeRequests and Discussion; Checks and WorkItems are
+rules of the reference host. Its declaration lists Session, Repository, ChangeRequests and Discussion. Checks and WorkItems are
 undeclared. Methods of a declared capability outside the review-flow subset also raise `UnsupportedCapabilityError`, and no suite
 group calls them (B-ERR-4 covers only undeclared capabilities). The B-NCR/B-REV/B-LIM/B-SEC ids above are the groups
-the fake passes; the per-method groups for the full interfaces are the design target, not a Phase 1 requirement for the fake. The seeding and
+the fake passes. The per-method groups for the full interfaces are the design target, not a Phase 1 requirement for the fake. The seeding and
 injection methods of the table in "In-memory fake" below are the full design target. The review-flow seeder methods above are
 what exists. A test can set the current repository, the current-branch change request (or none), availability, a rejection
 (which forces the fallback and its reason) and a post failure (a timeout, for example), and reads the recorded posts.

@@ -158,12 +158,12 @@ class VibeHealConfig(BaseSettings):
     - Writes a recovery comment block before patching so the file can be restored manually if the process is interrupted
     - On `OSError` during restore, logs the original content (auth properties redacted)
 
-**Auth / host-URL detection** — checks environment variables first — `SONAR_TOKEN`, `SONARQUBE_TOKEN`, `SONAR_LOGIN` for auth, and `SONAR_HOST_URL`, `SONARQUBE_HOST_URL` for the host URL — then falls back to scanning non-commented lines in the properties file. The handler appends a flag only when it is absent from both sources.
+**Auth / host-URL detection** — the handler checks environment variables first: `SONAR_TOKEN`, `SONARQUBE_TOKEN`, `SONAR_LOGIN` for auth, and `SONAR_HOST_URL`, `SONARQUBE_HOST_URL` for the host URL. Then it falls back to scanning non-commented lines in the properties file. The handler appends a flag only when it is absent from both sources.
 
 **`AnalysisRunner` integration** (`sonarqube/analysis_runner.py`):
 - Instantiates `SonarPropertiesHandler` on every `run_analysis` call
 - Uses `handler.build_command(...)` to produce the scanner command
-- Wraps the subprocess call in `handler.patched(...)` so key/name are patched while the scanner runs
+- Wraps the subprocess call in `handler.patched(...)` so the project key and name are patched while the scanner runs
 - When the properties file exists and the scanner exits with an auth-related error (401/403), appends a human-readable hint pointing to env vars and `~/.sonar/sonar-scanner.properties`
 
 ### 3. Issue Processor (`processor/`)
@@ -208,9 +208,9 @@ class VibeHealConfig(BaseSettings):
           """Attempt to fix the issue"""
   ```
 
-- **Shared launcher**: there is one concrete tool, `BackendTool(tool_type)`, for every backend. It does not assemble argv or spawn processes itself: it calls `launch` in `dotharness/ai_backend.py`, which asks the backend registry (`dotharness/backends/`) for the backend, builds its command and runs it asynchronously through `dotharness/subprocess_runner.py`. It enforces the timeout and kills the whole process group on expiry. Prompt files are written under `~/.local/share/dotharness/tmp`, not the working tree. See `docs/design/shared-async-layer.md`. Adding a backend needs no new tool class (see "Adding a backend" in `docs/contributing.md`).
+- **Shared launcher**: there is one concrete tool, `BackendTool(tool_type)`, for every backend. It does not assemble argv or spawn processes itself. It calls `launch` in `dotharness/ai_backend.py`. `launch` asks the backend registry (`dotharness/backends/`) for the backend, builds its command and runs it asynchronously through `dotharness/subprocess_runner.py`. It enforces the timeout and kills the whole process group on expiry. Prompt files are written under `~/.local/share/dotharness/tmp`, not the working tree. See `docs/design/shared-async-layer.md`. Adding a backend needs no new tool class (see "Adding a backend" in `docs/contributing.md`).
 - **Timeout (D-6)**: one value, `DEFAULT_TIMEOUT_SECONDS = 1200` (20 minutes, in `base.py`), is the default for every backend. It is passed to the launcher and printed in the timeout message.
-- **Unrestricted runs (D-12)**: vibe_heal passes no tool or permission restrictions to any backend. The Claude run uses `--print --output-format json` only: the former `--permission-mode acceptEdits` and `--allowedTools Edit,Read` are gone. opencode runs with its default options (plus `-m <model>` when set). Pi runs `pi --print` with no extra options, so it can use every tool it has, including shell commands, and Pi has no permission system to narrow that. Run vibe_heal only on a repository where that is acceptable, with a clean working tree (it already requires one) so any unwanted change is visible and can be reverted.
+- **Unrestricted runs (D-12)**: vibe_heal passes no tool or permission restrictions to any backend. The Claude run uses `--print --output-format json` only: the former `--permission-mode acceptEdits` and `--allowedTools Edit,Read` are gone. opencode runs with its default options (plus `-m <model>` when set). Pi runs `pi --print` with no extra options, so it can use every tool it has, including shell commands. Pi has no permission system to narrow that. Run vibe_heal only on a repository where that is acceptable, with a clean working tree (it already requires one) so any unwanted change is visible and can be reverted.
 - **Modified files**: Claude reports the files it changed in its JSON output and `output.parse_modified_files` reads them. For the other backends the tool assumes the one target file was edited.
 
 - `AIToolFactory`: builds tools from the registry

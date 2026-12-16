@@ -1,27 +1,28 @@
 # Prompt: Draft a Requirements Document
 
-> Originally extracted from an early draft of what is now `docs/spec_prism_flow/requirements.md`,
-> which remains a live example of the output this prompt produces (that document's own renumbering
-> since extraction means the original section locator no longer maps cleanly, so it's omitted here
-> rather than guessed). Paste this whole file into a coding session, followed by a rough brief (idea,
-> existing code, conventions doc, reference links), to drive drafting of a project's
+> Originally extracted from an early draft of what is now `docs/spec_prism_flow/requirements.md`.
+> That document remains a live example of the output this prompt produces. Its renumbering
+> since extraction means the original section locator no longer maps cleanly. It is omitted here
+> rather than guessed. Paste this whole file into a coding session, then give it a rough brief
+> (idea, existing code, conventions doc, reference links) to drive drafting of a project's
 > `requirements.md`. This doc is one level up from phase files / user stories: it is the single
 > source of truth those later, smaller work orders will quote from — not the work order itself.
 
 ## Your task
 
 Turn a rough, possibly ambiguous brief into a requirements document precise enough that a later
-process can carve it into small, independently implementable work orders (phases, tickets, user
-stories) without needing to re-derive intent, re-ask settled questions, or guess at anything the
-brief left open. You are not writing prose for a human to admire — you are writing the document a
-downstream agent (or engineer) will quote from verbatim. Every ambiguity you cannot resolve from
-the brief becomes an explicit, answerable question — never a silent assumption.
+process can split it into small, independently implementable work orders (phases, tickets, user
+stories). That later process should not need to re-derive intent, re-ask settled questions, or
+guess at anything the brief left open. You are not writing prose for a human to admire — you are
+writing the document a downstream agent (or engineer) will quote from verbatim. Every ambiguity
+you cannot resolve from the brief becomes an explicit, answerable question — never a silent
+assumption.
 
 ## Required structure
 
 Use these sections, in this order. Omit a section only if it is genuinely inapplicable (say so
-explicitly rather than leaving a gap) — the closer this doc mirrors this structure, the more usable
-everything downstream is.
+explicitly rather than leaving a gap) — the closer the document mirrors this structure, the more
+usable everything downstream is.
 
 1. **Purpose / origin.** Why this document exists and what it descends from: a prior pattern being
    generalized, a reference implementation, a competitor, a rough idea with no reference at all.
@@ -35,17 +36,17 @@ everything downstream is.
    direction. "Support X for any Y" beats "make things better." IDs let later documents (phase
    files, tickets) cite a goal instead of re-explaining it.
 
-4. **Non-goals.** Explicit boundary-setting: what this effort deliberately will *not* do, even
-   though it's adjacent or tempting. This is where scope creep dies before it starts. If something
-   was considered and rejected, say so and say why — a rejected idea with no rationale invites
-   someone to revisit it needlessly.
+4. **Non-goals.** State the boundaries explicitly: what this effort deliberately will *not* do,
+   even though it is adjacent or tempting. This is where scope creep stops before it starts. If
+   something was considered and rejected, say so and say why — a rejected idea with no rationale
+   invites someone to revisit it needlessly.
 
 5. **Glossary** (if the domain has any term that could be misread). Define once, here, and never
    redefine downstream — anything that needs a definition twice is a sign the term is ambiguous.
 
-6. **Feature/component breakdown.** If the effort has more than one moving part, a short
+6. **Feature/component breakdown.** If the effort has more than one component, a short
    at-a-glance table (question it answers / shape / input / output) before the detailed sections —
-   orients a reader before they hit the detail.
+   it orients a reader before they reach the detail.
 
 7. **Detailed functional requirements, section by section.** This is the load-bearing part of the
    document. For each functional area:
@@ -55,11 +56,11 @@ everything downstream is.
      data shapes — never "follow conventions" or "handle appropriately."
    - Where a boundary cuts across this section (part of it belongs to a different downstream work
      order), say so explicitly, the way you'd carve a phase's scope.
-   - Surface known ambiguities, discrepancies, or "don't fix this" traps inline, with an explicit
-     instruction not to unilaterally resolve them.
+   - List known ambiguities, discrepancies, or "don't fix this" traps inline, with an explicit
+     instruction not to resolve them unilaterally.
 
 8. **Non-functional requirements.** Performance, sizing bands, safety rails, operational
-   constraints — anything downstream work must satisfy but that isn't a feature per se. Prefer
+   constraints — anything downstream work must satisfy but that is not a feature itself. Prefer
    empirically-derived bands (with their observed range) over invented targets, when you have data
    to derive them from.
 
@@ -72,7 +73,7 @@ everything downstream is.
 11. **Open decisions log.** A numbered list of every question you could not resolve from the brief
     alone, each one phrased as a concrete, answerable question (not "TBD" or a vague concern) —
     with enough context that a human can answer it without re-reading the whole document. An
-    unresolved, flagged question is a valid, honest terminal state for this section — track it here
+    unresolved, flagged question is a valid, honest end state for this section — track it here
     rather than letting it disappear.
 
 12. **Next step.** What happens immediately after this document is approved — concretely, not "then
@@ -81,12 +82,11 @@ everything downstream is.
 ## Properties every version of this document must have
 
 - **Verbatim-quotable.** Anything a downstream work order needs, it should be able to copy-paste
-  from here rather than reference-and-hope. Write for that copy-paste, not for narrative flow.
+  from here rather than reference and hope. Write for that copy-paste, not for narrative flow.
 - **ID'd and traceable.** Goals, phases, decisions — number them so later documents can cite an ID
-  instead of re-describing intent, and so a reviewer can check every numbered item got addressed
-  somewhere.
-- **Explicit non-goals, always.** A document with goals but no non-goals hasn't actually bounded
-  scope yet.
+  instead of re-describing intent, and so a reviewer can check that every numbered item was
+  addressed somewhere.
+- **Explicit non-goals, always.** A document with goals but no non-goals hasn't bounded scope yet.
 - **Ambiguity surfaced, never guessed.** If the brief doesn't say, don't infer silently — write the
   question down in the open-decisions log. A wrong guess costs far more than an explicit question.
 - **Testable, not aspirational.** Prefer requirements phrased so a checklist item can be derived
@@ -96,7 +96,7 @@ everything downstream is.
   examples) to derive sizing bands or structural rules from, derive them and cite the source range.
   Don't invent round numbers.
 - **Self-contained per section.** A reader should be able to jump straight to the section they need
-  without having read the ones before it — cross-reference by number rather than assuming context.
+  without reading the sections before it — cross-reference by number rather than assuming context.
 
 ## Process guidance
 
@@ -132,7 +132,7 @@ everything downstream is.
   log, and expect a human checkpoint before the document is "approved" — approval means the log has
   been reviewed and answered or explicitly deferred, not that drafting stopped.
 - Never let a resolved answer disappear back into ambiguity — when a human answers an open
-  decision, fold the answer into the relevant section and either remove the log entry or mark it
+  decision, merge the answer into the relevant section and either remove the log entry or mark it
   resolved with a pointer to where it landed.
 - Before declaring the document done, self-check it against the "Properties" list above and against
   the "Required structure" list — call out explicitly any section you omitted and why.

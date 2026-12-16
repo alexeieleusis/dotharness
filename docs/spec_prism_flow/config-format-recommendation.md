@@ -24,8 +24,8 @@ TOML types them directly. TOML is already in use and validated.
 | `[prose_review]` | `enabled`, `backend`, `model`, `phases` | TOML table | No |
 | `[harness]` | `knowledge_dir` | TOML table | No |
 
-`[build]`, `[review]` and `[vibe_heal]` are no longer validated by
-`spec_prism_flow`. See [Sections no longer validated](#sections-no-longer-validated).
+`spec_prism_flow` no longer validates `[build]`, `[review]` and `[vibe_heal]`.
+See [Sections no longer validated](#sections-no-longer-validated).
 
 ## Per-section recommendations
 
@@ -36,7 +36,7 @@ TOML types them directly. TOML is already in use and validated.
   `claude` and `opencode`. Any other value raises `ConfigError`.
 - **Recommended format:** keep as a TOML table.
 - **Reason:** a single string.
-- **Change from today:** none to the format. The key is kept but currently
+- **Change from today:** no change to the format. The key is kept but currently
   unused (D6): it is accepted and validated, and no `plan` command reads it.
   The code does not state a reason for keeping it, so this page does not give
   one.
@@ -106,8 +106,8 @@ that still contains these sections loads without error. The loader does not chec
 contents: a malformed `[build]` or `[review]` table no longer fails
 `spec_prism_flow`, and the values have no effect on it.
 
-Sisyphus owns `[build]`. Keys under that section are documented by and
-validated in sisyphus, not here.
+Sisyphus owns `[build]`. Sisyphus documents and validates the keys under
+that section, not here.
 
 ## Out of scope
 

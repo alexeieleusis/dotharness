@@ -35,7 +35,7 @@ repo's.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `backend` | string | `"opencode"` | Which coding-agent CLI to shell out to. Must be one of the registered backends: `"opencode"`, `"claude"` or `"pi"`. Any other value raises `ConfigError: Invalid backend '<value>': must be 'claude', 'opencode' or 'pi'` at load time (the list is taken from the backend registry). `"opencode"` invokes `opencode run --standalone <instructions>`. `"claude"` invokes `claude --dangerously-skip-permissions --disable-slash-commands -p <instructions>`. `"pi"` invokes `pi --print --no-session -- <instructions>`; it keeps Pi's context-file loading on, so Pi reads the target repo's context files, and `repo.opencode_dir` does not apply to it. All run with `cwd` set to `repo.working_dir`. |
+| `backend` | string | `"opencode"` | Which coding-agent CLI to invoke. Must be one of the registered backends: `"opencode"`, `"claude"` or `"pi"`. Any other value raises `ConfigError: Invalid backend '<value>': must be 'claude', 'opencode' or 'pi'` at load time (the list is taken from the backend registry). `"opencode"` invokes `opencode run --standalone <instructions>`. `"claude"` invokes `claude --dangerously-skip-permissions --disable-slash-commands -p <instructions>`. `"pi"` invokes `pi --print --no-session -- <instructions>`. It keeps Pi's context-file loading on, so Pi reads the target repo's context files, and `repo.opencode_dir` does not apply to it. All run with `cwd` set to `repo.working_dir`. |
 | `host_token_cmd` | string | absent | Command whose stdout is the host token. When absent, the reference host runs its default command `gh auth token` (`DEFAULT_TOKEN_CMD`). The reference host exports the token to the subprocesses it starts for the agent as `GITHUB_TOKEN` and `GH_TOKEN`. The key `gh_token_cmd` was removed: a config that still has it fails to load (see below). |
 | `host` | string | absent | Name of the code host. Absent means `reference` (the built-in GitHub-compatible host). A name is resolved as the built-in `reference`, an installed entry point in the group `dotharness.code_hosts`, or a `module:attribute` path. |
 | `[harness.host_options]` | table | `{}` (empty) | Options passed to the selected host. Their meaning is defined by the host. |
@@ -126,7 +126,7 @@ The effective token command is `host_token_cmd`, else the default of the selecte
 An array of tables describing sub-projects inside a monorepo. Each subdir can
 be tied to its own `sonar-project.properties` file. That lets
 `get_vibe_heal_context` look up a matching vibe_heal/SonarQube review
-(`~/.vibe-heal/reviews/<sonar.projectKey>/<branch>/review.md`) and fold it into
+(`~/.vibe-heal/reviews/<sonar.projectKey>/<branch>/review.md`) and include it in
 the review context for that part of the repo. Subdirs can also carry their own
 pre-commands (e.g. `npm ci`, `mvn compile`), a coverage flag, and a timeout.
 That is useful when different sub-projects need different setup before a
@@ -135,10 +135,10 @@ review or pre-commit step.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `path` | string | **required** | Path of the sub-project, relative to `repo.working_dir` (e.g. `"."` for the repo root, or `"services/api"`). Loading fails with `ConfigError: repo.subdir[].path is required` if missing. |
-| `pre_commands` | list | `[]` | Commands to run before operating on this subdir. Each entry is either a plain string (shorthand for `{ cmd = "...", critical = false }`) or a table `{ cmd = "...", critical = true/false }`. See below for the two forms. |
+| `pre_commands` | list | `[]` | Commands to run before processing this subdir. Each entry is either a plain string (shorthand for `{ cmd = "...", critical = false }`) or a table `{ cmd = "...", critical = true/false }`. See below for the two forms. |
 | `coverage` | boolean | `false` | Whether this subdir participates in coverage collection. |
 | `timeout` | integer | `300` | Timeout (seconds) for running this subdir's pre-commands. |
-| `env_file` | string | unset | Optional vibe-heal env file for this subdir, passed to vibe-heal as `--env-file`. Relative paths resolve against `repo.working_dir`. `~` is expanded. The file may be outside the repo. Default: unset (vibe-heal's default lookup of `.env.vibeheal` or `.env` in the subdir cwd). With `--env-file`, vibe-heal's file beats process env vars, so `[harness.env]` `SONARQUBE_*` values no longer override a configured `env_file`. See "`env_file` notes" below for a project-key limitation. |
+| `env_file` | string | unset | Optional vibe_heal env file for this subdir, passed to vibe_heal as `--env-file`. Relative paths resolve against `repo.working_dir`. `~` is expanded. The file may be outside the repo. Default: unset (vibe_heal's default lookup of `.env.vibeheal` or `.env` in the subdir cwd). With `--env-file`, vibe_heal's file beats process env vars, so `[harness.env]` `SONARQUBE_*` values no longer override a configured `env_file`. See "`env_file` notes" below for a project-key limitation. |
 
 `pre_commands` entries may take either of two forms:
 
@@ -147,7 +147,7 @@ review or pre-commit step.
 
 **`env_file` notes**
 
-- **Precedence.** With `--env-file`, vibe-heal's file beats process env vars. Without it, env vars beat `.env.vibeheal`. So `[harness.env]` `SONARQUBE_*` values no longer override a configured `env_file`.
+- **Precedence.** With `--env-file`, vibe_heal's file beats process env vars. Without it, env vars beat `.env.vibeheal`. So `[harness.env]` `SONARQUBE_*` values no longer override a configured `env_file`.
 - **Project-key limitation.** With an `env_file`, vibe_heal's project key comes from that file. `get_vibe_heal_context` in `common.py` reads `~/.vibe-heal/reviews/<project_key>/<branch>/review.md`. It takes the key from each subdir's `sonar-project.properties` and is used by `self-review` and `review-requested`. If the two differ, the Static Analysis context in those commands is silently empty. This is a known limitation. The harness does not reconcile the keys.
 - **Validation.** A configured `env_file` that is not an existing regular file fails fast, before pre-commands: baseline and per-PR processing fail that subdir. Prune logs a warning and continues. `pr_review validate` does not check `env_file`. Its list (`repo.working_dir`, `harness.knowledge_dir`) is unchanged.
 
@@ -155,7 +155,7 @@ review or pre-commit step.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | boolean | `false` | Turns on vibe_heal/SonarQube-style review integration. When enabled, `review-prs` invokes vibe_heal to produce per-PR reviews. Other runners can fold matching review output (looked up via each subdir's `sonar-project.properties` → `sonar.projectKey`) into the review context. |
+| `enabled` | boolean | `false` | Turns on vibe_heal/SonarQube-style review integration. When enabled, `review-prs` invokes vibe_heal to produce per-PR reviews. Other runners can include matching review output (looked up via each subdir's `sonar-project.properties` → `sonar.projectKey`) in the review context. |
 | `python` | string | `""` (unset) | Path to the Python interpreter used to invoke vibe_heal as `python -m dotharness.vibe_heal`. It must point at an interpreter that has dotharness installed. An interpreter from a separate, older vibe_heal virtualenv will not work. Only checked/required in practice when `enabled = true`. See [Path defaults when installed](#path-defaults-when-installed). |
 | `authors` | string or list of strings | `"*"` | Which PR authors vibe_heal should apply to in `review-prs`'s batch mode. `"*"` means all authors. Otherwise it is a list of GitHub usernames. Ignored when `review-prs` is run with `--pr`. |
 | `vibe_heal_timeout` | integer | `600` | Timeout (seconds) for the per-PR `vibe_heal review` run. |
@@ -198,8 +198,7 @@ Risks of `focused_review.enabled`:
 
 The `[address_comments]` table rejects unknown keys: a typo or stale key now fails config load with
 `address_comments.<key> is not a recognized key`. This is intentional, and it changes behavior for existing
-configs: before this change the table ignored unknown keys and did not type-check `enabled`, so a config with a
-stale or mistyped key now fails at load. Fix the config by removing the unknown key (or renaming it to a
+configs: before this change the table ignored unknown keys and did not type-check `enabled`. Fix the config by removing the unknown key (or renaming it to a
 documented one). `enabled`, `push_wait_for_ci` and `push_on_cancel` must be booleans, and `push_every_commits`
 and `push_every_minutes` must be non-negative integers (booleans and strings are rejected).
 
@@ -221,7 +220,7 @@ addressed using that reply's own content as the actual "comment to address"
 A bot-authored PR-level (issue) comment is addressed when the current user's
 login reacts to it with a rocket. It is addressed in the next run, and again
 after each edit of that comment while the rocket stays. Removing the rocket
-stops it. At most 10 rounds are run per rocket; removing and re-adding the
+stops it. At most 10 rounds are run per rocket. Removing and re-adding the
 rocket resets the count. The cap is a module constant
 (`MAX_ROUNDS_PER_ROCKET`), not a setting, so there is no field for it in the
 table above. A rocket does not override `trusted_commenters`: a bot that is
@@ -274,7 +273,7 @@ Optional. Used only by `pr_review run local-review`. All other commands ignore i
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `base` | string | unset | Default base ref for the review. Local-review base order: `--base` > `[local_review].base` > `[repo].base_branch` > `origin/HEAD` target > `main` (the final fallback). A `[repo].base_branch` value `<B>` is tried as `origin/<B>` first, then `<B>`; if neither resolves the command fails and does not fall through. Local-review stays offline: it never asks the code host for the default branch. See [Base branch resolution](commands/review-prs.md#base-branch-resolution). |
+| `base` | string | unset | Default base ref for the review. Local-review base order: `--base` > `[local_review].base` > `[repo].base_branch` > `origin/HEAD` target > `main` (the final fallback). A `[repo].base_branch` value `<B>` is tried as `origin/<B>` first, then `<B>`. If neither resolves the command fails and does not fall through. Local-review stays offline: it never asks the code host for the default branch. See [Base branch resolution](commands/review-prs.md#base-branch-resolution). |
 | `output_dir` | path | unset | Default output root. The built-in default is `~/.local/share/dotharness/reviews`. The `--output-dir` flag overrides this. The value is stored as written (`~` is not expanded at load time). |
 
 ```toml
@@ -353,7 +352,7 @@ the token command. The reference host declares all six capabilities, so no polic
 | `address_comments_reactions` | `Discussion.comment_reactions` | degrade |
 
 Why: `merge`, `auto_approve` approval, `ci_fix`, required checks, regret review and traceability stop because a silent
-degrade would change what pr-review posts or approves (for example a false "no linked ticket" comment, or a gate that
+degrade would change what `pr_review` posts or approves (for example a false "no linked ticket" comment, or a gate that
 reads all checks instead of required ones). Viewed state and the workflow listing are conveniences. Reviewer requests are
 a best-effort side effect. The current user keeps the fail-open `""`. Comment reactions are an optional signal, so a host
 without them behaves as if no comment had a reaction.

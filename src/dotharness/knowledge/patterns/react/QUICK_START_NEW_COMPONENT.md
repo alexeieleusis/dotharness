@@ -2,7 +2,7 @@
 
 **Use this guide when building a new feature from scratch.**
 
-**Note on Storybook:** Storybook is a **catalog for manual verification/QA** of components, not an automated test suite. Use stories to browse component states and click through them by hand. For automated coverage - including interaction and screenshot tests - see [Write Tests](#9-write-tests).
+**Note on Storybook:** Storybook is a **catalog for manual verification** of components, not an automated test suite. Use stories to browse component states and click each state by hand. For automated coverage - including interaction and screenshot tests - see [Write Tests](#9-write-tests).
 
 ## File Structure You'll Create
 
@@ -162,7 +162,7 @@ export function canDeleteEntity(
 }
 ```
 
-**Write tests immediately** (see Step 7).
+**Write tests immediately** (see Step 9).
 
 ---
 
@@ -344,7 +344,7 @@ export function useFeatureNameActions(
 
 ### 7. Build Main Orchestrator (`use-feature-name.ts`)
 
-**Should be "boring" - just wiring, no logic.**
+**It should be "boring" - just wiring, no logic.**
 
 ```typescript
 export function useFeatureName(props: FeatureNameProps): UseFeatureNameHook {
@@ -390,7 +390,7 @@ export function useFeatureName(props: FeatureNameProps): UseFeatureNameHook {
 
 ### 8. Build Component File (`feature-name.tsx`)
 
-**Contains both presentation and container components, both exported.**
+**It contains both presentation and container components, both exported.**
 
 ```typescript
 import { useFeatureName } from './use-feature-name';
@@ -478,17 +478,17 @@ export function FeatureName(props: FeatureNameProps): ReactElement {
      .toMatchScreenshot('default');
    ```
 
-   Must run in the pinned Docker image (`pnpm run test:screenshot:docker`) - Chromium rasterizes differently per CPU architecture, so baselines captured natively on Apple Silicon won't match CI. Screenshot tests gate every PR in CI. A maintainer comments `/approve-screenshots` to accept new baselines.
+   Screenshot tests must run in the pinned Docker image (`pnpm run test:screenshot:docker`). Chromium rasterizes differently per CPU architecture, so baselines captured natively on Apple Silicon won't match CI. Screenshot tests gate every PR in CI. A maintainer comments `/approve-screenshots` to accept new baselines.
 
-See [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy) for the full writeup, including a "which test type do I reach for" decision guide.
+See [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy) for the full details, including a "which test type do I reach for" decision guide.
 
 ---
 
 ### 10. Add Storybook Stories (Optional)
 
-**Only if mocking is straightforward. If complex, skip and focus on domain tests.**
+**Only if mocking is straightforward. If mocking is complex, skip the stories and focus on domain tests.**
 
-These stories are a manual verification catalog - don't add `play` functions or assertions. Just cover the states below and click through them by hand.
+These stories are a manual verification catalog - don't add `play` functions or assertions. Just cover the states below and click each state by hand.
 
 ```typescript
 import { FeatureNamePresentation } from './feature-name';
@@ -545,7 +545,7 @@ export const Loading: Story = {
 - [ ] Create main orchestrator hook
 - [ ] Create component file with both presentation and container (both exported)
 - [ ] Add a component test (`.test.tsx`) if rendering logic is non-trivial
-- [ ] Add interaction tests (`.component.spec.tsx`) for behavior a real browser is needed for
+- [ ] Add interaction tests (`.component.spec.tsx`) for behavior that needs a real browser
 - [ ] Add screenshot tests (`.screenshot.spec.tsx`) for visual regressions worth pinning
 - [ ] Evaluate if Storybook stories are worthwhile
 - [ ] Create stories if mocking is straightforward
