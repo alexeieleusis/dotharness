@@ -112,6 +112,22 @@ def _nonempty_str(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+_MAX_REASON_CHARS = 200
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+_MARKDOWN_CHARS_RE = re.compile(r"[`*_~<>\[\]()#|!@\\]")
+
+
+def sanitize_reason(reason: str) -> str:
+    """Make a triage reason safe to post: one line, no links, mentions or markdown, length-capped.
+
+    The reason is derived from untrusted PR content and is published verbatim, so it is reduced to plain text.
+    """
+    text = _URL_RE.sub("", reason)
+    text = _MARKDOWN_CHARS_RE.sub("", text)
+    text = " ".join(text.split())
+    return text[:_MAX_REASON_CHARS].rstrip()
+
+
 async def validate_reply(
     reply: Mapping[str, Any], changed_files: Sequence[str], path_exists: PathExists, *, max_files: int
 ) -> TriageResult:
@@ -126,7 +142,9 @@ async def validate_reply(
     reason = reply.get("reason")
     if not _nonempty_str(reason):
         raise TriageError(_ERR_TRIAGE_REPLY_HAS_NO_REASON)
-    reason = " ".join(str(reason).split())
+    reason = sanitize_reason(str(reason))
+    if not reason:
+        raise TriageError(_ERR_TRIAGE_REPLY_HAS_NO_REASON)
     if verdict == VERDICT_SKIP:
         return TriageSkip(reason)
     entries = reply.get("files")
