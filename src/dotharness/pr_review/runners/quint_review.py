@@ -527,7 +527,7 @@ class _QuintPass:
     def limited(self) -> QuintConfig:
         """Config whose step timeout is capped by what is left of the pass budget (so Quint children get killed)."""
         step = min(self.quint.step_timeout_minutes, self.remaining() / 60)
-        return cast(QuintConfig, replace(self.quint, step_timeout_minutes=max(step, 0.0)))
+        return replace(self.quint, step_timeout_minutes=max(step, 0.0))
 
     def typecheck(self, path: Path) -> TypecheckResult:
         return self.typecheck_fn(path, self.limited(), binary=self.binary)

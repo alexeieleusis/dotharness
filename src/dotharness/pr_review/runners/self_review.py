@@ -517,7 +517,7 @@ async def _quint_call(
 ) -> None:
     result = await quint_review.run_quint_pass_for_pr(
         config.quint,
-        config.harness.knowledge_dir,
+        str(config.harness.knowledge_dir),
         quint_review.PrPassInputs(
             number=number,
             ctx=ctx,

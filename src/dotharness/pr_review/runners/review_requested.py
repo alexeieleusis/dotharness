@@ -516,7 +516,7 @@ async def _quint_call(
     the D-15 failure); anything else leaves the PR unmarked and the pass retries next cycle. No state is written."""
     await quint_review.run_quint_pass_for_pr(
         config.quint,
-        config.harness.knowledge_dir,
+        str(config.harness.knowledge_dir),
         quint_review.PrPassInputs(
             number=number,
             ctx=ctx,
