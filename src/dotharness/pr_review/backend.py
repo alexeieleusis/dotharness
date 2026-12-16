@@ -75,6 +75,7 @@ class Backend:
         identity_check: IdentityCheck | None = None,
         harness_repo_root: Path | None = None,
         model: str | None = None,
+        target_language: str = "en",
     ):
         backends.get(backend)  # raises ValueError for an unregistered name
         self.backend_name = backend
@@ -83,6 +84,7 @@ class Backend:
         self.env_vars = env_vars
         self.max_retries = max_retries
         self.model = model
+        self.target_language = target_language
         self.identity_check = identity_check
         # Explicit root wins; otherwise the source checkout (None when installed, which skips the harness-HEAD guard).
         self.harness_repo_root = harness_repo_root if harness_repo_root is not None else find_harness_checkout()
@@ -108,6 +110,7 @@ class Backend:
             identity_check=self.identity_check,
             harness_repo_root=self.harness_repo_root,
             backend_options=options,
+            target_language=self.target_language,
         )
         if result.timed_out:
             raise subprocess.TimeoutExpired(

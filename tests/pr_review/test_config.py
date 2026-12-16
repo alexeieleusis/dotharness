@@ -1061,3 +1061,47 @@ def test_model_for_backend_without_model_option_warns(tmp_path, caplog, monkeypa
 
 def test_directly_built_section_resolves_from_backend():
     assert HarnessSection(backend="claude").resolve("self_review").backend.value == "claude"
+
+
+# --- target_language ----------------------------------------------------------------------------------------------
+
+
+def _write_language(tmp_path, line: str) -> Path:
+    p = tmp_path / ".harness.toml"
+    p.write_text(f'{line}\n[harness]\n[repo]\nname = "a/b"\nworking_dir = "/tmp/x"\n')
+    return p
+
+
+def _language_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "target_language" in r.getMessage()]
+
+
+def test_target_language_absent_is_en(minimal_toml, caplog):
+    with caplog.at_level("WARNING"):
+        cfg = load_config(minimal_toml)
+    assert cfg.target_language == "en"
+    assert _language_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("value", ["es", " ES "])
+def test_target_language_es(tmp_path, caplog, value):
+    with caplog.at_level("WARNING"):
+        cfg = load_config(_write_language(tmp_path, f'target_language = "{value}"'))
+    assert cfg.target_language == "es"
+    assert _language_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("line", ['target_language = "fr"', "target_language = 3", 'target_language = ""'])
+def test_target_language_invalid_falls_back_with_one_warning(tmp_path, caplog, line):
+    with caplog.at_level("WARNING"):
+        cfg = load_config(_write_language(tmp_path, line))
+    assert cfg.target_language == "en"
+    assert len(_language_warnings(caplog)) == 1
+
+
+def test_parse_target_language_reads_data():
+    from dotharness.pr_review.config import _parse_target_language
+
+    assert _parse_target_language({"target_language": "es"}) == "es"
+    assert _parse_target_language({}) == "en"
+    assert _parse_target_language({"harness": {"target_language": "es"}}) == "en"

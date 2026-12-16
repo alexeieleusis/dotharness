@@ -36,6 +36,7 @@ TEMPLATE = """\
 # Add .harness.toml to your global gitignore
 
 # vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
+# target_language = "en"   # "en" or "es"; absent means "en"
 
 [harness]
 backend = "opencode"               # __BACKENDS__

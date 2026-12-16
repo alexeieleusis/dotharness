@@ -340,3 +340,44 @@ async def test_e2e_timeout_sigterm_then_sigkill_group_and_no_global_lock(tmp_pat
             with contextlib.suppress(ProcessLookupError, ValueError):
                 os.killpg(int(pidfile.read_text()), signal.SIGKILL)
     assert not list(tmp_xdg.glob("locks/opencode-global*"))
+
+
+# --- target_language ----------------------------------------------------------------------------------------------
+
+
+def test_target_language_defaults_to_en():
+    assert _make_backend().target_language == "en"
+
+
+def test_target_language_keyword_is_stored():
+    assert _make_backend(target_language="es").target_language == "es"
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+async def test_run_passes_target_language_to_launch(tmp_path, language):
+    b = _make_backend("claude", target_language=language)
+    with patch(LAUNCH, return_value=RunResult(0, "", "")) as m:
+        await b.run("x", str(tmp_path))
+    assert m.call_args.kwargs["target_language"] == language
+
+
+_SITE_FILES = [
+    "runners/phase_backend.py",
+    "runners/focused_review.py",
+    "runners/address_comments.py",
+    "runners/ci_fix.py",
+    "runners/self_review.py",
+    "runners/review_requested.py",
+    "runners/local_review/address.py",
+]
+
+
+@pytest.mark.parametrize("rel", _SITE_FILES)
+def test_every_backend_construction_site_forwards_target_language(rel):
+    import re
+
+    source = (Path(backend_mod.__file__).parent / rel).read_text(encoding="utf-8")
+    calls = [m.start() for m in re.finditer(r"(?<![A-Za-z_])Backend\(\n", source)]
+    assert len(calls) == 1
+    call = source[calls[0] : source.index("\n    )", calls[0])]
+    assert "target_language=config.target_language," in call

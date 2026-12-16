@@ -30,6 +30,7 @@ repo's.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `vibe_types_repo` | path | `<repo>/vendor/vibe-types` | Local checkout of `jpablo/vibe-types`. The shared knowledge-file resolver reads cited vibe-types files from it (`git show`, working tree) before any HTTP fetch, and `focused-review` uses it too. `~` is expanded. The key must appear before the first `[table]` header. When the default checkout cannot be located (installed package), the default is `~/.harness/vendor/vibe-types`. See [D-10](#d-10-vibe_types_repo-default-and-graceful-degradation). |
+| `target_language` | string | `en` | Language of the prose the agent writes: `en` (English) or `es` (Spanish). Use the lowercase ISO 639-1 code; the value is trimmed and lowercased, so `" ES "` means `es`. Absent means `en`, and prompts are then unchanged. An invalid, empty or non-string value never fails the run: it logs one warning, `Invalid target_language '<value>': must be one of 'en' or 'es'; falling back to 'en'`, and uses `en`. The disclaimer stays in English. The key must appear before the first `[table]` header. |
 
 ### `[harness]`
 
@@ -408,6 +409,7 @@ out of the fallback.
 # Add .harness.toml to your global gitignore
 
 # vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
+# target_language = "en"   # "en" or "es"; absent means "en"
 
 [harness]
 backend = "opencode"               # "opencode", "claude" or "pi"
