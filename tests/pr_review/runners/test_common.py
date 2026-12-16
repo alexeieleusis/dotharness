@@ -133,7 +133,7 @@ def test_run_cmd_has_no_process_code_of_its_own():
 
 async def test_git_detach_records_sha(tmp_path):
     sha = "abc1234def5678"
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(stdout=f"{sha}\n".encode())
         result = await git_detach_and_record(str(tmp_path), {})
     assert result == sha
@@ -141,8 +141,8 @@ async def test_git_detach_records_sha(tmp_path):
 
 async def test_git_fetch_and_checkout_calls(tmp_path):
     with (
-        patch("dotharness.pr_review.runners.common.git_clean_if_dirty"),
-        patch("dotharness.pr_review.runners.common.run_cmd") as mock_run,
+        patch("dotharness.pr_review.runners.common.git_ops.git_clean_if_dirty"),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd") as mock_run,
     ):
         await git_fetch_and_checkout("feature-branch", str(tmp_path), {})
     calls = [str(c) for c in mock_run.call_args_list]
@@ -153,7 +153,7 @@ async def test_git_fetch_and_checkout_calls(tmp_path):
 async def test_git_detach_raises_fatal_error_on_called_process_error(tmp_path):
     with (
         patch(
-            "dotharness.pr_review.runners.common.run_cmd",
+            "dotharness.pr_review.runners.common.git_ops.run_cmd",
             side_effect=subprocess.CalledProcessError(1, ["git", "checkout"]),
         ),
         pytest.raises(FatalGitError),
@@ -164,7 +164,7 @@ async def test_git_detach_raises_fatal_error_on_called_process_error(tmp_path):
 async def test_git_fetch_and_checkout_raises_fatal_error_on_called_process_error(tmp_path):
     with (
         patch(
-            "dotharness.pr_review.runners.common.run_cmd",
+            "dotharness.pr_review.runners.common.git_ops.run_cmd",
             side_effect=subprocess.CalledProcessError(1, ["git", "fetch"]),
         ),
         pytest.raises(FatalGitError),
@@ -185,7 +185,7 @@ def _git_restore_side_effect(is_ancestor_returncode):
 
 async def test_git_restore_preserves_commits_not_on_origin(tmp_path, caplog):
     mock_run = AsyncMock(side_effect=_git_restore_side_effect(is_ancestor_returncode=1))
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run), caplog.at_level("WARNING"):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run), caplog.at_level("WARNING"):
         await git_restore("orig-sha", "my-branch", str(tmp_path), {})
     update_ref_calls = [c for c in mock_run.call_args_list if c.args and "update-ref" in c.args[0]]
     assert len(update_ref_calls) == 1
@@ -204,7 +204,7 @@ async def test_git_restore_preserves_commits_not_on_origin(tmp_path, caplog):
 
 async def test_git_restore_skips_recovery_ref_when_branch_fully_pushed(tmp_path, caplog):
     mock_run = AsyncMock(side_effect=_git_restore_side_effect(is_ancestor_returncode=0))
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run), caplog.at_level("WARNING"):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run), caplog.at_level("WARNING"):
         await git_restore("orig-sha", "my-branch", str(tmp_path), {})
     update_ref_calls = [c for c in mock_run.call_args_list if c.args and "update-ref" in c.args[0]]
     assert update_ref_calls == []
@@ -213,7 +213,7 @@ async def test_git_restore_skips_recovery_ref_when_branch_fully_pushed(tmp_path,
 
 async def test_git_restore_skips_preserve_check_when_branch_empty(tmp_path):
     mock_run = AsyncMock(return_value=MagicMock(returncode=0, stdout=b"", stderr=b""))
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run):
         await git_restore("orig-sha", "", str(tmp_path), {})
     # no branch name means nothing to preserve or delete: only the rebase detection and the checkout happen
     cmds = [c.args[0] for c in mock_run.call_args_list]
@@ -231,7 +231,10 @@ async def test_git_restore_logs_error_when_recovery_ref_cannot_be_saved(tmp_path
             return MagicMock(returncode=1, stdout=b"", stderr=b"failed")
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
 
-    with patch("dotharness.pr_review.runners.common.run_cmd", side_effect=side_effect), caplog.at_level("ERROR"):
+    with (
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", side_effect=side_effect),
+        caplog.at_level("ERROR"),
+    ):
         await git_restore("orig-sha", "my-branch", str(tmp_path), {})
     assert any("could NOT be preserved" in r.message for r in caplog.records)
 
@@ -248,7 +251,7 @@ async def test_git_restore_completes_when_cancelled(tmp_path):
         await asyncio.sleep(0.05)
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
 
-    with patch("dotharness.pr_review.runners.common.run_cmd", slow_run):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", slow_run):
         task = asyncio.ensure_future(git_restore("orig-sha", "", str(tmp_path), {}))
         await started.wait()
         task.cancel()
@@ -275,7 +278,7 @@ def _rebase_side_effect(*, in_progress, abort_returncode=0):
 async def test_git_restore_aborts_a_rebase_in_progress_before_the_force_checkout(tmp_path):
     (tmp_path / "rebase-merge").mkdir()
     mock_run = AsyncMock(side_effect=_rebase_side_effect(in_progress=True))
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run):
         await git_restore("orig-sha", "", str(tmp_path), {})
     cmds = [c.args[0] for c in mock_run.call_args_list]
     abort = cmds.index(["git", "rebase", "--abort"])
@@ -286,7 +289,7 @@ async def test_git_restore_aborts_a_rebase_in_progress_before_the_force_checkout
 
 async def test_git_restore_does_not_abort_when_no_rebase_is_in_progress(tmp_path):
     mock_run = AsyncMock(side_effect=_rebase_side_effect(in_progress=False))
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run):
         await git_restore("orig-sha", "", str(tmp_path), {})
     cmds = [c.args[0] for c in mock_run.call_args_list]
     assert ["git", "rebase", "--abort"] not in cmds
@@ -296,7 +299,7 @@ async def test_git_restore_does_not_abort_when_no_rebase_is_in_progress(tmp_path
 async def test_git_restore_still_force_checks_out_when_the_abort_fails(tmp_path, caplog):
     (tmp_path / "rebase-apply").mkdir()
     mock_run = AsyncMock(side_effect=_rebase_side_effect(in_progress=True, abort_returncode=1))
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run), caplog.at_level("WARNING"):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run), caplog.at_level("WARNING"):
         await git_restore("orig-sha", "my-branch", str(tmp_path), {})
     cmds = [c.args[0] for c in mock_run.call_args_list]
     assert ["git", "checkout", "--recurse-submodules", "-f", "orig-sha"] in cmds
@@ -311,7 +314,7 @@ async def test_git_restore_still_force_checks_out_when_rebase_detection_raises(t
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
 
     mock_run = AsyncMock(side_effect=side_effect)
-    with patch("dotharness.pr_review.runners.common.run_cmd", mock_run), caplog.at_level("WARNING"):
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run), caplog.at_level("WARNING"):
         await git_restore("orig-sha", "", str(tmp_path), {})
     assert ["git", "checkout", "--recurse-submodules", "-f", "orig-sha"] in [c.args[0] for c in mock_run.call_args_list]
     assert any("could not check for or abort a rebase" in r.message for r in caplog.records)
@@ -497,9 +500,9 @@ async def test_git_fetch_and_checkout_probes_before_checkout(tmp_path, caplog, d
     seen = []
     probe, clean, run = _order_recorder(seen, dirty)
     with (
-        patch(f"{COMMON}.git_is_dirty", probe),
-        patch(f"{COMMON}.git_clean_working_dir", clean),
-        patch(f"{COMMON}.run_cmd", run),
+        patch(f"{COMMON}.git_ops.git_is_dirty", probe),
+        patch(f"{COMMON}.git_ops.git_clean_working_dir", clean),
+        patch(f"{COMMON}.git_ops.run_cmd", run),
         caplog.at_level("WARNING"),
     ):
         await git_fetch_and_checkout("feature-branch", str(tmp_path), {})
@@ -517,9 +520,9 @@ async def test_git_clean_if_dirty_never_calls_reset(tmp_path):
     seen = []
     probe, clean, run = _order_recorder(seen, True)
     with (
-        patch(f"{COMMON}.git_is_dirty", probe),
-        patch(f"{COMMON}.git_clean_working_dir", clean),
-        patch(f"{COMMON}.run_cmd", run),
+        patch(f"{COMMON}.git_ops.git_is_dirty", probe),
+        patch(f"{COMMON}.git_ops.git_clean_working_dir", clean),
+        patch(f"{COMMON}.git_ops.run_cmd", run),
     ):
         await git_fetch_and_checkout("b", str(tmp_path), {})
     assert "reset" not in seen

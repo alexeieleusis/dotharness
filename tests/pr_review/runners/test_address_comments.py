@@ -217,7 +217,7 @@ async def test_runs_backend_when_unresolved_threads(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -245,7 +245,7 @@ async def test_processes_draft_pr_with_pending_feedback(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -270,7 +270,7 @@ async def test_pushes_branch_after_backend(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -300,7 +300,7 @@ async def test_pushes_once_after_all_comments(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -357,7 +357,7 @@ async def test_skips_comment_whose_thread_resolves_mid_run(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -454,7 +454,7 @@ async def _run_with_real_restore(tmp_path, push_rc):
         patch("dotharness.pr_review.runners.address_comments.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd", side_effect=fake) as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", side_effect=fake),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", side_effect=fake),
         patch("dotharness.pr_review.runners.common.git_diff.run_cmd", side_effect=fake),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
         patch("dotharness.pr_review.runners.address_comments.state.record_replied_comment") as rec_replied,
@@ -530,7 +530,7 @@ async def test_stops_processing_comments_after_history_rewrite(tmp_xdg, tmp_path
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore") as mock_restore,
         patch("dotharness.pr_review.runners.address_comments.run_cmd", mock_run),
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.common.git_diff.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
@@ -569,7 +569,7 @@ async def _run_loop_with(
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore", side_effect=restore_side_effect),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_run.side_effect = run_cmd_fake
@@ -860,7 +860,7 @@ async def test_restores_head_even_on_backend_failure(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore") as mock_restore,
         patch("dotharness.pr_review.runners.address_comments.run_cmd", return_value=MagicMock()),
-        patch("dotharness.pr_review.runners.common.run_cmd", return_value=MagicMock()),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", return_value=MagicMock()),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -893,7 +893,7 @@ async def test_re_requests_review_when_previously_requested(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -923,7 +923,7 @@ async def test_does_not_re_request_review_if_not_previously_requested(tmp_xdg, t
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore"),
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -955,7 +955,7 @@ async def test_re_requests_review_even_when_backend_raises(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.address_comments.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.address_comments.git_restore") as mock_restore,
         patch("dotharness.pr_review.runners.address_comments.run_cmd", return_value=MagicMock()),
-        patch("dotharness.pr_review.runners.common.run_cmd", return_value=MagicMock()),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", return_value=MagicMock()),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_be.return_value.run = AsyncMock()
@@ -986,7 +986,7 @@ async def test_address_single_comment_history_rewrite_detection(
     run_cmd_mock = AsyncMock(side_effect=lambda *a, **k: next(responses))
     with (
         patch("dotharness.pr_review.runners.address_comments.run_cmd", run_cmd_mock),
-        patch("dotharness.pr_review.runners.common.run_cmd", run_cmd_mock),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", run_cmd_mock),
         patch("dotharness.pr_review.runners.common.git_diff.run_cmd", run_cmd_mock),
         caplog.at_level("ERROR"),
     ):
@@ -1100,7 +1100,7 @@ def test_build_comment_instructions_no_marker_note_for_plain_comment():
 
 
 def test_select_focused_review_comments_selects_marked_comment_without_reaction_lookup():
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_ops.run_cmd") as mock_run:
         selected, rest = address_comments._select_focused_review_comments(
             [_MARKED_COMMENT, _PLAIN_COMMENT], 1, thread_state=_state(1, 2), our_login="alexei"
         )
@@ -1167,7 +1167,7 @@ async def test_filter_comments_admits_marked_comment_transformed_without_reactio
     # `_as_focused_review_comment`), not the terse parent it responded to.
     with (
         patch("dotharness.pr_review.runners.address_comments._get_unresolved_comment_ids", return_value=_state(1)),
-        patch("dotharness.pr_review.runners.common.run_cmd") as mock_run,
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd") as mock_run,
     ):
         result = await address_comments._filter_comments([_MARKED_COMMENT], 1, *_hr(), "alexei")
     assert result == [_FOCUSED_REVIEW_COMMENT]
@@ -1599,7 +1599,7 @@ async def test_backend_failure_is_swallowed_and_loop_continues_and_pushes(failur
         patch("dotharness.pr_review.runners.address_comments._is_ancestor", return_value=True),
         patch("dotharness.pr_review.runners.address_comments._push_branch", return_value=True) as mock_push,
         patch("dotharness.pr_review.runners.address_comments.run_cmd") as mock_run,
-        patch("dotharness.pr_review.runners.common.run_cmd", mock_run),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", mock_run),
         patch("dotharness.pr_review.runners.address_comments.Backend") as mock_be,
     ):
         mock_run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
