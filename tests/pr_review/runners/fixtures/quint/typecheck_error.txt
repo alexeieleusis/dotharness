@@ -1,0 +1,1 @@
+error: [QNT000] Cannot find name foo
