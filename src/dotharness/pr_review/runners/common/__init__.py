@@ -1,11 +1,8 @@
 import logging
 import subprocess
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 
 from dotharness.code_host import (
-    ChangeRequest,
-    ChangeRequestState,
     CodeHost,
     CodeHostError,
     Comment,
@@ -14,6 +11,15 @@ from dotharness.code_host import (
     UnsupportedCapabilityError,
 )
 from dotharness.pr_review.backend import Backend
+from dotharness.pr_review.runners.common.change_requests import (
+    author_matches,
+    get_change_request,
+    get_pr_base_branch,
+    get_pr_description,
+    get_pr_head_sha,
+    list_open_change_requests_matching_authors,
+    pr_from_url,
+)
 from dotharness.pr_review.runners.common.comment_cache import (
     PR_COMMENTS_SCRIPT_PATH,
     TIMEOUT_FETCH_COMMENTS,
@@ -83,6 +89,12 @@ from dotharness.pr_review.runners.common.policy import (
     unsupported_policy,
 )
 from dotharness.pr_review.runners.common.process import TIMEOUT_GIT, log_called_process_output, run_cmd
+from dotharness.pr_review.runners.common.reviewers import (
+    add_reviewer,
+    get_requested_reviewers,
+    preserve_reviewer_request,
+    was_review_requested,
+)
 from dotharness.pr_review.runners.common.traceability import (
     TRACEABILITY_COMMENT_WINDOW_SECONDS,
     build_early_comment_context,
@@ -145,7 +157,9 @@ __all__ = [
     "_read_sonar_project_key",
     "_read_vibe_heal_review",
     "_rebase_in_progress",
+    "add_reviewer",
     "agent_env",
+    "author_matches",
     "backend_env",
     "build_agent_base_env",
     "build_conventions_review_prompt",
@@ -164,9 +178,14 @@ __all__ = [
     "fetch_pr_comments",
     "find_last_reply_if_marked",
     "find_reply_with_marker",
+    "get_change_request",
     "get_changed_files",
     "get_file_diff",
     "get_head_sha",
+    "get_pr_base_branch",
+    "get_pr_description",
+    "get_pr_head_sha",
+    "get_requested_reviewers",
     "get_vibe_heal_context",
     "git_abort_rebase",
     "git_clean_if_dirty",
@@ -187,12 +206,15 @@ __all__ = [
     "is_review_summary_comment",
     "is_test_file_path",
     "is_traceability_review_comment",
+    "list_open_change_requests_matching_authors",
     "local_identity_check",
     "log_called_process_output",
     "merge_thread_state",
     "open_host",
     "parse_test_layer_reply",
     "post_no_linked_ticket_comment",
+    "pr_from_url",
+    "preserve_reviewer_request",
     "record_git_failure",
     "repo_identity_check",
     "reraise_git_failure_if_clean",
@@ -201,117 +223,10 @@ __all__ = [
     "run_cmd",
     "skipped_prs_message",
     "unsupported_policy",
+    "was_review_requested",
 ]
 
 logger = logging.getLogger(__name__)
-
-# The plain change-request reads below use ``Site.CHANGE_REQUEST_READ``. It has no policy row, so an unsupported
-# capability stops.
-
-
-# -- Change-request reads ------------------------------------------------------------------------------------
-
-
-async def get_change_request(host: CodeHost, repo: RepositoryRef, number: int) -> ChangeRequest | None:
-    """Change request ``number``, or None (logged) when the host could not read it.
-
-    ``UnsupportedCapabilityError`` follows the policy of ``(change_request_read, ChangeRequests.get)`` and stops.
-    """
-    return await call_or(
-        Site.CHANGE_REQUEST_READ,
-        _CR_GET,
-        lambda: host.change_requests.get(repo, number),
-        None,
-        on_error=lambda e: logger.error("Failed to fetch PR #%d: %s", number, e),
-    )
-
-
-async def pr_from_url(host: CodeHost, repo: RepositoryRef, url: str) -> ChangeRequest | None:
-    """The change request a ``.../<number>`` URL names, or None (logged) when the read failed."""
-    number = int(url.rstrip("/").split("/")[-1])
-    return await get_change_request(host, repo, number)
-
-
-# -- Reviewer-request preservation ---------------------------------------------------------------------------
-
-
-async def get_requested_reviewers(host: CodeHost, repo: RepositoryRef, number: int) -> list[str]:
-    """Logins of the requested reviewers. A failed read gives ``[]``; an unsupported capability follows the
-    ``reviewer_request`` policy (warn)."""
-
-    async def read() -> list[str]:
-        return [u.login for u in (await host.change_requests.get(repo, number)).requested_reviewers]
-
-    return await call_or(Site.REVIEWER_REQUEST, _CR_GET, read, [])
-
-
-async def was_review_requested(host: CodeHost, repo: RepositoryRef, number: int, login: str) -> bool:
-    """Whether `login` was already a requested reviewer before processing started.
-
-    Submitting a review via the host's API clears the submitter from a change request's
-    requested-reviewers list, which would hide it from any runner's
-    "review requested of me" search. Callers check this up front and re-add
-    the reviewer with add_reviewer() afterward so the PR stays visible — none of
-    these runners ever remove the reviewer themselves; only the human's own
-    submitted review (or the host's own bookkeeping around it) does that."""
-    return login in await get_requested_reviewers(host, repo, number)
-
-
-async def add_reviewer(host: CodeHost, repo: RepositoryRef, number: int, login: str) -> None:
-    """Request ``login`` as a reviewer. A failure is logged and swallowed: ``preserve_reviewer_request`` calls this
-    from a ``finally``. A timeout (``write=True``) is never retried. An unsupported capability follows the
-    ``reviewer_request`` policy (warn)."""
-    try:
-        await call_with_policy(
-            Site.REVIEWER_REQUEST,
-            "ChangeRequests.request_reviewer",
-            lambda: host.change_requests.request_reviewer(repo, number, login),
-            None,
-        )
-    except CodeHostError as e:
-        # The display text is resolved defensively: a raise here would escape this handler and replace the
-        # in-flight exception of the caller's `finally` without being logged.
-        try:
-            repo_text = await host.repository.display_name(repo)
-        except CodeHostError:
-            repo_text = repr(repo)
-        # preserve_reviewer_request calls this from a `finally`, so a failure here has
-        # nowhere else to surface — without this log line, the reviewer silently stays
-        # dropped from the PR with no trace it was ever supposed to be restored.
-        logger.error(  # noqa: TRY400
-            "add_reviewer: failed to re-add %s as a reviewer on PR #%d (%s): %s",
-            login,
-            number,
-            repo_text,
-            e,
-        )
-
-
-@asynccontextmanager
-async def preserve_reviewer_request(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, login: str
-) -> AsyncGenerator[None]:
-    """Wrap a PR-processing block that might submit a GitHub review as a side effect
-    (e.g. replying to comments via the backend, or vibe_heal posting a static-analysis
-    review), re-adding `login` as a requested reviewer afterward if it held that status
-    beforehand — regardless of whether the wrapped block succeeds, fails, or raises,
-    since none of these runners decide on their own that a human's review is "done".
-    None of them ever remove the reviewer themselves: the human is expected to review
-    and approve (or GitHub itself clears the request once they submit that review), so
-    the runners' only job here is to undo their own side effects, not to conclude
-    anything. review_prs, focused_review, address_comments, and review_requested all
-    wrap their per-PR work in this.
-
-    A falsy `login` (e.g. address_comments's get_current_user lookup failing) skips the
-    check entirely rather than querying GitHub with an empty login, which could never match
-    a real requested reviewer anyway."""
-    was_requested = bool(login) and await was_review_requested(host, repo, pr_number, login)
-    try:
-        yield
-    finally:
-        if was_requested:
-            await add_reviewer(host, repo, pr_number, login)
-
 
 # -- Pass-completion state (marker predicates, has_*/check_*_status, flagged locations) ----------------------
 
@@ -572,72 +487,6 @@ async def run_pr_level_pass(
         )
         return False
     return True
-
-
-# -- Author filtering and PR metadata reads ------------------------------------------------------------------
-
-
-def author_matches(login: str, authors_config: str | list) -> bool:
-    if authors_config == "*":
-        return True
-    if isinstance(authors_config, str):
-        return login == authors_config
-    return login in authors_config
-
-
-async def list_open_change_requests_matching_authors(
-    host: CodeHost, repo: RepositoryRef, authors_config: str | list, current_user: str
-) -> list[ChangeRequest] | None:
-    """List open change requests whose author matches authors_config, sorted ascending by number.
-
-    Drafts are skipped unless authored by ``current_user`` (the acting user, exact login match). An empty
-    ``current_user`` (unresolved) never matches, so no draft is included then. Own drafts must still match
-    ``authors_config``.
-
-    Returns None (rather than []) when the host read fails (logged), so callers can distinguish "the list failed"
-    from "confirmed zero open change requests" instead of treating a transient hiccup as an authoritative empty
-    set. An unsupported capability follows the ``review_prs`` policy for ``ChangeRequests.list`` (unlisted: stop)
-    and propagates.
-    """
-
-    async def list_open() -> list[ChangeRequest]:
-        return list(await host.change_requests.list(repo, state=ChangeRequestState.OPEN))
-
-    try:
-        found = await call_with_policy("review_prs", "ChangeRequests.list", list_open, [])
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError as e:
-        logger.error("Failed to list PRs: %s", e)  # noqa: TRY400
-        return None
-    # A change request with no known author only matches the wildcard config.
-    eligible = [
-        c
-        for c in found
-        if (not c.is_draft or (c.author is not None and current_user != "" and c.author.login == current_user))
-        and (author_matches(c.author.login, authors_config) if c.author else authors_config == "*")
-    ]
-    return sorted(eligible, key=lambda c: c.number)
-
-
-async def get_pr_base_branch(host: CodeHost, repo: RepositoryRef, pr_number: int) -> str:
-    """Base branch name, or "" when the read failed (logged)."""
-    pr = await get_change_request(host, repo, pr_number)
-    return "" if pr is None else pr.base_reference
-
-
-async def get_pr_head_sha(host: CodeHost, repo: RepositoryRef, pr_number: int) -> str:
-    """Head revision, or "" when the read failed (logged)."""
-    pr = await get_change_request(host, repo, pr_number)
-    return "" if pr is None else pr.head_revision
-
-
-async def get_pr_description(host: CodeHost, repo: RepositoryRef, pr_number: int) -> str:
-    """The prompt's "## PR Description" block (title and body), or "" when the read failed (logged)."""
-    pr = await get_change_request(host, repo, pr_number)
-    if pr is None:
-        return ""
-    return f"## PR Description\n**Title:** {pr.title}\n\n{pr.body or ''}".strip()
 
 
 # -- Comment cache and review-thread merge -------------------------------------------------------------------

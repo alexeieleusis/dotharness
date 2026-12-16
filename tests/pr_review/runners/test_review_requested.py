@@ -91,8 +91,10 @@ def _full_run_mocks(*, prs=None, changed_files=None, skip_pr=False):
         # below) doesn't fire a real `gh` call for tests that don't care about it. These
         # are called from inside common.preserve_reviewer_request, not review_requested
         # itself — patched on their defining module accordingly.
-        patch("dotharness.pr_review.runners.common.was_review_requested", return_value=False) as get_requested,
-        patch("dotharness.pr_review.runners.common.add_reviewer") as add_reviewer,
+        patch(
+            "dotharness.pr_review.runners.common.reviewers.was_review_requested", return_value=False
+        ) as get_requested,
+        patch("dotharness.pr_review.runners.common.reviewers.add_reviewer") as add_reviewer,
         patch("dotharness.pr_review.runners.review_requested.git_detach_and_record", return_value="sha") as detach,
         patch("dotharness.pr_review.runners.review_requested.git_fetch_and_checkout") as fetch_checkout,
         patch("dotharness.pr_review.runners.review_requested.git_restore") as restore,
