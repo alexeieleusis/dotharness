@@ -33,7 +33,7 @@ from typing import Any, TypeAlias
 
 from dotharness import backends
 from dotharness.backends import Backend, BackendName
-from dotharness.language import DEFAULT_LANGUAGE, with_language_directive
+from dotharness.language import DEFAULT_LANGUAGE, resolve_target_language, with_language_directive
 from dotharness.opencode_guards import (
     BackendCwdDivergedError,
     MonitorState,
@@ -306,10 +306,11 @@ async def launch(
     ``backend_options`` is the backend's options type (the dataclass in ``dotharness.backends.<name>``; default: all flags
     off); the type must match ``backend`` or ``TypeError`` is raised. See the module docstring for the result and error convention.
 
-    ``target_language`` is a resolved code (see ``dotharness.language``); for anything but ``en`` the language directive is
-    appended to the prompt once here, so inline mode, prompt-file mode and every retry carry it. An unsupported code raises ``ValueError``.
+    ``target_language`` goes through ``resolve_target_language``: an unsupported value falls back to ``en`` with one WARNING and
+    never raises. For anything but ``en`` the language directive is
+    appended to the prompt once here, so inline mode, prompt-file mode and every retry carry it.
     """
-    prompt = with_language_directive(prompt, target_language)
+    prompt = with_language_directive(prompt, resolve_target_language(target_language, "target_language"))
     selected = backends.get(backend)
     options = _resolve_options(selected, backend_options)
 

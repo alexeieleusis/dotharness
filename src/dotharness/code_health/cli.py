@@ -1,6 +1,8 @@
 """Typer app for the ``code_health`` console script.
 
 ``code_health`` has no AI backend and builds no prompts, so the ``target_language`` setting does not affect it.
+Once it gains an AI backend it must read the top-level ``target_language`` key (default ``en``) and pass it to
+``ai_backend.launch``.
 """
 
 import asyncio

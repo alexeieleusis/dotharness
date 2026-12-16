@@ -578,6 +578,13 @@ async def test_launch_language_on_every_retry(bin_dir: Path, work: Path, tmp_pat
     assert (tmp_path / "all").read_text() == ("p\n\n" + language_directive("es")) * 3
 
 
-async def test_launch_unsupported_language_raises(work: Path) -> None:
-    with pytest.raises(ValueError, match="Unsupported target language"):
-        await launch("claude", "p", cwd=work, timeout=5, target_language="fr")
+async def test_launch_unsupported_language_falls_back(
+    bin_dir: Path, work: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen = tmp_path / "seen"
+    _prompt_probe(bin_dir, "claude", seen, "exit 0")
+    with caplog.at_level(logging.WARNING, logger="dotharness.language"):
+        await launch("claude", "p", cwd=work, timeout=10, target_language="fr")
+    assert seen.read_text() == "p"
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "target_language" in r.getMessage()]
+    assert len(warnings) == 1
