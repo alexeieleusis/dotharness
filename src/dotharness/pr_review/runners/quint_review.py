@@ -27,17 +27,32 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, run_cmd, run_pr_level_pass
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
+from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-exported: tests and callers use these via this module)
+    CONSOLIDATE_TEMPLATE,
+    MAX_LISTED_FILES,
+    MAX_TRACE_CHARS,
+    REPORT_TEMPLATE,
+    SKILL_NAMES,
+    SPEC_TEMPLATE,
+    TRIAGE_TEMPLATE,
+    build_consolidate_repair_prompt,
+    build_spec_repair_prompt,
+    describe_analysis,
+    describe_pr,
+    render_consolidate_prompt,
+    render_report_prompt,
+    render_spec_prompt,
+    render_triage_prompt,
+)
 
 logger = logging.getLogger(__name__)
 
 TRIAGE_PHASE = "quint_triage"
-TRIAGE_TEMPLATE = "review-quint-triage.md"
 VERDICT_MODEL = "model"
 VERDICT_SKIP = "skip"
 SKIP_PREFIX = "not modelled: "
@@ -208,32 +223,6 @@ def git_path_exists(cwd: str, env: dict[str, str]) -> PathExists:
     return exists
 
 
-MAX_LISTED_FILES = 500
-
-
-def describe_pr(pr_number: int, pr_title: str, base_branch: str, changed_files: Sequence[str]) -> str:
-    """The "Pull request" section appended to every Quint agent prompt: number, title, base branch and the changed
-    files (capped at :data:`MAX_LISTED_FILES`). The diff itself is not inlined; the agent reads it from the checkout."""
-    listed = [f"- {f}" for f in changed_files[:MAX_LISTED_FILES]] or ["- (none)"]
-    if len(changed_files) > MAX_LISTED_FILES:
-        listed.append(f"- ... and {len(changed_files) - MAX_LISTED_FILES} more")
-    lines = ["## Pull request", "", f"- Number: #{pr_number}"]
-    if pr_title:
-        lines.append(f"- Title: {pr_title}")
-    if base_branch:
-        lines.append(f"- Base branch: {base_branch} (the diff is `git diff {base_branch}...HEAD` in the checkout)")
-    return "\n".join([*lines, "- Changed files:", *listed, ""])
-
-
-def _with_pr(prompt: str, pr_section: str) -> str:
-    return f"{prompt.rstrip()}\n\n{pr_section}" if pr_section else prompt
-
-
-def render_triage_prompt(knowledge_dir: Path, pr_section: str = "") -> str:
-    """The triage prompt from ``knowledge_dir`` (the directory holding the ``review-*.md`` templates)."""
-    return _with_pr(render_prompt((knowledge_dir / TRIAGE_TEMPLATE).read_text(encoding="utf-8"), {}), pr_section)
-
-
 async def triage(
     quint: QuintConfig,
     backend_for: BackendFor,
@@ -336,8 +325,6 @@ async def typecheck_with_repair(
 # --- per-file spec step (FR-4.1 to FR-4.4) ---
 
 SPEC_PHASE = "quint_spec"
-SPEC_TEMPLATE = "review-quint-spec.md"
-SKILL_NAMES = ("quint-modeling", "quint-lang", "quint-verification")
 
 _ERR_SPEC_CALL_TIMED_OUT = "spec call timed out"
 _ERR_SPEC_CALL_FAILED = "spec call failed"
@@ -369,33 +356,6 @@ def spec_path_for(temp_dir: Path, index: int, source_path: str) -> Path:
     """The ``.qnt`` path for a selected file: always directly inside ``temp_dir`` whatever the source path says."""
     stem = re.sub(r"[^A-Za-z0-9]+", "_", source_path).strip("_") or "file"
     return temp_dir / f"{index:02d}_{stem}.qnt"
-
-
-def render_spec_prompt(
-    knowledge_dir: Path, selected: SelectedFile, *, spec: Path, clone_dir: str, skills_dir: Path, pr_section: str = ""
-) -> str:
-    """The template plus a Task section naming the file, its behaviour, the output path and the skills (FR-4.2)."""
-    template = render_prompt((knowledge_dir / SPEC_TEMPLATE).read_text(encoding="utf-8"), {})
-    skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
-    changed = "changed by the PR" if selected.changed else "not changed by the PR (context)"
-    return _with_pr(
-        f"{template.rstrip()}\n\n## Task\n\n"
-        f"- File to model: `{selected.path}` ({changed})\n"
-        f"- Why it is part of the model: {selected.why}\n"
-        f"- Behaviour to capture: {selected.behaviour}\n"
-        f"- Repository checkout (read-only): {clone_dir}\n"
-        f"- Write the spec to exactly this path: {spec}\n"
-        f"- Skills, by absolute path:\n{skills}\n",
-        pr_section,
-    )
-
-
-def build_spec_repair_prompt(spec: Path, error_text: str) -> str:
-    """The repair prompt for the spec step; the Quint error text goes only to the agent (FR-5)."""
-    return (
-        f"The Quint spec at {spec} does not typecheck. Fix it in place, editing only that file, and change nothing "
-        f"else. Do not ask questions. Keep every `// ASSUMPTION:` comment. The typechecker reported:\n\n{error_text}\n"
-    )
 
 
 async def _spec_one(
@@ -485,7 +445,6 @@ async def write_specs(
 # --- consolidate step (FR-5.1, FR-5.2) ---
 
 CONSOLIDATE_PHASE = "quint_consolidate"
-CONSOLIDATE_TEMPLATE = "review-quint-consolidate.md"
 CONSOLIDATED_NAME = "consolidated.qnt"
 
 _ERR_CONSOLIDATE_NO_INPUT = "no specs to consolidate"
@@ -522,38 +481,6 @@ def missing_names(model: Path, names: Sequence[str]) -> list[str]:
     """The ``names`` that do not appear as a whole word in ``model`` (the FR-5.2 check)."""
     text = model.read_text(encoding="utf-8", errors="replace")
     return [n for n in names if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(n)}(?![A-Za-z0-9_])", text)]
-
-
-def render_consolidate_prompt(
-    knowledge_dir: Path,
-    specs: Sequence[Path],
-    *,
-    model: Path,
-    clone_dir: str,
-    skills_dir: Path,
-    pr_section: str = "",
-) -> str:
-    """The template plus a Task section naming the input specs, the output path and the skills (FR-5.1)."""
-    template = render_prompt((knowledge_dir / CONSOLIDATE_TEMPLATE).read_text(encoding="utf-8"), {})
-    skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
-    inputs = "\n".join(f"- {spec}" for spec in specs)
-    return _with_pr(
-        f"{template.rstrip()}\n\n## Task\n\n"
-        f"- Input specs, one per changed file (read-only):\n{inputs}\n"
-        f"- Repository checkout (read-only): {clone_dir}\n"
-        f"- Write the merged model to exactly this path: {model}\n"
-        f"- Skills, by absolute path:\n{skills}\n",
-        pr_section,
-    )
-
-
-def build_consolidate_repair_prompt(model: Path, error_text: str) -> str:
-    """The repair prompt for the consolidate step; the Quint error text goes only to the agent (FR-5)."""
-    return (
-        f"The merged Quint model at {model} does not typecheck. Fix it in place, editing only that file, and change "
-        f"nothing else. Do not ask questions. Keep every `// ASSUMPTION:` comment and every invariant and witness "
-        f"name. The typechecker reported:\n\n{error_text}\n"
-    )
 
 
 async def consolidate_specs(
@@ -616,9 +543,7 @@ async def consolidate_specs(
 # --- report step, failure semantics, timeouts and pilot logging (FR-7.1, FR-7.2, FR-7.4, FR-9.1 to FR-9.3, FR-11.1) ---
 
 REPORT_PHASE = "quint_report"
-REPORT_TEMPLATE = "review-quint-report.md"
 REPORT_LABEL = "Quint review"
-MAX_TRACE_CHARS = 4000
 
 OUTCOME_REPORTED = "reported"
 OUTCOME_NOT_MODELLED = "not modelled"
@@ -669,53 +594,6 @@ def extract_assumptions(model: Path) -> list[str]:
     """The ``// ASSUMPTION:`` lines of ``model``, in file order, without the comment marker."""
     lines = model.read_text(encoding="utf-8", errors="replace").splitlines()
     return [ln.strip()[2:].strip() for ln in lines if ln.strip().startswith("// ASSUMPTION:")]
-
-
-def _trim(text: str | None) -> str:
-    text = text or ""
-    return text if len(text) <= MAX_TRACE_CHARS else text[:MAX_TRACE_CHARS] + "\n[trace truncated]"
-
-
-def describe_analysis(
-    files: Sequence[SelectedFile], assumptions: Sequence[str], result: AnalysisResult, model: Path
-) -> str:
-    """The analysis section of the report prompt. Traces appear only for violations found in this pass (D-4)."""
-    out = ["## Analysis result", "", "Modelled files:"]
-    out += [f"- {f.path}: {f.behaviour}" for f in files] or ["- (none)"]
-    out += ["", "Assumptions recorded in the model:"]
-    out += [f"- {a}" for a in assumptions] or ["- (none recorded)"]
-    out += ["", "Invariants (checked by random simulation):"]
-    for inv in result.invariants:
-        if inv.violated:
-            out.append(f"- {inv.name}: VIOLATED. Checker trace from this run:\n{_trim(inv.trace)}")
-        elif inv.error:
-            out.append(f"- {inv.name}: could not be checked")
-        else:
-            out.append(f"- {inv.name}: no violation found in the sampled runs")
-    if not result.invariants:
-        out.append("- (none checked)")
-    out += ["", "Witnesses (is the scenario reachable?):"]
-    for wit in result.witnesses:
-        state = "could not be checked" if wit.error else ("reached" if wit.reached else "NOT reached")
-        out.append(f"- {wit.observation}: {state}")
-    if not result.witnesses:
-        out.append("- (none checked)")
-    verify = result.verify or "not run"
-    out += ["", f"Exhaustive check (verify): {verify}"]
-    if result.verify == quint_analysis.VERIFY_VIOLATION:
-        out.append(f"Checker trace from this run:\n{_trim(result.verify_trace)}")
-    if result.timed_out:
-        out.append("The analysis hit its time limit: the results above are partial. Say so in the comment.")
-    out += ["", f"The model file (read-only, for your reference): {model}", ""]
-    return "\n".join(out)
-
-
-def render_report_prompt(
-    knowledge_dir: Path, host_variables: Mapping[str, str], analysis_text: str, pr_section: str = ""
-) -> str:
-    """The report template rendered with the host's variables, then the PR section (when given), then the analysis."""
-    template = render_prompt((knowledge_dir / REPORT_TEMPLATE).read_text(encoding="utf-8"), host_variables)
-    return _with_pr(template, pr_section) + ("\n" if pr_section else "\n\n") + analysis_text
 
 
 def _attempts(repairs: Sequence[RepairResult]) -> list[bool]:
