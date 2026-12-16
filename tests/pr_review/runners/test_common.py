@@ -530,7 +530,7 @@ async def test_git_clean_if_dirty_never_calls_reset(tmp_path):
 
 def test_conventions_marker_is_pr_level_and_not_a_summary_comment():
     assert CONVENTIONS_REVIEW_MARKER == "<!-- dotharness-review-conventions -->"
-    assert CONVENTIONS_REVIEW_MARKER in common._PR_LEVEL_PASS_MARKERS
+    assert CONVENTIONS_REVIEW_MARKER in common.markers._PR_LEVEL_PASS_MARKERS
     assert not is_review_summary_comment(f"No issues.\n{CONVENTIONS_REVIEW_MARKER}")
     assert is_review_summary_comment("dotharness-review")
 

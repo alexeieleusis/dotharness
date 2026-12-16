@@ -3,7 +3,7 @@ from unittest.mock import patch
 import pytest
 
 from dotharness.pr_review.config import SubDir
-from dotharness.pr_review.runners.common import get_vibe_heal_context
+from dotharness.pr_review.runners.common.vibe_heal import get_vibe_heal_context
 
 
 def test_empty_subdirs_returns_empty():

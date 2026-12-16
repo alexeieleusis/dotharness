@@ -2,7 +2,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -10,10 +9,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from enum import StrEnum
 from pathlib import Path
-from types import MappingProxyType
-from typing import Literal, TypeVar, cast
 
 from dotharness.code_host import (
     ChangeRequest,
@@ -31,7 +27,36 @@ from dotharness.code_host import (
 )
 from dotharness.code_host.reference import PR_COMMENTS_SCRIPT
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import HarnessConfig, RepoConfig, SubDir
+from dotharness.pr_review.config import HarnessConfig
+from dotharness.pr_review.runners.common.env_file import env_file_args, env_file_error, resolve_env_file
+from dotharness.pr_review.runners.common.markers import (
+    _PR_LEVEL_PASS_MARKERS,
+    CONVENTIONS_REVIEW_MARKER,
+    DESIGN_REVIEW_MARKER,
+    FOCUSED_REVIEW_MARKER,
+    INLINE_REVIEW_MARKER,
+    REGRET_REVIEW_MARKER,
+    TRACEABILITY_REVIEW_MARKER,
+    is_design_review_comment,
+    is_inline_review_comment,
+    is_review_summary_comment,
+    is_traceability_review_comment,
+)
+from dotharness.pr_review.runners.common.policy import (
+    _CR_GET,
+    _T,
+    UNSUPPORTED_CAPABILITY_POLICY,
+    Site,
+    UnsupportedPolicy,
+    call_or,
+    call_with_policy,
+    unsupported_policy,
+)
+from dotharness.pr_review.runners.common.vibe_heal import (
+    _read_sonar_project_key,
+    _read_vibe_heal_review,
+    get_vibe_heal_context,
+)
 from dotharness.pr_review.runners.linked_ticket_parse import (
     _ISSUE_REF_RE,
     LINEAR_LINKBACK_MARKER,
@@ -59,21 +84,46 @@ from dotharness.subprocess_runner import run
 
 # Names re-exported from the modules this one was split into; callers and tests still import them from here.
 __all__ = [
+    "CONVENTIONS_REVIEW_MARKER",
+    "DESIGN_REVIEW_MARKER",
+    "FOCUSED_REVIEW_MARKER",
+    "INLINE_REVIEW_MARKER",
     "LINEAR_LINKBACK_MARKER",
+    "REGRET_REVIEW_MARKER",
     "TEST_LAYER_FAILED",
+    "TRACEABILITY_REVIEW_MARKER",
+    "UNSUPPORTED_CAPABILITY_POLICY",
+    "_CR_GET",
+    "_PR_LEVEL_PASS_MARKERS",
+    "_T",
     "LinkedTicket",
+    "Site",
+    "UnsupportedPolicy",
     "_build_pr_metadata_trailer",
     "_build_prior_findings_section",
+    "_read_sonar_project_key",
+    "_read_vibe_heal_review",
     "build_conventions_review_prompt",
     "build_design_review_prompt",
     "build_file_review_section",
     "build_summary_prompt",
     "build_test_layer_section",
     "build_traceability_review_prompt",
+    "call_or",
+    "call_with_policy",
     "count_diff_lines",
+    "env_file_args",
+    "env_file_error",
+    "get_vibe_heal_context",
     "has_test_and_non_test_files",
+    "is_design_review_comment",
+    "is_inline_review_comment",
+    "is_review_summary_comment",
     "is_test_file_path",
+    "is_traceability_review_comment",
     "parse_test_layer_reply",
+    "resolve_env_file",
+    "unsupported_policy",
 ]
 
 logger = logging.getLogger(__name__)
@@ -82,37 +132,6 @@ logger = logging.getLogger(__name__)
 
 TIMEOUT_GIT = 60
 TIMEOUT_FETCH_COMMENTS = 120
-
-
-# -- Env-file resolution -------------------------------------------------------------------------------------
-
-
-def resolve_env_file(repo: RepoConfig, subdir: SubDir) -> Path | None:
-    """Absolute path of the subdir's vibe_heal env file, or None when unset.
-
-    Relative paths resolve against ``repo.working_dir`` (not the subdir path or the process cwd).
-    No containment check and no symlink resolution: the file may live anywhere.
-    """
-    if subdir.env_file is None:
-        return None
-    return repo.working_dir.absolute() / subdir.env_file
-
-
-def env_file_args(repo: RepoConfig, subdir: SubDir) -> list[str]:
-    """Argv tail ``["--env-file", <path>]`` for vibe_heal, or ``[]`` when the subdir has no env file."""
-    resolved = resolve_env_file(repo, subdir)
-    return [] if resolved is None else ["--env-file", str(resolved)]
-
-
-def env_file_error(config: HarnessConfig, subdir: SubDir) -> str | None:
-    """Return an error message when the subdir's configured env_file is not an existing regular file.
-
-    None when env_file is unset or the file exists. Only the path is checked; the file is never opened.
-    """
-    resolved = resolve_env_file(config.repo, subdir)
-    if resolved is None or resolved.is_file():
-        return None
-    return f"env_file for subdir {subdir.path} is not an existing regular file: {resolved}"
 
 
 PR_COMMENTS_SCRIPT_PATH = PR_COMMENTS_SCRIPT
@@ -138,26 +157,6 @@ def repo_identity_check(config: HarnessConfig, host: CodeHost, repo: RepositoryR
 
 
 # -- Review-comment markers ----------------------------------------------------------------------------------
-
-FOCUSED_REVIEW_MARKER = "[focused-review-bot]"
-INLINE_REVIEW_MARKER = "<!-- dotharness-review-inline -->"
-DESIGN_REVIEW_MARKER = "<!-- dotharness-review-design -->"
-TRACEABILITY_REVIEW_MARKER = "<!-- dotharness-review-traceability -->"
-REGRET_REVIEW_MARKER = "<!-- dotharness-review-regret -->"
-CONVENTIONS_REVIEW_MARKER = "<!-- dotharness-review-conventions -->"
-
-# Every PR-level pass marker shares the `dotharness-review` prefix that
-# is_review_summary_comment's substring check looks for, so a comment carrying one of
-# these (e.g. the traceability pass's terminal "no linked ticket" comment) must be
-# excluded there — otherwise it gets mistaken for the file/summary pass's own
-# completion marker and short-circuits correctness review.
-_PR_LEVEL_PASS_MARKERS = (
-    INLINE_REVIEW_MARKER,
-    DESIGN_REVIEW_MARKER,
-    TRACEABILITY_REVIEW_MARKER,
-    REGRET_REVIEW_MARKER,
-    CONVENTIONS_REVIEW_MARKER,
-)
 
 # requirement-traceability-requirements.md §7.2/§11.2: the early-comment window is a
 # hardcoded constant this iteration, not a harness.toml field.
@@ -630,111 +629,6 @@ async def host_current_user(host: CodeHost) -> str:
         return ""
 
 
-# -- Unsupported-capability policy (docs/pr_review/configuration.md, "Unsupported-capability policy") ---------------
-
-UnsupportedPolicy = Literal["degrade", "warn", "stop"]
-
-
-class Site(StrEnum):
-    """Where a host call is made: the first half of a policy key. A ``StrEnum``, so a mistyped member is an
-    ``AttributeError`` at import time instead of a silent fall back to ``stop``; the values are the names the
-    documentation table uses."""
-
-    MERGE = "merge"
-    AUTO_APPROVE = "auto_approve"
-    AUTO_APPROVE_VIEWED = "auto_approve_viewed"
-    CI_FIX = "ci_fix"
-    CI_CHECKS_WORKFLOWS = "ci_checks_workflows"
-    REQUIRED_CHECKS = "required_checks"
-    REVIEWER_REQUEST = "reviewer_request"
-    REGRET_REVIEW = "regret_review"
-    TRACEABILITY = "traceability"
-    CURRENT_USER = "current_user"
-    CHANGE_REQUEST_READ = "change_request_read"
-    ADDRESS_COMMENTS_REACTIONS = "address_comments_reactions"
-
-
-_CR_GET = "ChangeRequests.get"
-
-# One table: (site, operation) -> policy. ``Interface.*`` covers every operation of that capability at the site. The
-# same rows are documented in docs/pr_review/configuration.md; tests/pr_review/test_policy.py keeps them in sync.
-# degrade: skip silently. warn: log the capability name and continue. stop: re-raise (the top-level handler exits
-# non-zero). A pair not listed is "stop".
-UNSUPPORTED_CAPABILITY_POLICY: Mapping[tuple[Site, str], UnsupportedPolicy] = MappingProxyType({
-    (Site.MERGE, "ChangeRequests.squash_merge"): "stop",
-    (Site.MERGE, _CR_GET): "stop",
-    (Site.AUTO_APPROVE, "ChangeRequests.approve"): "stop",
-    (Site.AUTO_APPROVE, "ChangeRequests.reviews"): "stop",
-    (Site.AUTO_APPROVE, "ChangeRequests.commits"): "stop",
-    (Site.AUTO_APPROVE_VIEWED, "ChangeRequests.viewed_files"): "degrade",
-    (Site.AUTO_APPROVE_VIEWED, "ChangeRequests.mark_viewed"): "degrade",
-    (Site.CI_FIX, "Checks.*"): "stop",
-    (Site.CI_CHECKS_WORKFLOWS, "Checks.list_workflows"): "degrade",
-    (Site.REQUIRED_CHECKS, "Checks.list_checks"): "stop",
-    (Site.REVIEWER_REQUEST, "ChangeRequests.request_reviewer"): "warn",
-    (Site.REVIEWER_REQUEST, _CR_GET): "warn",
-    (Site.REGRET_REVIEW, "ChangeRequests.find_by_commit"): "stop",
-    (Site.TRACEABILITY, "WorkItems.get"): "stop",
-    (Site.TRACEABILITY, "WorkItems.linked_work_items"): "stop",
-    (Site.CURRENT_USER, "Session.current_user"): "warn",
-    (Site.ADDRESS_COMMENTS_REACTIONS, "Discussion.comment_reactions"): "degrade",
-})
-
-_T = TypeVar("_T")
-
-
-def unsupported_policy(site: Site | str, operation: str) -> UnsupportedPolicy:
-    """The policy for ``operation`` (``Interface.method``) at ``site``: exact row, then ``Interface.*``, else stop."""
-    # A StrEnum member hashes and compares equal to its str value, so a plain-str site finds the same row.
-    table = cast("Mapping[tuple[Site | str, str], UnsupportedPolicy]", UNSUPPORTED_CAPABILITY_POLICY)
-    exact = table.get((site, operation))
-    if exact is not None:
-        return exact
-    return table.get((site, f"{operation.split('.', 1)[0]}.*"), "stop")
-
-
-async def call_with_policy(site: Site | str, operation: str, call: Callable[[], Awaitable[_T]], fallback: _T) -> _T:
-    """Await ``call()`` under the unsupported-capability policy of ``(site, operation)``.
-
-    Only ``UnsupportedCapabilityError`` is handled; any other ``CodeHostError`` propagates. stop re-raises, degrade
-    returns ``fallback`` silently, warn logs the capability name and returns ``fallback``. The log line holds the
-    capability name only, never a token or token command.
-    """
-    try:
-        return await call()
-    except UnsupportedCapabilityError as e:
-        policy = unsupported_policy(site, operation)
-        if policy == "stop":
-            raise
-        if policy == "warn":
-            logger.warning("%s: host capability %s is not supported; continuing without it", site, e.capability)
-        return fallback
-
-
-async def call_or(
-    site: Site | str,
-    operation: str,
-    call: Callable[[], Awaitable[_T]],
-    fallback: _T,
-    *,
-    on_error: Callable[[CodeHostError], None] | None = None,
-) -> _T:
-    """``call_with_policy`` plus the fallback for every other ``CodeHostError``.
-
-    ``UnsupportedCapabilityError`` follows the policy of ``(site, operation)`` (stop re-raises it). Any other
-    ``CodeHostError`` is passed to ``on_error`` (when given, e.g. to log it) and gives ``fallback``. This replaces
-    the ``except UnsupportedCapabilityError: raise`` / ``except CodeHostError`` pair at a call site.
-    """
-    try:
-        return await call_with_policy(site, operation, call, fallback)
-    except UnsupportedCapabilityError:
-        raise
-    except CodeHostError as e:
-        if on_error is not None:
-            on_error(e)
-        return fallback
-
-
 # The plain change-request reads below use ``Site.CHANGE_REQUEST_READ``. It has no policy row, so an unsupported
 # capability stops.
 
@@ -846,13 +740,6 @@ async def preserve_reviewer_request(
 # -- Pass-completion state (marker predicates, has_*/check_*_status, flagged locations) ----------------------
 
 
-def is_review_summary_comment(body: str) -> bool:
-    if any(marker in body for marker in _PR_LEVEL_PASS_MARKERS):
-        return False
-    lower = body.lower()
-    return "review summary" in lower or "dotharness-review" in lower
-
-
 def _is_author(comment: Comment, login: str) -> bool:
     return comment.author is not None and comment.author.login == login
 
@@ -904,10 +791,6 @@ async def check_review_summary_comment_status(
     return None if matches is None else bool(matches)
 
 
-def is_inline_review_comment(body: str) -> bool:
-    return INLINE_REVIEW_MARKER in body
-
-
 async def has_inline_review_comments(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
     return bool(await _matching_inline_comments(host, repo, pr_number, current_user, is_inline_review_comment))
 
@@ -935,10 +818,6 @@ async def check_pr_level_pass_comment_status(
     return None if matches is None else bool(matches)
 
 
-def is_design_review_comment(body: str) -> bool:
-    return DESIGN_REVIEW_MARKER in body
-
-
 async def has_design_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
     """This is the design pass's *only* idempotency signal in review-requested (no
     persisted state there); self-review uses it only as defense-in-depth alongside its
@@ -952,10 +831,6 @@ async def check_design_review_comment_status(
     """Tri-state version of has_design_review_comment: None means the check itself was
     inconclusive (API failure), as opposed to a confirmed absence of the comment."""
     return await check_pr_level_pass_comment_status(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
-
-
-def is_traceability_review_comment(body: str) -> bool:
-    return TRACEABILITY_REVIEW_MARKER in body
 
 
 async def has_traceability_review_comment(
@@ -1537,67 +1412,6 @@ async def get_file_diff(file_path: str, base_branch: str, wdir: str, env: dict, 
     if result.returncode != 0:
         return ""
     return result.stdout.decode("utf-8")
-
-
-# -- Vibe-heal context ---------------------------------------------------------------------------------------
-
-
-def get_vibe_heal_context(subdirs: list[SubDir], working_dir: str, branch: str) -> str:
-    if not subdirs:
-        return ""
-    seen_keys: set[str] = set()
-    parts: list[str] = []
-    for subdir in subdirs:
-        props_path = Path(working_dir) / subdir.path / "sonar-project.properties"
-        project_key = _read_sonar_project_key(props_path)
-        if not project_key or project_key in seen_keys:
-            continue
-        seen_keys.add(project_key)
-        review_path = Path.home() / ".vibe-heal" / "reviews" / project_key / branch / "review.md"
-        cleaned = _read_vibe_heal_review(review_path, project_key)
-        if cleaned:
-            parts.append(cleaned)
-    return "\n\n".join(parts)
-
-
-def _read_vibe_heal_review(review_path: Path, project_key: str) -> str | None:
-    reviews_base = (Path.home() / ".vibe-heal" / "reviews" / project_key).resolve()
-    try:
-        review_path.resolve().relative_to(reviews_base)
-    except ValueError:
-        return None
-    if not review_path.exists():
-        return None
-    try:
-        cleaned = review_path.read_text(encoding="utf-8")
-    except Exception:
-        return None
-    while True:
-        new_cleaned = re.sub(r"<details>.*?</details>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
-        if new_cleaned == cleaned:
-            break
-        cleaned = new_cleaned
-    return re.sub(r"</?details>", "", cleaned, flags=re.IGNORECASE).strip()
-
-
-def _read_sonar_project_key(props_path: Path) -> str | None:
-    if not props_path.exists():
-        return None
-    try:
-        for line in props_path.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("#"):
-                continue
-            if stripped.startswith("sonar.projectKey="):
-                value = stripped.split("=", 1)[1].strip()
-                if not value:
-                    return None
-                if "/" in value or "\\" in value or ".." in value:
-                    return None
-                return value
-    except Exception:  # noqa: S110
-        pass
-    return None
 
 
 # -- Comment cache and review-thread merge -------------------------------------------------------------------

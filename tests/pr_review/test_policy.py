@@ -101,7 +101,7 @@ async def test_each_row_behaves_as_declared(row: tuple[tuple[str, str], str], ca
     host = InMemoryCodeHost(capabilities=frozenset(Capability) - {capability})
     call = _call_for(operation)
     sentinel = object()
-    caplog.set_level(logging.WARNING, logger="dotharness.pr_review.runners.common")
+    caplog.set_level(logging.WARNING, logger="dotharness.pr_review.runners.common.policy")
 
     if policy == "stop":
         with pytest.raises(UnsupportedCapabilityError) as info:
