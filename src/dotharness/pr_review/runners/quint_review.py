@@ -445,3 +445,124 @@ async def write_specs(
             )
         )
     return outcomes
+
+
+# --- consolidate step (FR-5.1, FR-5.2) ---
+
+CONSOLIDATE_PHASE = "quint_consolidate"
+CONSOLIDATE_TEMPLATE = "review-quint-consolidate.md"
+CONSOLIDATED_NAME = "consolidated.qnt"
+
+_ERR_CONSOLIDATE_NO_INPUT = "no specs to consolidate"
+_ERR_CONSOLIDATE_CALL_TIMED_OUT = "consolidate call timed out"
+_ERR_CONSOLIDATE_CALL_FAILED = "consolidate call failed"
+_ERR_CONSOLIDATE_NOT_WRITTEN = "consolidate call wrote no model file"
+_ERR_CONSOLIDATE_REPAIR_FAILED = "consolidated model did not typecheck after repair"
+_ERR_CONSOLIDATE_LOST_NAMES = "consolidated model lost an invariant or witness"
+
+
+@dataclass(frozen=True)
+class ConsolidateOutcome:
+    """Result of the consolidate step. ``model`` is the written ``.qnt`` or None when the call itself failed.
+
+    ``failure`` is a fixed short reason (never backend output or Quint text); the step posts nothing (FR-7.4 is the
+    report child's). ``repair`` is the repair-loop result when it ran.
+    """
+
+    model: Path | None
+    repair: RepairResult | None
+    failure: str | None
+
+    @property
+    def ok(self) -> bool:
+        return self.failure is None
+
+
+def consolidated_path(temp_dir: Path) -> Path:
+    """The fixed consolidated model path, directly inside ``temp_dir`` (OD-2)."""
+    return temp_dir / CONSOLIDATED_NAME
+
+
+def missing_names(model: Path, names: Sequence[str]) -> list[str]:
+    """The ``names`` that do not appear as a whole word in ``model`` (the FR-5.2 check)."""
+    text = model.read_text(encoding="utf-8", errors="replace")
+    return [n for n in names if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(n)}(?![A-Za-z0-9_])", text)]
+
+
+def render_consolidate_prompt(
+    knowledge_dir: Path, specs: Sequence[Path], *, model: Path, clone_dir: str, skills_dir: Path
+) -> str:
+    """The template plus a Task section naming the input specs, the output path and the skills (FR-5.1)."""
+    template = render_prompt((knowledge_dir / CONSOLIDATE_TEMPLATE).read_text(encoding="utf-8"), {})
+    skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
+    inputs = "\n".join(f"- {spec}" for spec in specs)
+    return (
+        f"{template.rstrip()}\n\n## Task\n\n"
+        f"- Input specs, one per changed file (read-only):\n{inputs}\n"
+        f"- Repository checkout (read-only): {clone_dir}\n"
+        f"- Write the merged model to exactly this path: {model}\n"
+        f"- Skills, by absolute path:\n{skills}\n"
+    )
+
+
+def build_consolidate_repair_prompt(model: Path, error_text: str) -> str:
+    """The repair prompt for the consolidate step; the Quint error text goes only to the agent (FR-5)."""
+    return (
+        f"The merged Quint model at {model} does not typecheck. Fix it in place, editing only that file, and change "
+        f"nothing else. Do not ask questions. Keep every `// ASSUMPTION:` comment and every invariant and witness "
+        f"name. The typechecker reported:\n\n{error_text}\n"
+    )
+
+
+async def consolidate_specs(
+    backend_for: BackendFor,
+    *,
+    knowledge_dir: Path,
+    specs: Sequence[Path],
+    pr_context: str,
+    clone_dir: str,
+    skills_dir: Path,
+    temp_dir: Path,
+    typecheck: Typecheck,
+    required_names: Sequence[str] = (),
+    repair_loop: RepairLoop = typecheck_with_repair,
+) -> ConsolidateOutcome:
+    """Merge the per-file ``specs`` into one typechecking model in ``temp_dir`` with one backend call (FR-5.1).
+
+    The backend comes only from ``backend_for("quint_consolidate")`` and runs with ``temp_dir`` as its working
+    directory, told the one path it may write; the clone is only named as a read-only source (NG4, O-5). Then the
+    shared repair loop runs once. Any failure (no input, call failed or timed out, no file written, repair failed or
+    errored, or a name in ``required_names`` missing from the model, FR-5.2) is returned as a fixed-reason outcome;
+    nothing is posted.
+    """
+    if not specs:
+        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_NO_INPUT)
+    model = consolidated_path(temp_dir)
+    backend = backend_for(CONSOLIDATE_PHASE)
+    prompt = render_consolidate_prompt(knowledge_dir, specs, model=model, clone_dir=clone_dir, skills_dir=skills_dir)
+    try:
+        completed = await backend.run(prompt, str(temp_dir), context=pr_context)
+    except subprocess.TimeoutExpired:
+        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_CALL_TIMED_OUT)
+    if completed.returncode != 0:
+        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_CALL_FAILED)
+    if not model.is_file():
+        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_NOT_WRITTEN)
+
+    async def run_agent(repair_prompt: str) -> subprocess.CompletedProcess[bytes]:
+        return await backend.run(repair_prompt, str(temp_dir), context=pr_context)
+
+    try:
+        repair = await repair_loop(
+            model,
+            typecheck=typecheck,
+            build_repair_prompt=lambda error_text: build_consolidate_repair_prompt(model, error_text),
+            run_agent=run_agent,
+        )
+    except RepairError as e:
+        return ConsolidateOutcome(model, None, str(e))
+    if not repair.passed:
+        return ConsolidateOutcome(model, repair, _ERR_CONSOLIDATE_REPAIR_FAILED)
+    if missing_names(model, required_names):
+        return ConsolidateOutcome(model, repair, _ERR_CONSOLIDATE_LOST_NAMES)
+    return ConsolidateOutcome(model, repair, None)

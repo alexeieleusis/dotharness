@@ -430,3 +430,178 @@ async def test_default_repair_loop_runs_real_helper_with_error_text_to_agent_onl
     assert out[0].ok and out[0].repair == qr.RepairResult(True, 1, 2)
     assert len(env.backend.runs) == 2 and "QNT404 bad thing" in env.backend.runs[1][0]
     assert str(out[0].spec) in env.backend.runs[1][0] and "QNT404" not in repr(out)
+
+
+# --- consolidate step ---
+
+
+class ConsolidateBackend:
+    """Fake backend: writes the model named in the prompt, unless told to fail or to write ``content``."""
+
+    def __init__(self, code=0, write=True, exc=None, content="module m { val inv1 = true\n val witA = true }"):
+        self.code, self.write, self.exc, self.content = code, write, exc, content
+        self.runs: list[tuple[str, str, str | None]] = []
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        if self.exc:
+            raise self.exc
+        marker = "Write the merged model to exactly this path: "
+        if self.write and self.code == 0 and marker in instructions:
+            line = next(ln for ln in instructions.splitlines() if marker in ln)
+            Path(line.split(marker)[1]).write_text(self.content)
+        return subprocess.CompletedProcess(["fake"], self.code, b"secret backend output", b"")
+
+
+class ConsolidateEnv:
+    def __init__(self, tmp_path, backend=None, repair_passes=True):
+        self.temp = tmp_path / "tmp"
+        self.temp.mkdir()
+        self.specs = [self.temp / "01_a.qnt", self.temp / "02_b.qnt"]
+        for s in self.specs:
+            s.write_text("module x {}")
+        self.backend = backend or ConsolidateBackend()
+        self.phases: list[str] = []
+        self.repairs: list[Path] = []
+        self.repair_passes = repair_passes
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.backend
+
+    async def repair(self, spec, *, typecheck, build_repair_prompt, run_agent):
+        self.repairs.append(spec)
+        return qr.RepairResult(self.repair_passes, 0, 1)
+
+    async def go(self, specs=None, required_names=()):
+        return await qr.consolidate_specs(
+            self.backend_for,
+            knowledge_dir=KNOWLEDGE,
+            specs=self.specs if specs is None else specs,
+            pr_context="ctx",
+            clone_dir="/clone",
+            skills_dir=Path("/vendor/quint/skills"),
+            temp_dir=self.temp,
+            typecheck=lambda p: TypecheckResult(True),
+            required_names=required_names,
+            repair_loop=self.repair,
+        )
+
+
+def test_consolidate_template_has_required_instructions():
+    text = (KNOWLEDGE / qr.CONSOLIDATE_TEMPLATE).read_text()
+    assert render_prompt(text, {}) == text
+    for word in ("not ask questions", "ASSUMPTION", "exactly its original name", "witness", "invariant"):
+        assert word in text
+    for name in qr.SKILL_NAMES:
+        assert name in text
+
+
+async def test_consolidate_makes_one_call_with_phase_and_writes_in_temp_dir(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    out = await env.go()
+    assert env.phases == ["quint_consolidate"] and len(env.backend.runs) == 1
+    prompt, cwd, context = env.backend.runs[0]
+    assert cwd == str(env.temp) and context == "ctx"
+    assert out.ok and out.model == env.temp / "consolidated.qnt" and out.model.is_file()
+    assert [p.name for p in env.temp.iterdir() if p not in env.specs] == ["consolidated.qnt"]
+    assert str(env.temp / "consolidated.qnt") in prompt and "/clone" in prompt
+    assert all(str(s) in prompt for s in env.specs)
+    assert env.repairs == [out.model] and out.repair == qr.RepairResult(True, 0, 1)
+
+
+async def test_consolidate_no_input_makes_no_call(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    out = await env.go(specs=[])
+    assert not out.ok and out.failure == "no specs to consolidate"
+    assert env.phases == [] and env.backend.runs == []
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"code": 1}, "consolidate call failed"),
+        ({"exc": subprocess.TimeoutExpired("x", 1)}, "consolidate call timed out"),
+        ({"write": False}, "consolidate call wrote no model file"),
+    ],
+)
+async def test_consolidate_call_failures_are_fixed_reasons(tmp_path, kwargs, reason):
+    env = ConsolidateEnv(tmp_path, ConsolidateBackend(**kwargs))
+    out = await env.go()
+    assert out.failure == reason and not out.ok and out.repair is None and env.repairs == []
+    assert "secret" not in repr(out)
+
+
+async def test_consolidate_failed_repair_is_the_failure_result(tmp_path):
+    env = ConsolidateEnv(tmp_path, repair_passes=False)
+    out = await env.go()
+    assert not out.ok and out.failure == "consolidated model did not typecheck after repair"
+    assert out.repair == qr.RepairResult(False, 0, 1)
+
+
+FAILED = "repair call failed"
+
+
+async def test_consolidate_repair_error_is_recorded(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+
+    async def repair(spec, **kw):
+        raise qr.RepairError(FAILED)
+
+    env.repair = repair
+    out = await env.go()
+    assert out.failure == "repair call failed" and out.repair is None
+
+
+async def test_consolidate_runs_real_repair_loop_error_text_to_agent_only(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    seen = []
+
+    def typecheck(p):
+        seen.append(p)
+        return TypecheckResult(len(seen) > 1, "QNT404 bad thing")
+
+    out = await qr.consolidate_specs(
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        specs=env.specs,
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=typecheck,
+    )
+    assert out.ok and out.repair == qr.RepairResult(True, 1, 2)
+    assert len(env.backend.runs) == 2 and "QNT404 bad thing" in env.backend.runs[1][0]
+    assert str(out.model) in env.backend.runs[1][0] and "QNT404" not in repr(out)
+
+
+async def test_consolidate_fails_after_three_rounds_with_real_loop(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    out = await qr.consolidate_specs(
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        specs=env.specs,
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=lambda p: TypecheckResult(False, "QNT404 bad"),
+    )
+    assert not out.ok and out.repair == qr.RepairResult(False, 3, 4)
+    assert len(env.backend.runs) == 1 + 3
+
+
+async def test_consolidate_keeps_required_names(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    ok = await env.go(required_names=["inv1", "witA"])
+    assert ok.ok
+    lost = await env.go(required_names=["inv1", "witA", "inv2"])
+    assert lost.failure == "consolidated model lost an invariant or witness"
+    assert "inv2" not in repr(lost)
+
+
+def test_missing_names_matches_whole_words(tmp_path):
+    model = tmp_path / "m.qnt"
+    model.write_text("val inv10 = true\nval witA = true")
+    assert qr.missing_names(model, ["inv1", "witA", "inv10"]) == ["inv1"]
