@@ -71,7 +71,7 @@ If Step 0 classified this comment as **reply-only**, skip straight to Step 4 —
 
 If no code change is needed, skip Step 3 and reply directly in Step 4 with your explanation. No change is needed when the comment turns out to be already fixed, or when you disagree after investigating.
 
-**Never describe a reply as "Done", "Fixed", or as having made a change. Do that only if you actually edited the file(s) and completed Step 3 with a real commit.** If you only worked out what the fix should be but didn't apply and commit it, that is not done. Either go back and actually make the edit and commit it, or write a reply that accurately says what you found without claiming it's applied.
+**Describe a reply as "Done", "Fixed", or as having made a change only if you actually edited the file(s) and completed Step 3 with a real commit.** If you only worked out what the fix should be but didn't apply and commit it, that is not done. Either go back and actually make the edit and commit it, or write a reply that accurately says what you found without claiming it's applied.
 
 ---
 
