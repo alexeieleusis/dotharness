@@ -639,3 +639,10 @@ Fixture patch targets that may be edited, each edit citing a D-ID: `dotharness.p
 - D-13 (reserved for F-DUP-3, F-DUP-4, F-DUP-5, Phase 09): the data-directory and lock move re-points the three patch targets
   above. Status: no fixture edited yet at this checkpoint. Phase 09 fills in the exact edited fixtures under this ID. A
   fixture edit for any other reason takes D-14 onward.
+- D-23 (plain-English editing pass, asd-ste100): regenerates every frozen fixture under `tests/data/prompt_baseline/` and
+  `tests/data/prompt_baseline_no_disclaimer/`, updates the SHA-256 pins in `tests/test_package_data.py`, and updates the
+  pinned-string expectations in `tests/code_host/test_prompt_rendering.py`, `tests/pr_review/runners/test_ci_fix.py`,
+  `tests/pr_review/runners/test_focused_review.py`, `tests/sisyphus/test_build_prework_scope.py` and
+  `tests/sisyphus/test_orchestrator.py`. Reason: the pass changes the wording of docs, knowledge templates and prompt
+  strings, so the baselines and pins must follow. No golden test is edited (G4). No code, control flow, identifier or
+  template placeholder changes.
