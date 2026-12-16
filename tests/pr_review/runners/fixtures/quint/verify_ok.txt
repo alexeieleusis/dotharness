@@ -1,0 +1,17 @@
+# Usage statistics is OFF. We care about your privacy.
+# If you want to help our project, consider enabling statistics with config --enable-stats=true.
+
+Output directory: /private/tmp/qrec/_apalache-out/server/2026-12-16T11-33-02_15077384352544544377
+# APALACHE version: 0.62.4 | build: 7954daf                       I@11:33:02.991
+Starting checker server on port 8822...                           I@11:33:02.993
+The Apalache server is running on port 8822. Press Ctrl-C to stop.
+PASS #0: SanyParser                                               I@11:33:04.954
+[... 77 lines of Apalache progress log elided ...]
+Step 8: picking a transition out of 1 transition(s)               I@11:33:05.767
+State 9: Checking 1 state invariants                              I@11:33:05.768
+State 9: state invariant 0 holds.                                 I@11:33:05.768
+Step 9: picking a transition out of 1 transition(s)               I@11:33:05.768
+The outcome is: NoError                                           I@11:33:05.770
+[ok] No violation found (3155ms).
+You may increase --max-steps.
+Use --verbosity to produce more (or less) output.

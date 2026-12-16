@@ -1,1 +1,15 @@
-[violation] Found an issue (12ms).
+An example execution:
+
+[State 0] { n: 0 }
+
+[State 1] { n: 1 }
+
+[State 2] { n: 2 }
+
+[State 3] { n: 3 }
+
+[violation] Found an issue (10ms at 1600 traces/second).
+  ❌ big
+Use --verbosity=3 to show executions.
+Use --seed=0x589cb0aa67817c32 --backend=rust to reproduce.
+error: Invariant violated

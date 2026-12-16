@@ -12,6 +12,12 @@ from dotharness.pr_review.runners import quint_analysis as qa
 FIX = Path(__file__).parent / "fixtures" / "quint"
 VIOLATION = (FIX / "run_violation.txt").read_text()
 TC_ERROR = (FIX / "typecheck_error.txt").read_text()
+RUN_OK = (FIX / "run_ok.txt").read_text()
+OBSERVED = (FIX / "observation_reached.txt").read_text()
+NOT_OBSERVED = (FIX / "observation_not_reached.txt").read_text()
+VERIFY_OK = (FIX / "verify_ok.txt").read_text()
+VERIFY_VIOLATION = (FIX / "verify_violation.txt").read_text()
+VERIFY_NO_JAVA = (FIX / "verify_no_java.txt").read_text()
 
 
 def make_run(script):
@@ -22,19 +28,19 @@ def make_run(script):
         rc, out = script(argv)
         return subprocess.CompletedProcess(argv, rc, stdout=out, stderr="")
 
-    run.calls = calls
+    run.calls = calls  # ty: ignore[missing-attribute]
     return run
 
 
 def ok_script(argv):
-    return 0, "ok"
+    return 0, RUN_OK
 
 
 def test_typecheck_pass_and_fail(tmp_path):
     spec = tmp_path / "s.qnt"
     assert qa.typecheck(spec, QuintConfig(), run=make_run(ok_script)).passed
     res = qa.typecheck(spec, QuintConfig(), run=make_run(lambda a: (1, TC_ERROR)))
-    assert not res.passed and "QNT000" in res.error_text
+    assert not res.passed and "QNT404" in res.error_text
 
 
 def test_typecheck_failure_stops_analysis(tmp_path):
@@ -57,13 +63,75 @@ def test_invariant_trace_only_if_violated(tmp_path):
 
 def test_witnesses_and_no_max_steps(tmp_path):
     def script(argv):
-        return (1, VIOLATION) if "--observation=hit" in argv else (0, "ok")
+        if "typecheck" in argv:
+            return 0, ""
+        return (0, OBSERVED) if "--observation=hit" in argv else (1, NOT_OBSERVED)
 
     run = make_run(script)
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), witnesses=["hit", "miss"], run=run)
     assert [(w.observation, w.reached) for w in res.witnesses] == [("hit", True), ("miss", False)]
     for argv, _ in run.calls[1:]:
         assert not any(a.startswith("--max-steps") for a in argv)
+
+
+def test_witness_distinct_from_violation_and_errors():
+    assert qa.witness_reached(0, OBSERVED) and not qa.parse_violation(0, OBSERVED)
+    assert not qa.witness_reached(1, NOT_OBSERVED) and qa.witness_not_reached(1, NOT_OBSERVED)
+    assert not qa.witness_reached(1, VIOLATION) and not qa.parse_violation(1, NOT_OBSERVED)
+
+
+def test_witness_error_flagged_when_neither_signal(tmp_path):
+    res = qa.analyse(
+        tmp_path / "s.qnt",
+        QuintConfig(verify=False),
+        witnesses=["w"],
+        run=make_run(lambda a: (0, "ok") if "typecheck" in a else (1, "error: crashed")),
+    )
+    (w,) = res.witnesses
+    assert not w.reached and w.error
+    res = qa.analyse(
+        tmp_path / "s.qnt",
+        QuintConfig(verify=False),
+        witnesses=["w"],
+        run=make_run(lambda a: (0, "") if "typecheck" in a else (1, NOT_OBSERVED)),
+    )
+    assert not res.witnesses[0].reached and not res.witnesses[0].error
+
+
+def test_parse_violation_real_output():
+    assert qa.parse_violation(1, VIOLATION) and qa.parse_violation(1, VERIFY_VIOLATION)
+    assert not qa.parse_violation(0, RUN_OK) and not qa.parse_violation(0, VERIFY_OK)
+
+
+def test_verify_violation_records_trace(tmp_path):
+    def script(argv):
+        if "typecheck" in argv:
+            return 0, ""
+        if "verify" in argv:
+            return 1, VERIFY_VIOLATION
+        return 0, RUN_OK
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], run=make_run(script))
+    assert res.verify == qa.VERIFY_VIOLATION and res.verify_trace == VERIFY_VIOLATION and res.verify_completed
+
+
+def test_verify_java_failure_is_error_not_violation(tmp_path):
+    def script(argv):
+        return (1, VERIFY_NO_JAVA) if "verify" in argv else (0, RUN_OK)
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], run=make_run(script))
+    assert res.verify == qa.VERIFY_ERROR and res.verify_trace is None and not res.verify_completed
+
+
+def test_invariant_held_real_output(tmp_path):
+    res = qa.analyse(
+        tmp_path / "s.qnt",
+        QuintConfig(verify=False),
+        invariants=["small"],
+        run=make_run(lambda a: (0, "") if "typecheck" in a else (0, RUN_OK)),
+    )
+    (inv,) = res.invariants
+    assert not inv.violated and not inv.error and inv.trace is None
 
 
 def test_max_samples_flag_single_place(tmp_path):
@@ -85,7 +153,7 @@ def test_verify_disabled(tmp_path):
 
 
 def test_verify_ok_and_bounded(tmp_path):
-    run = make_run(ok_script)
+    run = make_run(lambda a: (0, VERIFY_OK if "verify" in a else RUN_OK))
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify_max_steps=9), invariants=["i"], run=run)
     assert res.verify == qa.VERIFY_OK and res.verify_completed
     assert f"{qa.VERIFY_MAX_STEPS_FLAG}=9" in run.calls[-1][0]
@@ -95,7 +163,7 @@ def test_verify_timeout_keeps_earlier_results(tmp_path):
     def run(argv, **kw):
         if "verify" in argv:
             raise subprocess.TimeoutExpired(argv, 1)
-        return subprocess.CompletedProcess(argv, 0, stdout="ok", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout=RUN_OK, stderr="")
 
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], run=run)
     assert res.verify == qa.VERIFY_DID_NOT_FINISH and res.timed_out

@@ -35,12 +35,18 @@ VERIFY_ERROR = "error"
 
 OUTCOMES = ("reported", "not modelled", "failed", "skipped-unavailable", "unfinished")
 
-# --- O-2: the CLI flag mapping is unverified; every flag lives here only. ---
+# --- O-2 (settled against Quint 0.35.0 / Apalache 0.62.4): CLI flags and output
+# markers live here only. All flags take the ``--flag=value`` form. ---
 MAX_SAMPLES_FLAG = "--max-samples"
-INVARIANT_FLAG = "--invariant"
+INVARIANT_FLAG = "--invariant"  # `run`: one name/expression; `verify`: comma-separated names
 OBSERVATION_FLAG = "--observation"
-VERIFY_MAX_STEPS_FLAG = "--max-steps"
+VERIFY_MAX_STEPS_FLAG = "--max-steps"  # `verify` only; never passed to `run` (FR-6.3)
+# `quint run` and `quint verify` print this on a violated invariant (exit code 1).
 VIOLATION_MARKER = "[violation]"
+# `quint run --observation`: reached -> "[observed]" (exit 0, run stops at the
+# first trace that reaches it); not reached -> "[not observed]" (exit 1).
+OBSERVED_MARKER = "[observed]"
+NOT_OBSERVED_MARKER = "[not observed]"
 
 
 def build_typecheck_argv(quint: str, spec: Path) -> list[str]:
@@ -67,7 +73,12 @@ def parse_violation(returncode: int, output: str) -> bool:
 
 def witness_reached(returncode: int, output: str) -> bool:
     """Whether a witness run reached its observation (single place for O-2)."""
-    return parse_violation(returncode, output)
+    return returncode == 0 and OBSERVED_MARKER in output
+
+
+def witness_not_reached(returncode: int, output: str) -> bool:
+    """A clean "not reached" verdict, distinct from a crash/usage error."""
+    return returncode != 0 and NOT_OBSERVED_MARKER in output
 
 
 # --- results ---
@@ -229,9 +240,7 @@ def analyse(
             return result
         reached = witness_reached(res.returncode, res.output)
         result.witnesses.append(
-            WitnessOutcome(
-                obs, reached, error=res.returncode != 0 and not reached and VIOLATION_MARKER not in res.output
-            )
+            WitnessOutcome(obs, reached, error=not reached and not witness_not_reached(res.returncode, res.output))
         )
 
     if cfg.verify:
