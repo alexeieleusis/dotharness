@@ -98,7 +98,10 @@ def merge_world(shared_data_dir: tuple[Path, str, int], tmp_path: Path) -> Itera
     host._viewed[(REPO, number)] = {"a.py": True, "b.py": True}
     with (
         patch("dotharness.pr_review.runners.merge.acquire_lock"),
-        patch("dotharness.pr_review.runners.common.create_code_host", side_effect=lambda _selection: host.code_host()),
+        patch(
+            "dotharness.pr_review.runners.common.host_scaffold.create_code_host",
+            side_effect=lambda _selection: host.code_host(),
+        ),
     ):
         yield MergeWorld(host, cfg, number, HEAD_SHA)
 

@@ -178,7 +178,9 @@ async def test_runner_logs_its_phase_at_start(tmp_path, caplog):
 
 
 def _unexpected_open_host():
-    return patch("dotharness.pr_review.runners.common.open_host", side_effect=AssertionError("ran past pre-flight"))
+    return patch(
+        "dotharness.pr_review.runners.common.host_scaffold.open_host", side_effect=AssertionError("ran past pre-flight")
+    )
 
 
 _RUNNERS = [

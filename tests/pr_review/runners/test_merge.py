@@ -87,7 +87,10 @@ def _env(tmp_path, host):
     with (
         patch.object(Path, "home", return_value=tmp_path / "xdg"),
         patch(P + "acquire_lock"),
-        patch("dotharness.pr_review.runners.common.create_code_host", side_effect=lambda _selection: host.code_host()),
+        patch(
+            "dotharness.pr_review.runners.common.host_scaffold.create_code_host",
+            side_effect=lambda _selection: host.code_host(),
+        ),
     ):
         yield
 
@@ -204,7 +207,7 @@ async def test_size_read_failure_skips(tmp_path, host, caplog):
     facet = _fail_get_on(host, 2, CodeHostError("boom"))  # the first get is the state read
     with (
         patch(
-            "dotharness.pr_review.runners.common.create_code_host",
+            "dotharness.pr_review.runners.common.host_scaffold.create_code_host",
             side_effect=lambda _s: replace(host.code_host(), change_requests=facet),
         ),
         caplog.at_level(logging.INFO),

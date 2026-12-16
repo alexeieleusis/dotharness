@@ -448,7 +448,7 @@ def _local_config(working_dir, *, provided=True):
 
 
 async def test_local_identity_check_is_none_and_builds_no_host_when_name_not_provided(tmp_path):
-    with patch(f"{COMMON}.create_code_host") as create, patch(f"{COMMON}.host_selection"):
+    with patch(f"{COMMON}.host_scaffold.create_code_host") as create, patch(f"{COMMON}.host_scaffold.host_selection"):
         assert await local_identity_check(_local_config(tmp_path, provided=False)) is None
     create.assert_not_called()
 
@@ -456,7 +456,10 @@ async def test_local_identity_check_is_none_and_builds_no_host_when_name_not_pro
 async def test_local_identity_check_uses_the_host_matcher(tmp_path):
     clone = _clone_with_origin(tmp_path / "c", _AZURE_ORIGIN)
     other = _clone_with_origin(tmp_path / "o", "https://example.invalid/team/proj/_git/other")
-    with patch(f"{COMMON}.create_code_host", return_value=_non_github_host()), patch(f"{COMMON}.host_selection"):
+    with (
+        patch(f"{COMMON}.host_scaffold.create_code_host", return_value=_non_github_host()),
+        patch(f"{COMMON}.host_scaffold.host_selection"),
+    ):
         check = await local_identity_check(_local_config(clone))
     assert check is not None
     await check(clone)
@@ -469,11 +472,11 @@ async def test_local_identity_check_configuration_error_exits_1(tmp_path, capsys
     host = MagicMock()
     host.repository.resolve = AsyncMock(side_effect=ConfigurationError("bad setting") if where == "resolve" else None)
     create = (
-        patch(f"{COMMON}.create_code_host", side_effect=ConfigurationError("bad setting"))
+        patch(f"{COMMON}.host_scaffold.create_code_host", side_effect=ConfigurationError("bad setting"))
         if where == "create"
-        else patch(f"{COMMON}.create_code_host", return_value=host)
+        else patch(f"{COMMON}.host_scaffold.create_code_host", return_value=host)
     )
-    with create, patch(f"{COMMON}.host_selection"), pytest.raises(SystemExit) as exc:
+    with create, patch(f"{COMMON}.host_scaffold.host_selection"), pytest.raises(SystemExit) as exc:
         await local_identity_check(_local_config(tmp_path))
     assert exc.value.code == 1
     assert "bad setting" in capsys.readouterr().err

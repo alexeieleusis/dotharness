@@ -175,7 +175,7 @@ def _mocks(  # noqa: C901
     with (
         patch("dotharness.pr_review.state.XDG_DATA", tmp_path / "xdg"),
         patch(P + "acquire_lock", return_value=contextlib.nullcontext()),
-        patch("dotharness.pr_review.runners.common.create_code_host", return_value=code_host),
+        patch("dotharness.pr_review.runners.common.host_scaffold.create_code_host", return_value=code_host),
         patch(
             P + "find_step_command",
             return_value=_Step("Run checks", "make check", "src/dotharness/pr_review/runners/pr-review"),

@@ -87,7 +87,9 @@ async def test_agent_env_credential_failure_propagates(tmp_path, fake):
 
 
 async def test_open_host_builds_once_in_order(tmp_path, fake):
-    with patch("dotharness.pr_review.runners.common.create_code_host", return_value=fake.code_host()) as factory:
+    with patch(
+        "dotharness.pr_review.runners.common.host_scaffold.create_code_host", return_value=fake.code_host()
+    ) as factory:
         scaffold = await open_host(_config(tmp_path))
     factory.assert_called_once()
     assert scaffold.repo == RepositoryRef("acme/frontend")
@@ -100,7 +102,10 @@ async def test_open_host_builds_once_in_order(tmp_path, fake):
 
 async def test_open_host_factory_configuration_error_exits_with_message(tmp_path, capsys):
     with (
-        patch("dotharness.pr_review.runners.common.create_code_host", side_effect=ConfigurationError("bad host")),
+        patch(
+            "dotharness.pr_review.runners.common.host_scaffold.create_code_host",
+            side_effect=ConfigurationError("bad host"),
+        ),
         pytest.raises(SystemExit) as exc,
     ):
         await open_host(_config(tmp_path))
@@ -111,7 +116,7 @@ async def test_open_host_factory_configuration_error_exits_with_message(tmp_path
 async def test_open_host_resolve_error_exits_with_message(tmp_path, fake, capsys):
     fake.fail_next("Repository.resolve", ConfigurationError("bad identity"))
     with (
-        patch("dotharness.pr_review.runners.common.create_code_host", return_value=fake.code_host()),
+        patch("dotharness.pr_review.runners.common.host_scaffold.create_code_host", return_value=fake.code_host()),
         pytest.raises(SystemExit) as exc,
     ):
         await open_host(_config(tmp_path))
@@ -122,7 +127,7 @@ async def test_open_host_resolve_error_exits_with_message(tmp_path, fake, capsys
 async def test_open_host_credential_failure_propagates(tmp_path, fake):
     fake.fail_next("Session.agent_environment", AuthenticationError("expired"))
     with (
-        patch("dotharness.pr_review.runners.common.create_code_host", return_value=fake.code_host()),
+        patch("dotharness.pr_review.runners.common.host_scaffold.create_code_host", return_value=fake.code_host()),
         pytest.raises(AuthenticationError),
     ):
         await open_host(_config(tmp_path))

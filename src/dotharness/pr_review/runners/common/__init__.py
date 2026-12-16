@@ -1,11 +1,7 @@
 import logging
-import os
 import subprocess
-import sys
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from pathlib import Path
 
 from dotharness.code_host import (
     ChangeRequest,
@@ -13,15 +9,11 @@ from dotharness.code_host import (
     CodeHost,
     CodeHostError,
     Comment,
-    ConfigurationError,
-    HostSelection,
     RepositoryRef,
     ReviewThread,
     UnsupportedCapabilityError,
-    create_code_host,
 )
 from dotharness.pr_review.backend import Backend
-from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.runners.common.comment_cache import (
     PR_COMMENTS_SCRIPT_PATH,
     TIMEOUT_FETCH_COMMENTS,
@@ -52,6 +44,20 @@ from dotharness.pr_review.runners.common.git_ops import (
     git_is_dirty,
     git_restore,
     reraise_git_failure_if_clean,
+)
+from dotharness.pr_review.runners.common.host_scaffold import (
+    HostScaffold,
+    agent_env,
+    backend_env,
+    build_agent_base_env,
+    host_current_user,
+    host_prompt_variables,
+    host_selection,
+    host_token,
+    is_change_request_open,
+    local_identity_check,
+    open_host,
+    repo_identity_check,
 )
 from dotharness.pr_review.runners.common.markers import (
     _PR_LEVEL_PASS_MARKERS,
@@ -105,7 +111,6 @@ from dotharness.pr_review.runners.review_sections import (
     is_test_file_path,
     parse_test_layer_reply,
 )
-from dotharness.repo_guard import IdentityCheck, assert_repo_identity
 from dotharness.subprocess_runner import run  # noqa: F401  (patch seam: ``common.run``)
 
 # Names re-exported from the modules this one was split into; callers and tests still import them from here.
@@ -127,6 +132,7 @@ __all__ = [
     "_PR_LEVEL_PASS_MARKERS",
     "_T",
     "FatalGitError",
+    "HostScaffold",
     "IdentifiedGitFailure",
     "LinkedTicket",
     "Site",
@@ -139,6 +145,9 @@ __all__ = [
     "_read_sonar_project_key",
     "_read_vibe_heal_review",
     "_rebase_in_progress",
+    "agent_env",
+    "backend_env",
+    "build_agent_base_env",
     "build_conventions_review_prompt",
     "build_design_review_prompt",
     "build_early_comment_context",
@@ -167,17 +176,25 @@ __all__ = [
     "git_is_dirty",
     "git_restore",
     "has_test_and_non_test_files",
+    "host_current_user",
+    "host_prompt_variables",
+    "host_selection",
+    "host_token",
     "is_ancestor",
+    "is_change_request_open",
     "is_design_review_comment",
     "is_inline_review_comment",
     "is_review_summary_comment",
     "is_test_file_path",
     "is_traceability_review_comment",
+    "local_identity_check",
     "log_called_process_output",
     "merge_thread_state",
+    "open_host",
     "parse_test_layer_reply",
     "post_no_linked_ticket_comment",
     "record_git_failure",
+    "repo_identity_check",
     "reraise_git_failure_if_clean",
     "resolve_env_file",
     "resolve_linked_tickets",
@@ -187,153 +204,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-# -- Repository identity check -------------------------------------------------------------------------------
-
-
-def repo_identity_check(config: HarnessConfig, host: CodeHost, repo: RepositoryRef) -> IdentityCheck:
-    """The check that a backend's working directory is the clone of ``config.repo.name`` (R-GUARD-2).
-
-    The decision "does this origin URL name ``repo``" is the active host's (``Repository.origin_matches``).
-    """
-
-    async def matcher(origin_url: str) -> bool:
-        return await host.repository.origin_matches(repo, origin_url)
-
-    async def check(working_dir: str | Path) -> None:
-        await assert_repo_identity(working_dir, matcher, config.repo.name)
-
-    return check
-
-
-# -- Host scaffold, environment and identity -----------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class HostScaffold:
-    """What every ``_run_locked`` builds once: the host, the resolved repository and the child-process environment."""
-
-    host: CodeHost
-    repo: RepositoryRef
-    env: dict[str, str]
-
-
-def host_selection(config: HarnessConfig) -> HostSelection:
-    """The ``HostSelection`` for ``config``: host name, options and ``host_token_cmd`` (``None`` when unset; the host
-    then applies its own default)."""
-    return HostSelection(
-        setting="host",
-        name=config.harness.host,
-        options=config.harness.host_options,
-        token_cmd=config.harness.host_token_cmd,
-        working_directory=config.repo.working_dir if config.repo.working_dir.is_dir() else None,
-        disclaimer=config.harness.disclaimer,
-    )
-
-
-def build_agent_base_env(path_prepend: list[str], env_vars: dict[str, str]) -> dict[str, str]:
-    """``os.environ`` with ``path_prepend`` ahead of ``PATH`` and ``[harness] env`` applied; no credential yet.
-
-    Pass the result to ``Session.agent_environment``, which adds the credential variables (and lets them win).
-    """
-    base = os.environ.copy()
-    if path_prepend:
-        base["PATH"] = ":".join(path_prepend) + ":" + base.get("PATH", "")
-    base.update(env_vars)
-    return base
-
-
-async def agent_env(host: CodeHost, config: HarnessConfig) -> dict[str, str]:
-    """Child-process environment for git and agents: base environment plus the host's credential variables.
-
-    Raises ``TokenCommandError``, ``AuthenticationError`` or ``CodeHostTimeoutError`` when the credential cannot be
-    resolved; a runner lets them stop the command (nonzero exit, as the old ``RuntimeError`` did).
-    """
-    base = build_agent_base_env(config.harness.path_prepend, config.harness.env)
-    return dict(await host.session.agent_environment(base))
-
-
-async def backend_env(config: HarnessConfig, host: CodeHost, env: Mapping[str, str]) -> dict[str, str]:
-    """``[harness] env`` plus the host's credential variables from the scaffold env, each only when non-empty.
-
-    The names come from ``Session.agent_environment_names``. An absent or empty scaffold value must not overwrite a
-    variable the user configured in ``[harness.env]``.
-    """
-    merged = dict(config.harness.env)
-    for name in await host.session.agent_environment_names():
-        if value := env.get(name):
-            merged[name] = value
-    return merged
-
-
-async def open_host(config: HarnessConfig) -> HostScaffold:
-    """Steps (1) to (4) of the runner scaffold, once per command: selection, host, repository, environment.
-
-    A ``ConfigurationError`` from the factory or from ``Repository.resolve`` prints its message to stderr and exits
-    with code 1 (the startup message). Credential failures propagate (see ``agent_env``).
-    """
-    try:
-        host = create_code_host(host_selection(config))
-        repo = await host.repository.resolve(config.repo.name)
-    except ConfigurationError as e:
-        sys.stderr.write(f"{e}\n")
-        sys.exit(1)
-    return HostScaffold(host=host, repo=repo, env=await agent_env(host, config))
-
-
-async def local_identity_check(config: HarnessConfig) -> IdentityCheck | None:
-    """The identity check for a flow that has no open host (local review); None unless the repository name was given.
-
-    Creates the host and resolves the repository like ``open_host`` (a ``ConfigurationError`` prints its message to
-    stderr and exits with code 1; credential failures propagate), then builds the host-aware check.
-    """
-    if not config.repo.name_provided:
-        return None
-    try:
-        host = create_code_host(host_selection(config))
-        repo = await host.repository.resolve(config.repo.name)
-    except ConfigurationError as e:
-        sys.stderr.write(f"{e}\n")
-        sys.exit(1)
-    return repo_identity_check(config, host, repo)
-
-
-async def host_prompt_variables(config: HarnessConfig) -> Mapping[str, str]:
-    """The prompt variables of the selected host, for a flow that has no open host (it runs no host command)."""
-    try:
-        host = create_code_host(host_selection(config))
-    except ConfigurationError as e:
-        sys.stderr.write(f"{e}\n")
-        sys.exit(1)
-    return await host.discussion.prompt_variables()
-
-
-async def host_token(host: CodeHost) -> str:
-    """The host credential's token. Raises ``TokenCommandError``, ``AuthenticationError``, ``CodeHostTimeoutError``.
-
-    The 30 s limit lives in the host's declaration. Callers must not log the result.
-    """
-    return (await host.session.credential()).token
-
-
-async def is_change_request_open(host: CodeHost, repo: RepositoryRef, number: int) -> bool:
-    """True when change request ``number`` is open right now. Fails closed: any ``CodeHostError`` gives False."""
-    try:
-        return await host.change_requests.state(repo, number) is ChangeRequestState.OPEN
-    except CodeHostError:
-        return False
-
-
-async def host_current_user(host: CodeHost) -> str:
-    """Login of the acting user. Fails open: any ``CodeHostError`` (including ``AuthenticationError``) is logged
-    and gives ``""``. The log line is where a revoked token shows; it carries the error's text, which never holds
-    the token or the token command."""
-    try:
-        return await host.session.current_user()
-    except CodeHostError as e:
-        logger.error("get_current_user: the host could not resolve a login: %s", e)  # noqa: TRY400
-        return ""
-
 
 # The plain change-request reads below use ``Site.CHANGE_REQUEST_READ``. It has no policy row, so an unsupported
 # capability stops.
