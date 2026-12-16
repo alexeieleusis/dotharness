@@ -147,6 +147,13 @@ def test_verify_skipped_no_java_still_runs(tmp_path):
     assert not any("verify" in c[0] for c in run.calls)
 
 
+def test_verify_skipped_when_no_invariants(tmp_path):
+    run = make_run(ok_script)
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=True), invariants=[], java_available=True, run=run)
+    assert res.verify == qa.VERIFY_SKIPPED_NO_INVARIANTS and not res.verify_completed
+    assert not any("verify" in c[0] for c in run.calls)
+
+
 def test_verify_disabled(tmp_path):
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), invariants=["i"], run=make_run(ok_script))
     assert res.verify is None

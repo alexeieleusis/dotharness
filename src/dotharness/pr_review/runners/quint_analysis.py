@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 TEMP_DIR_PREFIX = "harness-pr-quint-"
 
 VERIFY_SKIPPED_NO_JAVA = "skipped: no Java"
+VERIFY_SKIPPED_NO_INVARIANTS = "skipped: no invariants"
 VERIFY_DID_NOT_FINISH = "did not finish"
 VERIFY_OK = "ok"
 VERIFY_VIOLATION = "violation"
@@ -229,7 +230,9 @@ def analyse(
         return result
 
     if cfg.verify:
-        if not java_available:
+        if not invariants:
+            result.verify = VERIFY_SKIPPED_NO_INVARIANTS  # nothing to check: never claim a vacuous "ok"
+        elif not java_available:
             result.verify = VERIFY_SKIPPED_NO_JAVA
         else:
             result.verify = _verify(quint, spec, invariants, cfg, timed, result)
