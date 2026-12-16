@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import contextlib
 import re
-from collections.abc import Mapping
+import shutil
+import subprocess
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -27,6 +30,10 @@ valid_phases: tuple[str, ...] = (
     "address_comments",
     "ci_fix",
     "local_review",
+    "quint_triage",
+    "quint_spec",
+    "quint_consolidate",
+    "quint_report",
 )
 _DEFAULT_BACKEND = "opencode"
 
@@ -95,6 +102,20 @@ class RegretReviewConfig:
     max_diff_lines: int = 50
     authors: str | list[str] = "*"
     regret_review_timeout: int = 300
+
+
+@dataclass
+class QuintConfig:
+    enabled: bool = False
+    paths: list[str] = field(default_factory=list)
+    max_files: int = 50
+    quint_path: str | None = None
+    max_samples: int = 50
+    verify: bool = True
+    verify_max_steps: int = 15
+    keep: bool = False
+    budget_minutes: int = 80
+    step_timeout_minutes: int = 20
 
 
 @dataclass
@@ -180,6 +201,7 @@ class HarnessConfig:
     focused_review: FocusedReviewConfig = field(default_factory=FocusedReviewConfig)
     address_comments: AddressCommentsConfig = field(default_factory=AddressCommentsConfig)
     regret_review: RegretReviewConfig = field(default_factory=RegretReviewConfig)
+    quint: QuintConfig = field(default_factory=QuintConfig)
     test_layer_review: LayerReviewConfig = field(default_factory=LayerReviewConfig)
     convention_docs: ConventionDocsConfig = field(default_factory=ConventionDocsConfig)
     local_review: LocalReviewConfig = field(default_factory=LocalReviewConfig)
@@ -526,6 +548,26 @@ def _parse_regret_review(rr: dict) -> RegretReviewConfig:
     )
 
 
+def _parse_quint(section: Any) -> QuintConfig:
+    if not isinstance(section, dict):
+        raise ConfigError(f"[quint] must be a table, got {type(section).__name__}")  # noqa: TRY003
+    values = _parse_strict_section(
+        "quint",
+        section,
+        bool_keys=("enabled", "verify", "keep"),
+        int_keys=("max_files", "max_samples", "verify_max_steps", "budget_minutes", "step_timeout_minutes"),
+        defaults=QuintConfig(),
+        extra_keys=("paths", "quint_path"),
+    )
+    paths = section.get("paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise ConfigError(f"quint.paths must be a list of strings, got {paths!r}")  # noqa: TRY003
+    quint_path = section.get("quint_path")
+    if quint_path is not None and not isinstance(quint_path, str):
+        raise ConfigError(f"quint.quint_path must be a string, got {quint_path!r}")  # noqa: TRY003
+    return QuintConfig(paths=list(paths), quint_path=quint_path, **values)
+
+
 def _parse_local_review(lr: dict) -> LocalReviewConfig:
     return LocalReviewConfig(
         base=lr.get("base") or None,
@@ -545,6 +587,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
     focused_review = _parse_focused_review(data.get("focused_review", {}))
     address_comments = _parse_address_comments(data.get("address_comments", {}))
     regret_review = _parse_regret_review(data.get("regret_review", {}))
+    quint = _parse_quint(data.get("quint", {}))
     test_layer_review = _parse_test_layer_review(data.get("test_layer_review", {}))
     convention_docs = _parse_convention_docs(data.get("convention_docs", {}))
     auto_approve = _parse_auto_approve(data.get("auto_approve", {}))
@@ -559,6 +602,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         focused_review=focused_review,
         address_comments=address_comments,
         regret_review=regret_review,
+        quint=quint,
         test_layer_review=test_layer_review,
         convention_docs=convention_docs,
         local_review=local_review,
@@ -567,4 +611,92 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         merge=merge,
         vibe_types_repo=_parse_vibe_types_repo(data),
         target_language=_parse_target_language(data),
+    )
+
+
+# --- Quint availability (#325) ------------------------------------------------------------------------------------
+
+QUINT_MIN_VERSION: tuple[int, int, int] = (0, 35, 0)
+QUINT_SUBMODULE = "vendor/quint"
+_QUINT_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+_QUINT_CMD_TIMEOUT = 120
+
+
+@dataclass(frozen=True)
+class QuintAvailability:
+    """Result of the per-pass Quint availability gate; ``reason`` names the failing check when not active."""
+
+    active: bool
+    reason: str | None = None
+    binary: str | None = None
+    version: tuple[int, int, int] | None = None
+    skills_dir: Path | None = None
+    java_available: bool = False
+
+
+def default_quint_checkout() -> Path | None:
+    """Return <repo>/vendor/quint, found by walking up from this file to the first dir containing .git."""
+    for parent in Path(__file__).resolve().parents:
+        if (parent / ".git").exists():
+            return (parent / "vendor" / "quint").resolve()
+    return None
+
+
+def _parse_quint_version(text: str) -> tuple[int, int, int] | None:
+    match = _QUINT_VERSION_RE.search(text)
+    return (int(match[1]), int(match[2]), int(match[3])) if match else None
+
+
+def check_quint_availability(
+    quint: QuintConfig,
+    *,
+    checkout: Path | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> QuintAvailability:
+    """Decide whether Quint is active this pass; checks run in order and stop at the first failure.
+
+    With ``quint.enabled`` false nothing is probed (no PATH lookup, subprocess or submodule sync).
+    ``which`` and ``run`` are injectable so tests need no real Quint.
+    """
+    if not quint.enabled:
+        return QuintAvailability(active=False, reason="quint disabled")
+    # shutil.which resolves both a bare command name (PATH) and an explicit path.
+    binary = which(quint.quint_path or "quint")
+    if not binary:
+        return QuintAvailability(active=False, reason="quint binary not found")
+    try:
+        proc = run([binary, "--version"], capture_output=True, text=True, timeout=_QUINT_CMD_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return QuintAvailability(active=False, reason="quint binary not found", binary=binary)
+    version = _parse_quint_version(proc.stdout or "") if proc.returncode == 0 else None
+    if version is None:
+        # An unparsable --version is treated exactly like a missing binary.
+        return QuintAvailability(active=False, reason="quint binary not found", binary=binary)
+    if version < QUINT_MIN_VERSION:
+        need = ".".join(map(str, QUINT_MIN_VERSION))
+        got = ".".join(map(str, version))
+        return QuintAvailability(
+            active=False, reason=f"quint version {got} is older than {need}", binary=binary, version=version
+        )
+    root = checkout if checkout is not None else default_quint_checkout()
+    if root is None:
+        return QuintAvailability(active=False, reason="vendor/quint not synced", binary=binary, version=version)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        run(
+            ["git", "-C", str(root.parent.parent), "submodule", "update", "--init", QUINT_SUBMODULE],
+            capture_output=True,
+            text=True,
+            timeout=_QUINT_CMD_TIMEOUT,
+            check=False,
+        )
+    skills = root / "skills"
+    if not skills.is_dir():
+        return QuintAvailability(active=False, reason="vendor/quint not synced", binary=binary, version=version)
+    return QuintAvailability(
+        active=True,
+        binary=binary,
+        version=version,
+        skills_dir=skills,
+        java_available=which("java") is not None,
     )

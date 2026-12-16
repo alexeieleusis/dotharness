@@ -4,3 +4,6 @@
 [submodule "vendor/lucier-room"]
 	path = vendor/lucier-room
 	url = https://github.com/wigahluk/lucier-room.git
+[submodule "vendor/quint"]
+	path = vendor/quint
+	url = https://github.com/quint-co/quint.git

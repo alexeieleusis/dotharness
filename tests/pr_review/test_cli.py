@@ -608,10 +608,9 @@ def test_validate_missing_phase_backend_binary_names_phase(minimal_toml):
 
 
 def test_validate_unused_tool_backend_not_checked(minimal_toml):
-    phases = "".join(
-        f'[harness.phases.{p}]\nbackend = "claude"\n'
-        for p in ("review", "focused_review", "self_review", "address_comments", "ci_fix", "local_review")
-    )
+    from dotharness.pr_review.config import valid_phases
+
+    phases = "".join(f'[harness.phases.{p}]\nbackend = "claude"\n' for p in valid_phases)
     _with_phases(minimal_toml, "\n" + phases)
     with (
         patch(_BACKEND_WHICH, side_effect=_which_only("claude")),

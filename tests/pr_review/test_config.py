@@ -1,4 +1,5 @@
 import re
+import subprocess
 from importlib import resources
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from dotharness.pr_review.config import (
     HarnessSection,
     MergeConfig,
     PreCommand,
+    QuintConfig,
+    check_quint_availability,
     default_vibe_types_repo,
     load_config,
 )
@@ -1105,3 +1108,202 @@ def test_parse_target_language_reads_data():
     assert _parse_target_language({"target_language": "es"}) == "es"
     assert _parse_target_language({}) == "en"
     assert _parse_target_language({"harness": {"target_language": "es"}}) == "en"
+
+
+# --- [quint] ---------------------------------------------------------------------------------------------------------
+
+
+def _quint_cfg(tmp_path, body: str):
+    p = tmp_path / ".harness.toml"
+    p.write_text(f"""
+[harness]
+[repo]
+name = "a/b"
+working_dir = "/tmp"
+
+[quint]
+{body}
+""")
+    return load_config(p)
+
+
+def test_quint_absent_equals_defaults(minimal_toml):
+    cfg = load_config(minimal_toml)
+    assert cfg.quint == QuintConfig()
+    q = cfg.quint
+    assert (q.enabled, q.paths, q.max_files, q.quint_path, q.max_samples) == (False, [], 50, None, 50)
+    assert (q.verify, q.verify_max_steps, q.keep, q.budget_minutes, q.step_timeout_minutes) == (True, 15, False, 80, 20)
+
+
+def test_quint_parsed(tmp_path):
+    cfg = _quint_cfg(
+        tmp_path,
+        'enabled = true\npaths = ["src/**"]\nmax_files = 3\nquint_path = "/opt/quint"\nmax_samples = 4\n'
+        "verify = false\nverify_max_steps = 5\nkeep = true\nbudget_minutes = 6\nstep_timeout_minutes = 7",
+    )
+    assert cfg.quint == QuintConfig(True, ["src/**"], 3, "/opt/quint", 4, False, 5, True, 6, 7)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "bogus = 1",
+        'enabled = "yes"',
+        "verify = 1",
+        "keep = 0",
+        "max_files = 0",
+        "max_samples = -1",
+        "verify_max_steps = 0",
+        "budget_minutes = 0",
+        "step_timeout_minutes = 0",
+        "max_files = true",
+        'max_files = "5"',
+        'paths = "src/**"',
+        "paths = [1]",
+        "quint_path = 3",
+    ],
+)
+def test_quint_invalid_values_rejected(tmp_path, body):
+    with pytest.raises(ConfigError):
+        _quint_cfg(tmp_path, body)
+
+
+def test_quint_section_not_a_table_rejected(tmp_path):
+    p = tmp_path / ".harness.toml"
+    p.write_text('quint = "x"\n[harness]\n[repo]\nname = "a/b"\nworking_dir = "/tmp"\n')
+    with pytest.raises(ConfigError):
+        load_config(p)
+
+
+_QUINT_PHASES = ("quint_triage", "quint_spec", "quint_consolidate", "quint_report")
+
+
+def test_quint_phase_keys_resolve_and_fall_back_to_harness_backend(tmp_path):
+    cfg = _phase_cfg(tmp_path, 'backend = "claude"')
+    for k in _QUINT_PHASES:
+        assert cfg.harness.resolve(k).backend.value == "claude"
+        assert cfg.harness.resolve(k).from_phase is False
+
+
+def test_quint_phase_keys_parse_own_backend_and_model(tmp_path):
+    body = "\n".join(f'[harness.phases.{k}]\nbackend = "claude"\nmodel = "m-{k}"' for k in _QUINT_PHASES)
+    cfg = _phase_cfg(tmp_path, body)
+    for k in _QUINT_PHASES:
+        res = cfg.harness.resolve(k)
+        assert res.backend.value == "claude"
+        assert res.model == f"m-{k}"
+
+
+def test_quint_analyse_is_not_a_phase_key(tmp_path):
+    with pytest.raises(ConfigError):
+        _phase_cfg(tmp_path, '[harness.phases.quint_analyse]\nmodel = "x"')
+
+
+class _Run:
+    """Fake subprocess.run recording calls; ``version`` is the --version stdout."""
+
+    def __init__(self, version="0.35.0\n", returncode=0, raises=None):
+        self.version, self.returncode, self.raises, self.calls = version, returncode, raises, []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(cmd)
+        if cmd[1:2] == ["--version"]:
+            if self.raises:
+                raise self.raises
+            return subprocess.CompletedProcess(cmd, self.returncode, self.version, "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+
+def _which(found=("quint", "java")):
+    return lambda name: f"/bin/{name}" if name in found else None
+
+
+def _checkout(tmp_path, synced=True):
+    root = tmp_path / "vendor" / "quint"
+    if synced:
+        (root / "skills").mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def test_quint_availability_disabled_runs_nothing(tmp_path):
+    def boom(*a, **k):
+        pytest.fail("must not be called")
+
+    res = check_quint_availability(QuintConfig(), checkout=_checkout(tmp_path), which=boom, run=boom)
+    assert res.active is False
+
+
+def test_quint_availability_active(tmp_path):
+    run = _Run("0.36.1")
+    root = _checkout(tmp_path)
+    res = check_quint_availability(QuintConfig(enabled=True), checkout=root, which=_which(), run=run)
+    assert res.active is True
+    assert res.version == (0, 36, 1)
+    assert res.skills_dir == root / "skills"
+    assert res.java_available is True
+    sync = [c for c in run.calls if "submodule" in c]
+    assert len(sync) == 1
+    assert sync[0][-4:] == ["submodule", "update", "--init", "vendor/quint"]
+
+
+def test_quint_availability_java_missing_exposed(tmp_path):
+    res = check_quint_availability(
+        QuintConfig(enabled=True), checkout=_checkout(tmp_path), which=_which(("quint",)), run=_Run()
+    )
+    assert res.active is True
+    assert res.java_available is False
+
+
+def test_quint_availability_missing_binary_skips_before_other_checks(tmp_path):
+    run = _Run()
+    res = check_quint_availability(QuintConfig(enabled=True), checkout=_checkout(tmp_path), which=_which(()), run=run)
+    assert res.active is False
+    assert "binary" in (res.reason or "")
+    assert run.calls == []
+
+
+def test_quint_availability_uses_quint_path(tmp_path):
+    seen = []
+
+    def which(name):
+        seen.append(name)
+        return name if name == "/opt/q" else None
+
+    res = check_quint_availability(
+        QuintConfig(enabled=True, quint_path="/opt/q"), checkout=_checkout(tmp_path), which=which, run=_Run()
+    )
+    assert res.active is True
+    assert res.binary == "/opt/q"
+    assert "quint" not in seen
+
+
+@pytest.mark.parametrize("version", ["garbage", ""])
+def test_quint_availability_unparsable_version_like_missing_binary(tmp_path, version):
+    res = check_quint_availability(
+        QuintConfig(enabled=True), checkout=_checkout(tmp_path), which=_which(), run=_Run(version)
+    )
+    assert res.active is False
+    assert res.reason == "quint binary not found"
+
+
+def test_quint_availability_version_command_failure_like_missing_binary(tmp_path):
+    for run in (_Run(returncode=1), _Run(raises=OSError("nope")), _Run(raises=subprocess.TimeoutExpired("q", 1))):
+        res = check_quint_availability(QuintConfig(enabled=True), checkout=_checkout(tmp_path), which=_which(), run=run)
+        assert res.active is False
+        assert res.reason == "quint binary not found"
+
+
+def test_quint_availability_old_version_skips(tmp_path):
+    res = check_quint_availability(
+        QuintConfig(enabled=True), checkout=_checkout(tmp_path), which=_which(), run=_Run("0.34.9")
+    )
+    assert res.active is False
+    assert "0.34.9" in (res.reason or "")
+
+
+def test_quint_availability_unsynced_submodule_skips(tmp_path):
+    res = check_quint_availability(
+        QuintConfig(enabled=True), checkout=_checkout(tmp_path, synced=False), which=_which(), run=_Run()
+    )
+    assert res.active is False
+    assert "vendor/quint" in (res.reason or "")
