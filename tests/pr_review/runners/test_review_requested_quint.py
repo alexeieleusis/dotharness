@@ -37,7 +37,7 @@ async def _cycle(tmp_path, *, enabled=True, marked=(), availability=_AVAILABLE, 
     cfg.quint.enabled = enabled
     q = Quint(marked=set(marked), availability=availability)
 
-    async def run_pass(quint, backend_for, **kwargs):
+    async def run_pass(quint, backend_for, *_args):
         if error:
             raise error
         backend_for("quint_triage")
@@ -92,16 +92,16 @@ def test_all_done_includes_quint_and_defaults_to_done():
 async def test_unmarked_pr_runs_the_pass_once_with_adapter_kwargs(tmp_xdg, tmp_path):
     q = await _cycle(tmp_path)
     q.run_pass.assert_awaited_once()
-    args, kwargs = q.run_pass.call_args
+    args, _ = q.run_pass.call_args
     assert args[0].enabled is True
-    assert kwargs["pr_number"] == 1
-    assert kwargs["changed_files"] == ["src/foo.py"]
-    assert kwargs["skills_dir"] == Path("/vendor/quint/skills")
-    assert kwargs["binary"] == "/bin/quint"
-    assert kwargs["java_available"] is True
-    assert kwargs["pr_title"] == "T"
-    assert kwargs["base_branch"] == "main"
-    assert kwargs["pr_context"] == "PR #1 quint review"
+    assert args[2].pr_number == 1
+    assert args[2].changed_files == ["src/foo.py"]
+    assert args[2].skills_dir == Path("/vendor/quint/skills")
+    assert args[3].binary == "/bin/quint"
+    assert args[2].java_available is True
+    assert args[2].pr_title == "T"
+    assert args[2].base_branch == "main"
+    assert args[2].pr_context == "PR #1 quint review"
     assert q.marker.call_args.args[2] == QUINT_REVIEW_MARKER
     q.mocks.fetch_checkout.assert_called_once()
     # backend_for resolves a Quint phase through build_backend, not the review backend.

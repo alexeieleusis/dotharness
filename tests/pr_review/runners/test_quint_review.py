@@ -738,12 +738,15 @@ class PassEnv:
             "post_comment": self.post,
             "has_comment": self.has_comment,
             "host_variables": {"host-post-comment-cmd": "post-it"},
-            "typecheck_fn": self.tc,
-            "analyse_fn": self.analyse,
-            "temp_base": self.tmp,
         }
+        hooks: dict[str, Any] = {"typecheck_fn": self.tc, "analyse_fn": self.analyse, "temp_base": self.tmp}
+        for key in ("binary", "typecheck_fn", "analyse_fn", "discover", "clock", "temp_base"):
+            if key in kw:
+                hooks[key] = kw.pop(key)
         args.update(kw)
-        return await qr.run_quint_pass(quint or QuintConfig(), self.backend_for, **args)
+        return await qr.run_quint_pass(
+            quint or QuintConfig(), self.backend_for, qr.PassArgs(**args), qr.QuintHooks(**hooks)
+        )
 
     def leftovers(self):
         return [p for p in self.tmp.iterdir() if p.name.startswith("harness-pr-quint-")]

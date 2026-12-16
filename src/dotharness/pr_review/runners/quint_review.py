@@ -27,7 +27,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import QuintConfig
@@ -522,7 +522,7 @@ class _QuintPass:
     def limited(self) -> QuintConfig:
         """Config whose step timeout is capped by what is left of the pass budget (so Quint children get killed)."""
         step = min(self.quint.step_timeout_minutes, self.remaining() / 60)
-        return replace(self.quint, step_timeout_minutes=max(step, 0.0))
+        return cast(QuintConfig, replace(self.quint, step_timeout_minutes=max(step, 0.0)))
 
     def typecheck(self, path: Path) -> TypecheckResult:
         return self.typecheck_fn(path, self.limited(), binary=self.binary)
@@ -574,7 +574,21 @@ class PassArgs:
     post_comment: PostComment
     has_comment: Callable[[], Awaitable[bool | None]]
     host_variables: Mapping[str, str]
+    pr_title: str = ""
+    base_branch: str = ""
     pr_section: str = ""
+
+
+@dataclass(frozen=True)
+class QuintHooks:
+    """Optional collaborators of a pass; tests replace them."""
+
+    binary: str | None = None
+    typecheck_fn: Callable[..., TypecheckResult] = quint_analysis.typecheck
+    analyse_fn: Callable[..., AnalysisResult] = quint_analysis.analyse
+    discover: Callable[[Path], tuple[list[str], list[str]]] = discover_names
+    clock: Callable[[], float] = time.monotonic
+    temp_base: Path | None = None
 
 
 async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
@@ -612,8 +626,11 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
         a.pr_section,
     )
 
-    async def build_prompt() -> str:
-        return prompt
+    def build_prompt() -> Awaitable[str]:
+        # run_pr_level_pass awaits the builder's result; the prompt is already rendered.
+        done: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        done.set_result(prompt)
+        return done
 
     reported = await p.timed(
         "report",
@@ -710,26 +727,8 @@ async def _analyse(p: _QuintPass, model: Path) -> AnalysisResult:
 async def run_quint_pass(
     quint: QuintConfig,
     backend_for: BackendFor,
-    *,
-    knowledge_dir: Path,
-    pr_number: int,
-    changed_files: Sequence[str],
-    pr_context: str,
-    clone_dir: str,
-    skills_dir: Path,
-    java_available: bool,
-    path_exists: PathExists,
-    post_comment: PostComment,
-    has_comment: Callable[[], Awaitable[bool | None]],
-    host_variables: Mapping[str, str],
-    pr_title: str = "",
-    base_branch: str = "",
-    binary: str | None = None,
-    typecheck_fn: Callable[..., TypecheckResult] = quint_analysis.typecheck,
-    analyse_fn: Callable[..., AnalysisResult] = quint_analysis.analyse,
-    discover: Callable[[Path], tuple[list[str], list[str]]] = discover_names,
-    clock: Callable[[], float] = time.monotonic,
-    temp_base: Path | None = None,
+    args: PassArgs,
+    hooks: QuintHooks | None = None,
 ) -> QuintPassResult:
     """Run triage, spec, consolidate, analyse and report in order, with one pilot log record (FR-11.1).
 
@@ -738,27 +737,25 @@ async def run_quint_pass(
     posts :data:`FAILURE_COMMENT` with the marker via ``post_comment`` and ends the pass with ``marked=True``. Each
     step is limited to ``step_timeout_minutes`` and the pass to ``budget_minutes`` (FR-9.3): a backend step is
     cancelled, which kills its process, and the analysis helper kills its own Quint child. Partial results are
-    reported only for the analyse step (O-A33-3). ``pr_title`` and ``base_branch`` (both optional) join the PR number
+    reported only for the analyse step (O-A33-3). ``args.pr_title`` and ``args.base_branch`` (both optional) join the PR number
     and changed files in a "Pull request" section appended to every agent prompt; ``pr_context`` stays a log label
     only. Nothing here writes to the clone; scratch files live in a temp dir.
     """
-    args = PassArgs(
-        knowledge_dir,
-        pr_number,
-        changed_files,
-        pr_context,
-        clone_dir,
-        skills_dir,
-        java_available,
-        path_exists,
-        post_comment,
-        has_comment,
-        host_variables,
-        describe_pr(pr_number, pr_title, base_branch, changed_files),
+    hooks = hooks or QuintHooks()
+    pr_number = args.pr_number
+    args = replace(args, pr_section=describe_pr(pr_number, args.pr_title, args.base_branch, args.changed_files))
+    state = _QuintPass(
+        quint,
+        backend_for,
+        args,
+        hooks.clock,
+        hooks.binary,
+        hooks.typecheck_fn,
+        hooks.analyse_fn,
+        hooks.discover,
     )
-    state = _QuintPass(quint, backend_for, args, clock, binary, typecheck_fn, analyse_fn, discover)
     try:
-        with quint_analysis.analysis_dir(quint.keep, base=temp_base) as temp_dir:
+        with quint_analysis.analysis_dir(quint.keep, base=hooks.temp_base) as temp_dir:
             result = await _steps(state, temp_dir)
     except _Stop as stop:
         result = stop.result

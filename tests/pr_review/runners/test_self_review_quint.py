@@ -64,7 +64,7 @@ async def _cycle(tmp_path, number, *, enabled=True, availability=_AVAILABLE, res
     c.check.return_value = availability
     outcome = result or QuintPassResult("reported", True)
 
-    async def run_pass(quint, backend_for, **kwargs):
+    async def run_pass(quint, backend_for, *_args):
         if error:
             raise error
         backend_for("quint_triage")
@@ -100,16 +100,16 @@ async def test_quint_only_outstanding_pr_runs_pass_and_is_marked(tmp_xdg, tmp_pa
     _done_state(80)
     c = await _cycle(tmp_path, 80)
     c.run_pass.assert_awaited_once()
-    args, kwargs = c.run_pass.call_args
+    args, _ = c.run_pass.call_args
     assert args[0].enabled is True
-    assert kwargs["pr_number"] == 80
-    assert kwargs["changed_files"] == ["a.py"]
-    assert kwargs["skills_dir"] == Path("/vendor/quint/skills")
-    assert kwargs["binary"] == "/bin/quint"
-    assert kwargs["java_available"] is True
-    assert kwargs["pr_title"] == "T"
-    assert kwargs["base_branch"] == "main"
-    assert kwargs["pr_context"] == "PR #80 quint review"
+    assert args[2].pr_number == 80
+    assert args[2].changed_files == ["a.py"]
+    assert args[2].skills_dir == Path("/vendor/quint/skills")
+    assert args[3].binary == "/bin/quint"
+    assert args[2].java_available is True
+    assert args[2].pr_title == "T"
+    assert args[2].base_branch == "main"
+    assert args[2].pr_context == "PR #80 quint review"
     assert state.get_quint_reviewed_prs(_SLUG) == {80}
     # The backend factory handed over resolves phases through build_backend, never the self_review backend.
     assert c.build_backend.call_args.args[1] == "quint_triage"

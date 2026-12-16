@@ -525,20 +525,24 @@ async def _quint_call(
     result = await quint_review.run_quint_pass(
         config.quint,
         quint.backend_for,
-        knowledge_dir=Path(config.harness.knowledge_dir) / "pr-review",
-        pr_number=number,
-        changed_files=ctx["files"],
-        pr_context=f"PR #{number} quint review",
-        clone_dir=wdir,
-        skills_dir=cast(Path, quint.availability.skills_dir),
-        java_available=quint.availability.java_available,
-        path_exists=quint_review.git_path_exists(wdir, env),
-        post_comment=post_comment,
-        has_comment=lambda: check_pr_level_pass_comment_status(host, repo, QUINT_REVIEW_MARKER, number, current_user),
-        host_variables=quint.variables,
-        pr_title=_change_request(ctx, number).title,
-        base_branch=ctx["base_branch"],
-        binary=quint.availability.binary,
+        quint_review.PassArgs(
+            knowledge_dir=Path(config.harness.knowledge_dir) / "pr-review",
+            pr_number=number,
+            changed_files=ctx["files"],
+            pr_context=f"PR #{number} quint review",
+            clone_dir=wdir,
+            skills_dir=cast(Path, quint.availability.skills_dir),
+            java_available=quint.availability.java_available,
+            path_exists=quint_review.git_path_exists(wdir, env),
+            post_comment=post_comment,
+            has_comment=lambda: check_pr_level_pass_comment_status(
+                host, repo, QUINT_REVIEW_MARKER, number, current_user
+            ),
+            host_variables=quint.variables,
+            pr_title=_change_request(ctx, number).title,
+            base_branch=ctx["base_branch"],
+        ),
+        quint_review.QuintHooks(binary=quint.availability.binary),
     )
     if result.marked:
         state.add_quint_reviewed_pr(config.repo_slug, number)
