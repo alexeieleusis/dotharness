@@ -47,7 +47,7 @@ temp directory with a quoted heredoc (the quoted delimiter stops the shell from 
 then pass the file contents as a single quoted argument:
 
     cat > "$TMPDIR/quint-report.md" <<'QUINT_REPORT_EOF'
-    # Quint model check
+    # Model check of this change
     ...
     <!-- dotharness-review-quint -->
     QUINT_REPORT_EOF
