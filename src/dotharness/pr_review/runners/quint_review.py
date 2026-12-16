@@ -1,9 +1,12 @@
-"""Quint review: triage step and its reply validator, and the shared typecheck repair loop.
+"""Quint review: triage step and its reply validator, the per-file spec step, and the shared typecheck repair loop.
 
 The triage step decides whether a PR is worth modelling (``model``) or not (``skip``) with one backend call under the
 ``quint_triage`` phase key, and validates the untrusted reply in Python before any later step uses it. A failed
 validation or a failed run raises :class:`TriageError`; whether that is a failed pass is decided by the caller
 (FR-9.1). The step never writes to the clone.
+
+The spec step writes one ``.qnt`` per selected file under the ``quint_spec`` phase key, then runs the shared repair
+loop once on each. One file failing never stops the others.
 """
 
 from __future__ import annotations
@@ -299,3 +302,146 @@ async def typecheck_with_repair(
         runs += 1
     logger.info("quint typecheck repair failed after %d rounds", max_rounds)
     return RepairResult(False, max_rounds, runs)
+
+
+# --- per-file spec step (FR-4.1 to FR-4.4) ---
+
+SPEC_PHASE = "quint_spec"
+SPEC_TEMPLATE = "review-quint-spec.md"
+SKILL_NAMES = ("quint-modeling", "quint-lang", "quint-verification")
+
+_ERR_SPEC_CALL_TIMED_OUT = "spec call timed out"
+_ERR_SPEC_CALL_FAILED = "spec call failed"
+_ERR_SPEC_NOT_WRITTEN = "spec call wrote no spec file"
+_ERR_REPAIR_FAILED = "spec did not typecheck after repair"
+
+RepairLoop = Callable[..., Awaitable[RepairResult]]
+
+
+@dataclass(frozen=True)
+class SpecOutcome:
+    """Result for one selected file. ``spec`` is the written ``.qnt`` or None when the call itself failed.
+
+    ``failure`` is a fixed short reason (never backend output or Quint text) when the file produced no typechecking
+    spec; ``repair`` is the repair-loop result when it ran.
+    """
+
+    file: SelectedFile
+    spec: Path | None
+    repair: RepairResult | None
+    failure: str | None
+
+    @property
+    def ok(self) -> bool:
+        return self.failure is None
+
+
+def spec_path_for(temp_dir: Path, index: int, source_path: str) -> Path:
+    """The ``.qnt`` path for a selected file: always directly inside ``temp_dir`` whatever the source path says."""
+    stem = re.sub(r"[^A-Za-z0-9]+", "_", source_path).strip("_") or "file"
+    return temp_dir / f"{index:02d}_{stem}.qnt"
+
+
+def render_spec_prompt(
+    knowledge_dir: Path, selected: SelectedFile, *, spec: Path, clone_dir: str, skills_dir: Path
+) -> str:
+    """The template plus a Task section naming the file, its behaviour, the output path and the skills (FR-4.2)."""
+    template = render_prompt((knowledge_dir / SPEC_TEMPLATE).read_text(encoding="utf-8"), {})
+    skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
+    changed = "changed by the PR" if selected.changed else "not changed by the PR (context)"
+    return (
+        f"{template.rstrip()}\n\n## Task\n\n"
+        f"- File to model: `{selected.path}` ({changed})\n"
+        f"- Why it is part of the model: {selected.why}\n"
+        f"- Behaviour to capture: {selected.behaviour}\n"
+        f"- Repository checkout (read-only): {clone_dir}\n"
+        f"- Write the spec to exactly this path: {spec}\n"
+        f"- Skills, by absolute path:\n{skills}\n"
+    )
+
+
+def build_spec_repair_prompt(spec: Path, error_text: str) -> str:
+    """The repair prompt for the spec step; the Quint error text goes only to the agent (FR-5)."""
+    return (
+        f"The Quint spec at {spec} does not typecheck. Fix it in place, editing only that file, and change nothing "
+        f"else. Do not ask questions. Keep every `// ASSUMPTION:` comment. The typechecker reported:\n\n{error_text}\n"
+    )
+
+
+async def _spec_one(
+    backend: Backend,
+    selected: SelectedFile,
+    spec: Path,
+    *,
+    knowledge_dir: Path,
+    pr_context: str,
+    clone_dir: str,
+    skills_dir: Path,
+    temp_dir: Path,
+    typecheck: Typecheck,
+    repair_loop: RepairLoop,
+) -> SpecOutcome:
+    prompt = render_spec_prompt(knowledge_dir, selected, spec=spec, clone_dir=clone_dir, skills_dir=skills_dir)
+    try:
+        completed = await backend.run(prompt, str(temp_dir), context=pr_context)
+    except subprocess.TimeoutExpired:
+        return SpecOutcome(selected, None, None, _ERR_SPEC_CALL_TIMED_OUT)
+    if completed.returncode != 0:
+        return SpecOutcome(selected, None, None, _ERR_SPEC_CALL_FAILED)
+    if not spec.is_file():
+        return SpecOutcome(selected, None, None, _ERR_SPEC_NOT_WRITTEN)
+
+    async def run_agent(repair_prompt: str) -> subprocess.CompletedProcess[bytes]:
+        return await backend.run(repair_prompt, str(temp_dir), context=pr_context)
+
+    try:
+        repair = await repair_loop(
+            spec,
+            typecheck=typecheck,
+            build_repair_prompt=lambda error_text: build_spec_repair_prompt(spec, error_text),
+            run_agent=run_agent,
+        )
+    except RepairError as e:
+        return SpecOutcome(selected, spec, None, str(e))
+    return SpecOutcome(selected, spec, repair, None if repair.passed else _ERR_REPAIR_FAILED)
+
+
+async def write_specs(
+    quint: QuintConfig,
+    backend_for: BackendFor,
+    *,
+    knowledge_dir: Path,
+    files: Sequence[SelectedFile],
+    pr_context: str,
+    clone_dir: str,
+    skills_dir: Path,
+    temp_dir: Path,
+    typecheck: Typecheck,
+    repair_loop: RepairLoop = typecheck_with_repair,
+) -> list[SpecOutcome]:
+    """Write one spec per selected file, up to ``quint.max_files``, then repair-loop each once (FR-4.1, FR-4.3).
+
+    The backend comes only from ``backend_for("quint_spec")``. It runs with ``temp_dir`` as its working directory and
+    is told the one path it may write; the clone is only named as a read-only source (NG4, O-5). A failed or timed-out
+    call, a missing spec, or a failed repair is recorded on that file's outcome and the remaining files still run
+    (Q-1): the caller decides what the failures mean for the pass.
+    """
+    selected = list(files)[: max(quint.max_files, 0)]
+    backend = backend_for(SPEC_PHASE)
+    outcomes: list[SpecOutcome] = []
+    for index, item in enumerate(selected, start=1):
+        outcomes.append(
+            await _spec_one(
+                backend,
+                item,
+                spec_path_for(temp_dir, index, item.path),
+                knowledge_dir=knowledge_dir,
+                pr_context=pr_context,
+                clone_dir=clone_dir,
+                skills_dir=skills_dir,
+                temp_dir=temp_dir,
+                typecheck=typecheck,
+                repair_loop=repair_loop,
+            )
+        )
+    return outcomes

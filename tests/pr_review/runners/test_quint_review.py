@@ -258,3 +258,175 @@ async def test_agent_failure_raises_repair_error_without_output(agent):
         await env.go()
     assert "QNT404" not in str(ei.value)
     assert env.tc.calls == 1
+
+
+# --- per-file spec step ---
+
+
+def sel(path):
+    return qr.SelectedFile(path, True, "why-" + path, "behaviour-" + path)
+
+
+class SpecBackend:
+    """Fake backend: writes the spec named in the prompt (like the agent would), unless told to fail."""
+
+    def __init__(self, fail=None, write=True, exc=None):
+        self.fail, self.write, self.exc = fail or {}, write, exc or {}
+        self.runs: list[tuple[str, str, str | None]] = []
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        for key, e in self.exc.items():
+            if key in instructions:
+                raise e
+        code = next((c for k, c in self.fail.items() if k in instructions), 0)
+        marker = "Write the spec to exactly this path: "
+        if self.write and code == 0 and marker in instructions:
+            line = next(ln for ln in instructions.splitlines() if marker in ln)
+            Path(line.split(marker)[1]).write_text("module m {}")
+        return subprocess.CompletedProcess(["fake"], code, b"secret backend output", b"")
+
+
+class SpecEnv:
+    def __init__(self, tmp_path, backend=None, repair_passes=True):
+        self.temp = tmp_path / "tmp"
+        self.temp.mkdir()
+        self.backend = backend or SpecBackend()
+        self.phases: list[str] = []
+        self.repairs: list[Path] = []
+        self.repair_passes = repair_passes
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.backend
+
+    async def repair(self, spec, *, typecheck, build_repair_prompt, run_agent):
+        self.repairs.append(spec)
+        return qr.RepairResult(self.repair_passes, 0, 1)
+
+    async def go(self, files, quint=None):
+        return await qr.write_specs(
+            quint or QuintConfig(),
+            self.backend_for,
+            knowledge_dir=KNOWLEDGE,
+            files=files,
+            pr_context="ctx",
+            clone_dir="/clone",
+            skills_dir=Path("/vendor/quint/skills"),
+            temp_dir=self.temp,
+            typecheck=lambda p: TypecheckResult(True),
+            repair_loop=self.repair,
+        )
+
+
+def test_spec_template_has_required_instructions():
+    text = (KNOWLEDGE / qr.SPEC_TEMPLATE).read_text()
+    assert render_prompt(text, {}) == text
+    for word in ("not ask questions", "ASSUMPTION", "observation definition", "@source", "NOT FROM CODE"):
+        assert word in text
+    for name in qr.SKILL_NAMES:
+        assert name in text
+
+
+async def test_one_call_per_file_with_spec_phase_and_cap(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([sel("src/a.py"), sel("src/b.py"), sel("src/c.py")], QuintConfig(max_files=2))
+    assert env.phases == ["quint_spec"]
+    assert len(env.backend.runs) == 2 and len(out) == 2
+    assert [o.file.path for o in out] == ["src/a.py", "src/b.py"]
+    assert all(o.ok and o.spec and o.spec.is_file() for o in out)
+
+
+async def test_repair_loop_called_once_per_spec_and_after_write(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert env.repairs == [o.spec for o in out]
+    assert all(o.repair == qr.RepairResult(True, 0, 1) for o in out)
+
+
+async def test_prompt_content_and_confinement(tmp_path):
+    env = SpecEnv(tmp_path)
+    (out,) = await env.go([sel("../../etc/passwd")])
+    prompt, cwd, context = env.backend.runs[0]
+    assert cwd == str(env.temp) and context == "ctx"
+    assert out.spec is not None and out.spec.parent == env.temp
+    assert str(out.spec) in prompt and "behaviour-../../etc/passwd" in prompt
+    for name in qr.SKILL_NAMES:
+        assert f"/vendor/quint/skills/{name}" in prompt
+    assert "Repository checkout (read-only): /clone" in prompt
+    assert "ASSUMPTION" in prompt
+
+
+def test_spec_paths_are_distinct_and_inside_temp_dir(tmp_path):
+    a = qr.spec_path_for(tmp_path, 1, "a/b.py")
+    b = qr.spec_path_for(tmp_path, 2, "a_b.py")
+    assert a != b and a.parent == b.parent == tmp_path and a.suffix == ".qnt"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"fail": {"src/a.py": 1}}, "spec call failed"),
+        ({"exc": {"src/a.py": subprocess.TimeoutExpired("x", 1)}}, "spec call timed out"),
+    ],
+)
+async def test_backend_failure_on_one_file_does_not_stop_the_rest(tmp_path, kwargs, reason):
+    env = SpecEnv(tmp_path, SpecBackend(**kwargs))
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert [o.ok for o in out] == [False, True]
+    assert out[0].failure == reason and out[0].spec is None and out[0].repair is None
+    assert len(env.backend.runs) == 2 and env.repairs == [out[1].spec]
+    assert "secret" not in repr(out)
+
+
+async def test_missing_spec_file_is_a_failure_without_repair(tmp_path):
+    env = SpecEnv(tmp_path, SpecBackend(write=False))
+    (out,) = await env.go([sel("src/a.py")])
+    assert out.failure == "spec call wrote no spec file" and env.repairs == []
+
+
+async def test_failed_repair_is_recorded_per_file(tmp_path):
+    env = SpecEnv(tmp_path, repair_passes=False)
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert [o.failure for o in out] == ["spec did not typecheck after repair"] * 2
+    assert len(env.repairs) == 2
+
+
+async def test_repair_error_on_one_file_does_not_stop_the_rest(tmp_path):
+    env = SpecEnv(tmp_path)
+    calls = []
+    failure = qr.RepairError("repair call failed")
+
+    async def repair(spec, **kw):
+        calls.append(spec)
+        if len(calls) == 1:
+            raise failure
+        return qr.RepairResult(True, 0, 1)
+
+    env.repair = repair
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert [o.failure for o in out] == ["repair call failed", None] and len(calls) == 2
+
+
+async def test_default_repair_loop_runs_real_helper_with_error_text_to_agent_only(tmp_path):
+    env = SpecEnv(tmp_path)
+    seen = []
+
+    def typecheck(p):
+        seen.append(p)
+        return TypecheckResult(len(seen) > 1, "QNT404 bad thing")
+
+    out = await qr.write_specs(
+        QuintConfig(),
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        files=[sel("src/a.py")],
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=typecheck,
+    )
+    assert out[0].ok and out[0].repair == qr.RepairResult(True, 1, 2)
+    assert len(env.backend.runs) == 2 and "QNT404 bad thing" in env.backend.runs[1][0]
+    assert str(out[0].spec) in env.backend.runs[1][0] and "QNT404" not in repr(out)
