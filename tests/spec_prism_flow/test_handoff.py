@@ -123,3 +123,123 @@ def test_es_prompt_file_starts_with_input_and_ends_with_directive(tmp_path, monk
     text = (tmp_path / "stage_prompt.md").read_text()
     assert text.startswith("do the thing")
     assert text.endswith(language_directive("es"))
+
+
+def _cfg(tmp_path, language):
+    from dotharness.spec_prism_flow.config import AgentConfig, HarnessSection, PlanConfig, SpecPrismFlowConfig
+
+    return SpecPrismFlowConfig(
+        agent=AgentConfig(),
+        plan=PlanConfig(workspace_dir=tmp_path, phase_dir=tmp_path / "phases"),
+        harness=HarnessSection(knowledge_dir=tmp_path / "knowledge"),
+        target_language=language,
+    )
+
+
+def _prompts_via_real_handoff(tmp_path, monkeypatch, language):
+    """Run all three handoff stages with the real run_handoff; return {stage: prompt bytes}."""
+    from dotharness.spec_prism_flow import generator, overview_stage, requirements_stage
+    from dotharness.spec_prism_flow.chunk import Chunk
+    from dotharness.spec_prism_flow.requirements_stage import TEMPLATE_FILENAME
+    from dotharness.spec_prism_flow.workspace import init_workspace
+
+    cfg = _cfg(tmp_path, language)
+    ws = cfg.plan.workspace_dir
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    brief = tmp_path / "brief.md"
+    brief.write_text("brief content")
+    init_workspace(ws, brief, None, None, [])
+    template_dir = cfg.harness.knowledge_dir / "spec-prism-flow"
+    template_dir.mkdir(parents=True)
+    (template_dir / TEMPLATE_FILENAME).write_text("template text\n")
+
+    outputs = iter([
+        ("decompose_A-1_output.md", "LEAF\ndoc"),
+        ("00-overview.md", "overview"),
+        ("requirements.md", "requirements"),
+    ])
+
+    def _confirm(*args, **kwargs):
+        name, content = next(outputs)
+        (ws / name).write_text(content)
+        return True
+
+    monkeypatch.setattr(handoff.typer, "confirm", _confirm)
+    chunk = Chunk(path="A-1", name="auth", file_scope_estimate=[], requirements_slice="slice", depth=1)
+    generator.run_generator(chunk, cfg)
+    overview_stage.run_draft_overview(cfg)
+    # Stub the review so only the handoff prompt is exercised.
+    monkeypatch.setattr(requirements_stage.prose_review, "review_document", _noop_review)
+    import asyncio
+
+    asyncio.run(requirements_stage.run_draft_requirements(cfg))
+    return {f.name: f.read_bytes().replace(str(tmp_path).encode(), b"<root>") for f in ws.glob("*_prompt.md")}
+
+
+async def _noop_review(*args, **kwargs):
+    return None
+
+
+def test_three_stage_prompts_en_have_no_directive_and_es_append_it(tmp_path, monkeypatch):
+    from dotharness.language import language_directive
+
+    en = _prompts_via_real_handoff(tmp_path / "en", monkeypatch, "en")
+    es = _prompts_via_real_handoff(tmp_path / "es", monkeypatch, "es")
+
+    directive = language_directive("es")
+    assert len(en) == len(es) == 3
+    assert len(directive) < 600
+    for name, en_bytes in en.items():
+        assert directive.encode() not in en_bytes
+        assert es[name] == en_bytes + b"\n\n" + directive.encode()
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+async def test_review_document_passes_language_and_does_not_skip(tmp_path, monkeypatch, language):
+    from types import SimpleNamespace
+
+    from dotharness.spec_prism_flow import prose_review
+    from dotharness.spec_prism_flow.config import ProseReviewConfig
+
+    seen = {}
+
+    async def _launch(backend, prompt, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(timed_out=False, not_found=False, returncode=0)
+
+    async def _toplevel(_p):
+        return tmp_path
+
+    monkeypatch.setattr(prose_review, "launch", _launch)
+    monkeypatch.setattr(prose_review, "git_toplevel", _toplevel)
+    target = tmp_path / "doc.md"
+    target.write_text("x")
+
+    await prose_review.review_document(ProseReviewConfig(enabled=True), target, language)
+
+    assert seen["target_language"] == language
+
+
+async def test_review_document_default_language_is_en(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from dotharness.spec_prism_flow import prose_review
+    from dotharness.spec_prism_flow.config import ProseReviewConfig
+
+    seen = {}
+
+    async def _launch(backend, prompt, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(timed_out=False, not_found=False, returncode=0)
+
+    async def _toplevel(_p):
+        return tmp_path
+
+    monkeypatch.setattr(prose_review, "launch", _launch)
+    monkeypatch.setattr(prose_review, "git_toplevel", _toplevel)
+    target = tmp_path / "doc.md"
+    target.write_text("x")
+
+    await prose_review.review_document(ProseReviewConfig(enabled=True), target)
+
+    assert seen["target_language"] == "en"

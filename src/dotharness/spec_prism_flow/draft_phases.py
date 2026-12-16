@@ -242,7 +242,7 @@ async def run_draft_phases(cfg: SpecPrismFlowConfig) -> DraftPhasesResult:
     for label, rendered in rendered_files:
         out_path = cfg.plan.phase_dir / label
         out_path.write_text(rendered)
-        await prose_review.review_document(cfg.prose_review, out_path)
+        await prose_review.review_document(cfg.prose_review, out_path, target_language=cfg.target_language)
         try:
             parse_phase_file(out_path)
         except PhaseFileError as exc:

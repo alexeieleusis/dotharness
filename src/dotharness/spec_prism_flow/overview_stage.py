@@ -67,6 +67,7 @@ def run_draft_overview(cfg: SpecPrismFlowConfig) -> tuple[Path, Path | None]:
             prompt_text,
             cfg.plan.workspace_dir,
             stage_name=_STAGE_NAME,
+            target_language=cfg.target_language,
             output_filename=OVERVIEW_FILENAME,
         )
     except handoff.HandoffError as e:

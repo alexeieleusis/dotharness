@@ -283,3 +283,28 @@ def test_invalid_backend_messages_are_exact(tmp_path):
     with pytest.raises(ConfigError) as pr_exc:
         load_config(_write(tmp_path, MINIMAL_TOML + '\n[prose_review]\nbackend = "bogus"\n'))
     assert str(pr_exc.value) == "Invalid prose_review.backend 'bogus': must be 'claude', 'opencode' or 'pi'"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("", "en"),
+        ('target_language = "en"\n', "en"),
+        ('target_language = "es"\n', "es"),
+        ('target_language = "ES "\n', "es"),
+    ],
+)
+def test_target_language_valid(tmp_path, line, expected, caplog):
+    cfg = load_config(_write(tmp_path, line + MINIMAL_TOML))
+
+    assert cfg.target_language == expected
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("line", ['target_language = "fr"\n', "target_language = 3\n", 'target_language = ""\n'])
+def test_target_language_invalid_falls_back_with_one_warning(tmp_path, line, caplog):
+    with caplog.at_level("WARNING"):
+        cfg = load_config(_write(tmp_path, line + MINIMAL_TOML))
+
+    assert cfg.target_language == "en"
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
