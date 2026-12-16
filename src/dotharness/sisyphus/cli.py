@@ -275,7 +275,12 @@ def _resolve_label_remover(
 
 def _make_runner(config: SisyphusConfig, repo_dir: Path) -> AgentRunner:
     if config.agent.backend:
-        return make_agent_runner(config.agent.backend, repo_dir, timeout_minutes=config.limits.max_run_minutes)
+        return make_agent_runner(
+            config.agent.backend,
+            repo_dir,
+            timeout_minutes=config.limits.max_run_minutes,
+            target_language=config.target_language,
+        )
     return _no_backend
 
 
@@ -296,6 +301,7 @@ def _make_runner_factory(config: SisyphusConfig, repo_dir: Path) -> RunnerFactor
             timeout_minutes=config.limits.max_run_minutes,
             phase=phase,
             model=resolution.model,
+            target_language=config.target_language,
         )
 
     return factory
@@ -619,6 +625,7 @@ async def _present_step(config: SisyphusConfig, services: Services, state: _RunS
         model=None if resolution is None else resolution.model,
         launcher=services.present_launcher,
         timeout_minutes=config.limits.presentation_timeout_minutes,
+        target_language=config.target_language,
     )
     paths = {r.item: r.record.path for r in state.results}
     for item, text in result.texts.items():

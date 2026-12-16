@@ -24,6 +24,26 @@ through `stack.pattern_set_names()` (see [`[refactor]`](#refactor)). That is pac
 The file names a command (`token_cmd`) and never holds a secret. The loader does not run `token_cmd` and does
 not read environment variables.
 
+## Top-level keys
+
+### `target_language`
+
+| Key | Type | Default |
+|---|---|---|
+| `target_language` | string | `en` |
+
+A top-level key: put it before the first `[table]` header. Values are `en` and `es` (lowercase ISO 639-1; the input is lowercased and stripped, so `" ES "` means `es`).
+With `en`, or no key, every prompt and every `<stage>_prompt.md` is byte-identical to before.
+With `es`, `launch` adds a Spanish directive to every prompt Sisyphus launches: each agent stage (`plan`, `build` and the others) and the presentation call.
+Protected tokens (code, identifiers, file paths, shell commands, CLI flags, JSON keys, schema and heading markers the harness parses, URLs, quoted source text, commit messages and PR titles) stay unchanged.
+The generated-by-an-automated-tool disclaimer on PR bodies stays English.
+
+An invalid value (for example `fr`, an empty string or a non-string) is not an error. Sisyphus logs one warning and uses `en`:
+
+```
+Invalid target_language '<value>': must be one of 'en' or 'es'; falling back to 'en'
+```
+
 ## Sections
 
 Only `[project]` is required. Every other section is optional. An absent optional key is `None` unless a

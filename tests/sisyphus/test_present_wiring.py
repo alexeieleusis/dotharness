@@ -396,3 +396,21 @@ def test_presentation_model_only_uses_tool_backend(tmp_path: Path, stops: dict[s
     assert _run(env).exit_code == 0
     assert launcher.backends == ["claude"]
     assert launcher.models == ["m-2"]
+
+
+@pytest.mark.parametrize(("line", "expected"), [("", "en"), ('target_language = "es"\n', "es")])
+def test_config_target_language_reaches_presentation_launcher(
+    tmp_path: Path, stops: dict[str, Any], line: str, expected: str
+) -> None:
+    stops["mode"] = {"A-1": "stop"}
+    seen: list[Any] = []
+
+    class Spy(Launcher):
+        async def __call__(self, backend: str | None, prompt: str, **kwargs: Any) -> RunResult:
+            seen.append(kwargs.get("target_language"))
+            return await super().__call__(backend, prompt, **kwargs)
+
+    env = _env(tmp_path, ["A-1"], Spy())
+    env.config.write_text(line + env.config.read_text())
+    assert _run(env).exit_code == 0
+    assert seen == [expected]

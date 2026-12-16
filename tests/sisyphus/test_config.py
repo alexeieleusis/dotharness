@@ -765,3 +765,33 @@ def test_model_on_other_phase_does_not_warn_in_sisyphus(tmp_path: Path, caplog: 
     with caplog.at_level(logging.WARNING, logger="dotharness.sisyphus.config"):
         load_config(write(tmp_path, MIN + '[agent.phases.build]\nmodel = "m"\n'))
     assert not caplog.records
+
+
+# ------------------------------------------------------------ target_language
+
+
+def test_target_language_absent_is_en(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        cfg = load_config(write(tmp_path, MIN))
+    assert cfg.target_language == "en"
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize(("value", "expected"), [('"es"', "es"), ('"ES "', "es"), ('"en"', "en")])
+def test_target_language_accepted(tmp_path: Path, value: str, expected: str, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        cfg = load_config(write(tmp_path, f"target_language = {value}\n{MIN}"))
+    assert cfg.target_language == expected
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("value", ['"fr"', '""', "3"])
+def test_target_language_invalid_falls_back_with_one_warning(
+    tmp_path: Path, value: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        cfg = load_config(write(tmp_path, f"target_language = {value}\n{MIN}"))
+    assert cfg.target_language == "en"
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "falling back to 'en'" in warnings[0].getMessage()

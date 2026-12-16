@@ -44,6 +44,7 @@ def make_agent_runner(
     timeout_minutes: float,
     phase: str | None = None,
     model: str | None = None,
+    target_language: str = "en",
 ) -> AgentRunner:
     """Agent runner for the configured backend, run in ``cwd`` (the dedicated clone).
 
@@ -53,6 +54,7 @@ def make_agent_runner(
     a backend that cannot start or a non-zero exit raises :class:`AgentError`, so a hung agent stops at a checkpoint
     and the clone lock is released. With ``phase`` the :class:`AgentError` text also names the phase; ``model`` is
     applied to the profile options through ``with_model`` (options without a model field are left as they are).
+    ``target_language`` is forwarded to the launcher, which adds the language directive (``en`` leaves the prompt as is).
     Errors raised by the shared layer itself (``ValueError``, ``TypeError``) propagate.
     """
     if backend not in backends.names():
@@ -61,7 +63,14 @@ def make_agent_runner(
     who = f"the {backend} backend" if phase is None else f"phase {phase} (the {backend} backend)"
 
     async def runner(prompt: str) -> None:
-        result = await run(backend, prompt, cwd=cwd, timeout=timeout_minutes * 60, backend_options=options)
+        result = await run(
+            backend,
+            prompt,
+            cwd=cwd,
+            timeout=timeout_minutes * 60,
+            backend_options=options,
+            target_language=target_language,
+        )
         if result.timed_out:
             raise AgentError(f"{who} timed out after {timeout_minutes} minutes")
         if result.not_found:

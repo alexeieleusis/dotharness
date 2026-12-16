@@ -21,6 +21,7 @@ from typing import Any
 from dotharness import backends
 from dotharness.backends.phases import PhaseResolution, resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
+from dotharness.language import DEFAULT_LANGUAGE, resolve_target_language
 from dotharness.paths import fallback_repo_slug, repo_slug_from_name
 from dotharness.sisyphus import stack
 
@@ -202,6 +203,8 @@ class SisyphusConfig:
     archive: ArchiveConfig = field(default_factory=ArchiveConfig)
     refactor: RefactorConfig = field(default_factory=RefactorConfig)
     prework: PreworkConfig = field(default_factory=PreworkConfig)
+    # Resolved language code (`en` or `es`) for every launched agent prompt; an invalid value already fell back to `en`.
+    target_language: str = DEFAULT_LANGUAGE
 
 
 def _table(raw: Any, name: str, allowed: tuple[str, ...], *, passthrough: bool = False) -> dict[str, Any]:
@@ -472,6 +475,7 @@ def _parse(data: dict[str, Any]) -> SisyphusConfig:
         "archive",
         "refactor",
         "prework",
+        "target_language",
     )
     for key in data:
         if key not in top:
@@ -494,6 +498,7 @@ def _parse(data: dict[str, Any]) -> SisyphusConfig:
         archive=_parse_archive(data["archive"]) if "archive" in data else ArchiveConfig(),
         refactor=_parse_refactor(data),
         prework=_parse_prework(data),
+        target_language=resolve_target_language(data.get("target_language"), "target_language"),
     )
 
 
