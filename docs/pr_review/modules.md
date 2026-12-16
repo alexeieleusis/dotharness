@@ -4,7 +4,7 @@
 
 ## Command modules
 
-Every command module reads and writes the code host through `dotharness.code_host` (`open_host` and the `CodeHost` interfaces). `runners/common.py` holds the shared readers and prompt builders on top of them. No runner builds a host CLI command itself. The remaining direct `git` calls use `common.run_cmd`.
+Every command module reads and writes the code host through `dotharness.code_host` (`open_host` and the `CodeHost` interfaces). The package `runners/common/` holds the shared readers on top of them. No runner builds a host CLI command itself. The remaining direct `git` calls use `common.process.run_cmd`.
 
 The `local-review` command lives in the package `dotharness.pr_review.runners.local_review`. See [`local-review`](commands/local-review.md) for how to use it. The package re-exports its public names, so imports like `from dotharness.pr_review.runners.local_review import run` keep working. Each name is defined in one submodule:
 
@@ -15,6 +15,24 @@ The `local-review` command lives in the package `dotharness.pr_review.runners.lo
 - `store`: the manifest, index and layout helpers: `read_manifest`, `write_manifest`, `review_dir_for`, `resolve_output_root`, `review_root_for_reset`, `reset`, `read_finding_status` and `write_finding_status`. Imports no backend, lock or orchestrator.
 - `review`: the review phase: `run`, `run_local_review` and `ReviewResult`.
 - `address`: the address phase (`--address`): `select_review_dir`, `collect_findings`, `address_findings` and `run_address_phase`.
+
+The shared runner helpers live in the package `dotharness.pr_review.runners.common`. The package facade (`__init__.py`) re-exports the moved names, so imports like `from dotharness.pr_review.runners.common import run_cmd` keep working. Each name is defined in one submodule, and the list includes the private names that tests patch. "Depends on" lists imports from sibling submodules in the package only:
+
+- `policy`: unsupported-capability policy: `Site`, `UnsupportedPolicy`, `UNSUPPORTED_CAPABILITY_POLICY`, `_CR_GET`, `_T`, `unsupported_policy`, `call_with_policy` and `call_or`. Depends on: none.
+- `markers`: review markers and predicates: `FOCUSED_REVIEW_MARKER`, `INLINE_REVIEW_MARKER`, `DESIGN_REVIEW_MARKER`, `TRACEABILITY_REVIEW_MARKER`, `REGRET_REVIEW_MARKER`, `CONVENTIONS_REVIEW_MARKER`, `_PR_LEVEL_PASS_MARKERS` and the `is_*_comment` predicates. Depends on: none.
+- `env_file`: env-file resolution: `resolve_env_file`, `env_file_args` and `env_file_error`. Depends on: none.
+- `vibe_heal`: vibe_heal context: `get_vibe_heal_context`, `_read_vibe_heal_review` and `_read_sonar_project_key`. Depends on: none.
+- `process`: subprocess shim: `run_cmd`, `_argv`, `log_called_process_output` and `TIMEOUT_GIT`. Depends on: none.
+- `traceability`: linked-ticket resolution: `resolve_linked_tickets`, `build_early_comment_context`, `post_no_linked_ticket_comment`, `TRACEABILITY_COMMENT_WINDOW_SECONDS` and the private helpers `_window_end`, `_fetch_early_window_comments`, `_ticket_from_work_item`, `_resolve_*`, `_get_work_item_or_none`, `_refs_budget_spent` and `_MAX_BODY_ISSUE_REFS`. Depends on: `markers`.
+- `comment_cache`: comment cache and thread merge: `fetch_pr_comments`, `merge_thread_state`, `find_reply_with_marker`, `find_last_reply_if_marked`, `PR_COMMENTS_SCRIPT_PATH` and `TIMEOUT_FETCH_COMMENTS`. Depends on: `markers`, `process`.
+- `git_errors`: git failure model: `FatalGitError`, `IdentifiedGitFailure`, `failure_summary`, `record_git_failure` and `skipped_prs_message`. Depends on: none.
+- `git_diff`: read-only git queries: `get_head_sha`, `is_ancestor`, `get_changed_files` and `get_file_diff`. Depends on: `process`.
+- `git_ops`: working-tree mutation: `git_detach_and_record`, `git_fetch_and_checkout`, `git_restore`, `git_abort_rebase`, `git_clean_working_dir`, `git_is_dirty`, `git_clean_if_dirty`, `reraise_git_failure_if_clean` and the private helpers `_git_restore_impl`, `_rebase_in_progress`, `_git_clean_working_dir_impl`, `_preserve_unpushed_commits` and `_first_line`. Depends on: `git_errors`, `process`.
+- `host_scaffold`: host scaffold and identity: `HostScaffold`, `host_selection`, `build_agent_base_env`, `agent_env`, `backend_env`, `open_host`, `repo_identity_check`, `local_identity_check`, `host_prompt_variables`, `host_token`, `host_current_user` and `is_change_request_open`. Depends on: none.
+- `change_requests`: change-request reads: `get_change_request`, `pr_from_url`, `get_pr_base_branch`, `get_pr_head_sha`, `get_pr_description`, `author_matches` and `list_open_change_requests_matching_authors`. Depends on: `policy`.
+- `reviewers`: reviewer-request preservation: `get_requested_reviewers`, `was_review_requested`, `add_reviewer` and `preserve_reviewer_request`. Depends on: `policy`.
+- `pass_state`: pass-completion state: `has_*_comment`, `check_*_status`, `get_*_flagged_locations`, `fetch_review_threads` and the private helpers `_is_author`, `_read_or_none`, `_matching_comments`, `_matching_inline_comments` and `_T`. Depends on: `markers`.
+- `pr_level_pass`: PR-level pass skeleton: `run_pr_level_pass`. Depends on: none.
 
 The `ci-fix` command lives in `dotharness.pr_review.runners.ci_fix`. See [`ci-fix`](commands/ci-fix.md) for how to use it. Public names: `run`, `CiFixError`, `DIGEST_PREFIX`, `get_attempts` and `find_step_command`.
 

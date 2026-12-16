@@ -36,7 +36,7 @@ def _patch_run_cmd(side_effect):
     """Patch ``run_cmd`` where ci_fix uses it and in ``common`` (``git_abort_rebase`` runs git from there)."""
     with (
         patch(P + "run_cmd", side_effect=side_effect),
-        patch("dotharness.pr_review.runners.common.run_cmd", side_effect=side_effect),
+        patch("dotharness.pr_review.runners.common.git_ops.run_cmd", side_effect=side_effect),
     ):
         yield
 
@@ -175,7 +175,7 @@ def _mocks(  # noqa: C901
     with (
         patch("dotharness.pr_review.state.XDG_DATA", tmp_path / "xdg"),
         patch(P + "acquire_lock", return_value=contextlib.nullcontext()),
-        patch("dotharness.pr_review.runners.common.create_code_host", return_value=code_host),
+        patch("dotharness.pr_review.runners.common.host_scaffold.create_code_host", return_value=code_host),
         patch(
             P + "find_step_command",
             return_value=_Step("Run checks", "make check", "src/dotharness/pr_review/runners/pr-review"),
@@ -183,8 +183,8 @@ def _mocks(  # noqa: C901
         patch(P + "git_detach_and_record", return_value="orig"),
         patch(P + "git_fetch_and_checkout") as checkout,
         patch(P + "git_restore") as restore,
-        patch("dotharness.pr_review.runners.common.git_clean_working_dir", return_value=True) as clean,
-        patch("dotharness.pr_review.runners.common.git_is_dirty", return_value=False) as dirty,
+        patch("dotharness.pr_review.runners.common.git_ops.git_clean_working_dir", return_value=True) as clean,
+        patch("dotharness.pr_review.runners.common.git_ops.git_is_dirty", return_value=False) as dirty,
         patch(P + "_run_step", side_effect=step_results) as run_step,
         _patch_run_cmd(side_effect=fake_run_cmd),
         patch(P + "Backend", return_value=backend) as backend_cls,

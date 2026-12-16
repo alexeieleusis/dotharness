@@ -26,7 +26,7 @@ def clean_mock():
     with (
         patch("dotharness.pr_review.runners.review_prs.git_clean_working_dir") as m,
         # The shared failure helper calls the common-module binding; point it at the same mock.
-        patch("dotharness.pr_review.runners.common.git_clean_working_dir", m),
+        patch("dotharness.pr_review.runners.common.git_ops.git_clean_working_dir", m),
     ):
         yield m
 
@@ -35,7 +35,7 @@ def clean_mock():
 def dirty_mock(clean_mock):
     """The failure-path probe runs real git otherwise; default to a successful clean and a clean tree."""
     clean_mock.return_value = True
-    with patch("dotharness.pr_review.runners.common.git_is_dirty", return_value=False) as m:
+    with patch("dotharness.pr_review.runners.common.git_ops.git_is_dirty", return_value=False) as m:
         yield m
 
 

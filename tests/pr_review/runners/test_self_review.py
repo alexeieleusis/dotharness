@@ -23,7 +23,7 @@ def _default_not_previously_requested():
     _process_single_pr invocation. Default it to False so tests that don't care about
     reviewer preservation don't hit the network; the tests that do care override this
     within their own `with patch(...)` block."""
-    with patch("dotharness.pr_review.runners.common.was_review_requested", return_value=False):
+    with patch("dotharness.pr_review.runners.common.reviewers.was_review_requested", return_value=False):
         yield
 
 
@@ -1555,8 +1555,8 @@ async def test_re_requests_review_when_previously_requested_on_assigned_pr(tmp_x
         patch("dotharness.pr_review.runners.self_review.get_changed_files", return_value=["src/foo.py"]),
         patch("dotharness.pr_review.runners.self_review.get_file_diff", return_value="@@diff"),
         patch("dotharness.pr_review.runners.self_review.Backend") as mock_be,
-        patch("dotharness.pr_review.runners.common.was_review_requested", return_value=True),
-        patch("dotharness.pr_review.runners.common.add_reviewer") as mock_add_reviewer,
+        patch("dotharness.pr_review.runners.common.reviewers.was_review_requested", return_value=True),
+        patch("dotharness.pr_review.runners.common.reviewers.add_reviewer") as mock_add_reviewer,
     ):
         mock_be.return_value.run = AsyncMock()
         mock_be.return_value.run.return_value = MagicMock(returncode=0)
@@ -1594,7 +1594,7 @@ async def test_does_not_re_request_review_if_not_previously_requested(tmp_xdg, t
         patch("dotharness.pr_review.runners.self_review.get_changed_files", return_value=["src/foo.py"]),
         patch("dotharness.pr_review.runners.self_review.get_file_diff", return_value="@@diff"),
         patch("dotharness.pr_review.runners.self_review.Backend") as mock_be,
-        patch("dotharness.pr_review.runners.common.add_reviewer") as mock_add_reviewer,
+        patch("dotharness.pr_review.runners.common.reviewers.add_reviewer") as mock_add_reviewer,
     ):
         mock_be.return_value.run = AsyncMock()
         mock_be.return_value.run.return_value = MagicMock(returncode=0)

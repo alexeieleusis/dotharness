@@ -8,7 +8,7 @@ import pytest
 
 from dotharness.pr_review.runners.common import TIMEOUT_GIT, git_clean_working_dir, git_is_dirty
 
-RUN_CMD = "dotharness.pr_review.runners.common.run_cmd"
+RUN_CMD = "dotharness.pr_review.runners.common.git_ops.run_cmd"
 
 
 def _git(cwd, *args):

@@ -62,7 +62,7 @@ def git_calls(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls.append(list(args))
         return real(args, *a, **kw)
 
-    monkeypatch.setattr(common.subprocess, "Popen", spy)
+    monkeypatch.setattr(common.process.subprocess, "Popen", spy)
     return calls
 
 
@@ -344,7 +344,7 @@ async def test_default_range_still_origin_triple_dot(repo: Path, monkeypatch: py
         seen.append(list(args))
         return real(args, *a, **kw)
 
-    monkeypatch.setattr(common.subprocess, "Popen", spy)
+    monkeypatch.setattr(common.process.subprocess, "Popen", spy)
     git(repo, "update-ref", "refs/remotes/origin/main", "main")
     assert (await get_changed_files("main", str(repo), _env())) == ["b.txt"]
     assert "+x" in (await get_file_diff("b.txt", "main", str(repo), _env()))

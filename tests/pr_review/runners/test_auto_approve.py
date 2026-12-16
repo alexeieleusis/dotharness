@@ -75,8 +75,8 @@ def _mocks(prs=None, size=None, host=None):
         patch(p + "git_detach_and_record", return_value="orig"),
         patch(p + "_checkout_pr_head", return_value="sha1") as checkout,
         patch(p + "git_restore") as restore,
-        patch("dotharness.pr_review.runners.common.git_clean_working_dir", return_value=True) as clean,
-        patch("dotharness.pr_review.runners.common.git_is_dirty", return_value=False) as dirty,
+        patch("dotharness.pr_review.runners.common.git_ops.git_clean_working_dir", return_value=True) as clean,
+        patch("dotharness.pr_review.runners.common.git_ops.git_is_dirty", return_value=False) as dirty,
         patch(p + "evaluate_size", return_value=size or _size()) as ev,
         patch(p + "check_timing_gate", return_value=GateResult(GateStatus.PASSED, "zero-findings")) as gate,
         patch(p + "check_approval_safety", return_value=SafetyResult(SafetyStatus.SAFE, "ok", "sha1")) as safety,
@@ -489,8 +489,8 @@ async def test_checkout_pr_head_probes_before_checkout(tmp_path, dirty, cleaned)
         return MagicMock(returncode=0, stdout=b"", stderr=b"")
 
     with (
-        patch("dotharness.pr_review.runners.common.git_is_dirty", probe),
-        patch("dotharness.pr_review.runners.common.git_clean_working_dir", clean),
+        patch("dotharness.pr_review.runners.common.git_ops.git_is_dirty", probe),
+        patch("dotharness.pr_review.runners.common.git_ops.git_clean_working_dir", clean),
         patch(p + "run_cmd", run),
         patch(p + "get_head_sha", return_value="head"),
     ):

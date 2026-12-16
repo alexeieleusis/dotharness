@@ -88,14 +88,14 @@ async def test_get_pr_description_returns_empty_on_failure():
 
 
 async def test_get_changed_files_parses_output(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=b"src/foo.py\nsrc/bar.py\n")
         result = await get_changed_files("main", str(tmp_path), {})
     assert result == ["src/foo.py", "src/bar.py"]
 
 
 async def test_get_changed_files_uses_local_git(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=b"")
         await get_changed_files("main", str(tmp_path), {})
     cmd = mock_run.call_args.args[0]
@@ -103,14 +103,14 @@ async def test_get_changed_files_uses_local_git(tmp_path):
 
 
 async def test_get_changed_files_returns_empty_list_on_failure(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=1, stdout=b"", stderr=b"error")
         result = await get_changed_files("main", str(tmp_path), {})
     assert result == []
 
 
 async def test_get_changed_files_skips_blank_lines(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=b"a.py\n\nb.py\n")
         result = await get_changed_files("main", str(tmp_path), {})
     assert result == ["a.py", "b.py"]
@@ -120,8 +120,8 @@ async def test_get_changed_files_warns_on_sha_mismatch(tmp_path):
     sha_response = MagicMock(returncode=0, stdout=b"aaa111\n")
     diff_response = MagicMock(returncode=0, stdout=b"src/foo.py\n")
     with (
-        patch("dotharness.pr_review.runners.common.run_cmd", side_effect=[sha_response, diff_response]),
-        patch("dotharness.pr_review.runners.common.logger") as mock_log,
+        patch("dotharness.pr_review.runners.common.git_diff.run_cmd", side_effect=[sha_response, diff_response]),
+        patch("dotharness.pr_review.runners.common.git_diff.logger") as mock_log,
     ):
         result = await get_changed_files("main", str(tmp_path), {}, expected_sha="bbb222")
     assert result == ["src/foo.py"]
@@ -132,13 +132,13 @@ async def test_get_changed_files_warns_on_sha_mismatch(tmp_path):
 
 async def test_get_changed_files_no_sha_check_when_expected_empty(tmp_path):
     diff_response = MagicMock(returncode=0, stdout=b"src/foo.py\n")
-    with patch("dotharness.pr_review.runners.common.run_cmd", return_value=diff_response) as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd", return_value=diff_response) as mock_run:
         await get_changed_files("main", str(tmp_path), {})
     assert mock_run.call_count == 1
 
 
 async def test_get_file_diff_constructs_correct_command(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=b"")
         await get_file_diff("src/foo.py", "main", str(tmp_path), {})
     cmd = mock_run.call_args.args[0]
@@ -146,14 +146,14 @@ async def test_get_file_diff_constructs_correct_command(tmp_path):
 
 
 async def test_get_file_diff_returns_diff_as_string(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout=b"@@ -1 +1 @@\n+new line\n")
         result = await get_file_diff("src/foo.py", "main", str(tmp_path), {})
     assert result == "@@ -1 +1 @@\n+new line\n"
 
 
 async def test_get_file_diff_returns_empty_on_failure(tmp_path):
-    with patch("dotharness.pr_review.runners.common.run_cmd") as mock_run:
+    with patch("dotharness.pr_review.runners.common.git_diff.run_cmd") as mock_run:
         mock_run.return_value = MagicMock(returncode=1, stdout=b"")
         result = await get_file_diff("src/foo.py", "main", str(tmp_path), {})
     assert result == ""

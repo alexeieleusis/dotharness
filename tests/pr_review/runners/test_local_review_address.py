@@ -875,7 +875,7 @@ def test_full_command_without_remotes_or_gh(
             git_calls.append([str(arg) for arg in cmd])
         return await real_run(cmd, *a, **kw)
 
-    monkeypatch.setattr(common, "run", spy)
+    monkeypatch.setattr(common.process, "run", spy)
     monkeypatch.setattr("dotharness.pr_review.runners.local_review.address.Backend", CliStub)  # `_make_backend` owner
     r = CliRunner().invoke(cli, ["run", "--config", str(cfg_path), "local-review", "--address"])
     assert r.exit_code == 0, r.output
