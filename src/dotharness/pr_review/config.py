@@ -620,6 +620,7 @@ QUINT_MIN_VERSION: tuple[int, int, int] = (0, 35, 0)
 QUINT_SUBMODULE = "vendor/quint"
 _QUINT_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _QUINT_CMD_TIMEOUT = 120
+_QUINT_BINARY_NOT_FOUND = "quint binary not found"
 
 
 @dataclass(frozen=True)
@@ -664,15 +665,15 @@ def check_quint_availability(
     # shutil.which resolves both a bare command name (PATH) and an explicit path.
     binary = which(quint.quint_path or "quint")
     if not binary:
-        return QuintAvailability(active=False, reason="quint binary not found")
+        return QuintAvailability(active=False, reason=_QUINT_BINARY_NOT_FOUND)
     try:
         proc = run([binary, "--version"], capture_output=True, text=True, timeout=_QUINT_CMD_TIMEOUT, check=False)
     except (OSError, subprocess.SubprocessError):
-        return QuintAvailability(active=False, reason="quint binary not found", binary=binary)
+        return QuintAvailability(active=False, reason=_QUINT_BINARY_NOT_FOUND, binary=binary)
     version = _parse_quint_version(proc.stdout or "") if proc.returncode == 0 else None
     if version is None:
         # An unparsable --version is treated exactly like a missing binary.
-        return QuintAvailability(active=False, reason="quint binary not found", binary=binary)
+        return QuintAvailability(active=False, reason=_QUINT_BINARY_NOT_FOUND, binary=binary)
     if version < QUINT_MIN_VERSION:
         need = ".".join(map(str, QUINT_MIN_VERSION))
         got = ".".join(map(str, version))
