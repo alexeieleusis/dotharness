@@ -113,6 +113,29 @@ def _trim(text: str | None) -> str:
     return text if len(text) <= MAX_TRACE_CHARS else text[:MAX_TRACE_CHARS] + "\n[trace truncated]"
 
 
+def _describe_invariants(result: AnalysisResult) -> list[str]:
+    lines = []
+    for inv in result.invariants:
+        if inv.violated:
+            lines.append(f"- {inv.name}: VIOLATED. Checker trace from this run:\n{_trim(inv.trace)}")
+        elif inv.error:
+            lines.append(f"- {inv.name}: could not be checked")
+        else:
+            lines.append(f"- {inv.name}: no violation found in the sampled runs")
+    return lines or ["- (none checked)"]
+
+
+def _witness_state(wit: quint_analysis.WitnessOutcome) -> str:
+    if wit.error:
+        return "could not be checked"
+    return "reached" if wit.reached else "NOT reached"
+
+
+def _describe_witnesses(result: AnalysisResult) -> list[str]:
+    lines = [f"- {wit.observation}: {_witness_state(wit)}" for wit in result.witnesses]
+    return lines or ["- (none checked)"]
+
+
 def describe_analysis(
     files: Sequence[SelectedFile], assumptions: Sequence[str], result: AnalysisResult, model: Path
 ) -> str:
@@ -122,21 +145,9 @@ def describe_analysis(
     out += ["", "Assumptions recorded in the model:"]
     out += [f"- {a}" for a in assumptions] or ["- (none recorded)"]
     out += ["", "Invariants (checked by random simulation):"]
-    for inv in result.invariants:
-        if inv.violated:
-            out.append(f"- {inv.name}: VIOLATED. Checker trace from this run:\n{_trim(inv.trace)}")
-        elif inv.error:
-            out.append(f"- {inv.name}: could not be checked")
-        else:
-            out.append(f"- {inv.name}: no violation found in the sampled runs")
-    if not result.invariants:
-        out.append("- (none checked)")
+    out += _describe_invariants(result)
     out += ["", "Witnesses (is the scenario reachable?):"]
-    for wit in result.witnesses:
-        state = "could not be checked" if wit.error else ("reached" if wit.reached else "NOT reached")
-        out.append(f"- {wit.observation}: {state}")
-    if not result.witnesses:
-        out.append("- (none checked)")
+    out += _describe_witnesses(result)
     verify = result.verify or "not run"
     out += ["", f"Exhaustive check (verify): {verify}"]
     if result.verify == quint_analysis.VERIFY_VIOLATION:
