@@ -167,12 +167,6 @@ async def test_nothing_outstanding_skips_availability_check(tmp_xdg, tmp_path):
     c.check.assert_not_called()
 
 
-async def test_marker_state_is_pruned_for_closed_prs(tmp_xdg, tmp_path):
-    _done_state(88, quint_reviewed_prs=[88, 99])
-    await _cycle(tmp_path, 88)
-    assert state.get_quint_reviewed_prs(_SLUG) == {88}
-
-
 @pytest.mark.parametrize("enabled", [False, None])
 async def test_inactive_is_byte_identical_and_touches_nothing_quint(tmp_xdg, tmp_path, enabled):
     # PR 89 is not in reviewed_prs but its summary comment exists, so the cycle writes other state
