@@ -329,7 +329,7 @@ The quint review runs once per PR and is not re-run when new commits are pushed.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | boolean | `false` | Turns the quint review on. With no `[quint]` section, or `enabled = false`, behaviour, prompts and state are byte-identical to today: no new reads, state keys, backend calls or submodule sync. |
+| `enabled` | boolean | `false` | Turns the quint review on. |
 | `paths` | list of strings | `[]` (empty) | Globs that select eligible PRs. A PR is eligible when a changed file matches one of them. An empty list makes every PR eligible. When no changed file matches, the pass makes no backend call and posts no comment. |
 | `max_files` | integer | `50` | Most changed files the spec step writes a model for. |
 | `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
@@ -340,15 +340,21 @@ The quint review runs once per PR and is not re-run when new commits are pushed.
 | `budget_minutes` | integer | `80` | Wall-clock budget for the whole pass, in minutes. |
 | `step_timeout_minutes` | integer | `20` | Wall-clock limit for each step, in minutes. |
 
-The integer keys must be positive integers. A boolean, a non-integer or a value below 1 raises `ConfigError`, as does a non-boolean `enabled`, `verify` or `keep`, a `paths` that is not a list of strings, a `quint_path` that is not a string, or a `[quint]` that is not a table. An unknown key in `[quint]` raises `ConfigError`.
+The integer keys must be positive integers. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
+
+- A non-boolean `enabled`, `verify` or `keep`.
+- A `paths` that is not a list of strings.
+- A `quint_path` that is not a string.
+- A `[quint]` that is not a table.
+- An unknown key in `[quint]`.
 
 **Phase keys.** The four steps (triage, spec, consolidate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own.
 
-**Availability.** When `enabled = true`, each pass first checks that the `quint` binary is found and is version 0.35.0 or later, and that the `vendor/quint` submodule is synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so it is tried again in the next cycle. Nothing is posted and no state changes.
+**Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
 
-**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on the short comment the harness posts when the model still fails its checks after the repair attempts, and on the comment posted when triage decides the PR is not worth modelling.
+**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
 
-**State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state: for it, a PR is done when the marker is in its PR comments, and an unavailable Quint is skipped silently in each cycle. The key behaves as follows:
+**State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state. For it, a PR is done when the marker is in its PR comments. It skips an unavailable Quint silently in each cycle. The key behaves as follows:
 
 - It is written lazily, and only for a PR whose pass ended marked. A PR whose pass failed or was skipped as unavailable is not added, and is retried.
 - It is not part of the state defaults. A repo that never enables the quint review never gets the key.

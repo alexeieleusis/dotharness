@@ -71,7 +71,7 @@ def render_spec_prompt(
 def build_spec_repair_prompt(spec: Path, error_text: str) -> str:
     """The repair prompt for the spec step; the Quint error text goes only to the agent (FR-5)."""
     return (
-        f"The Quint spec at {spec} does not typecheck. Fix it in place, editing only that file, and change nothing "
+        f"The Quint spec at {spec} does not typecheck. Fix it in place. Edit only that file. Change nothing "
         f"else. Do not ask questions. Keep every `// ASSUMPTION:` comment. The typechecker reported:\n\n{error_text}\n"
     )
 
@@ -102,7 +102,7 @@ def render_consolidate_prompt(
 def build_consolidate_repair_prompt(model: Path, error_text: str) -> str:
     """The repair prompt for the consolidate step; the Quint error text goes only to the agent (FR-5)."""
     return (
-        f"The merged Quint model at {model} does not typecheck. Fix it in place, editing only that file, and change "
+        f"The merged Quint model at {model} does not typecheck. Fix it in place. Edit only that file. Change "
         f"nothing else. Do not ask questions. Keep every `// ASSUMPTION:` comment and every invariant and witness "
         f"name. The typechecker reported:\n\n{error_text}\n"
     )
@@ -153,7 +153,7 @@ def describe_analysis(
     if result.verify == quint_analysis.VERIFY_VIOLATION:
         out.append(f"Checker trace from this run:\n{_trim(result.verify_trace)}")
     if result.timed_out:
-        out.append("The analysis hit its time limit: the results above are partial. Say so in the comment.")
+        out.append("The analysis reached its time limit. The results above are partial. Say so in the comment.")
     out += ["", f"The model file (read-only, for your reference): {model}", ""]
     return "\n".join(out)
 

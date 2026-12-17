@@ -7,7 +7,7 @@ from the formerly standalone `harness` tool in I-3 (#165). See the
 The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ on purpose. The config files keep the old
 prefix so existing setups keep working.
 
-An optional quint review adds one extra review pass to `self-review` and `review-requested`. It is off by default. See [`[quint]`](pr_review/configuration.md#quint).
+An optional quint review adds one review pass to `self-review` and `review-requested`. It is off by default. For details, see [`[quint]`](pr_review/configuration.md#quint).
 
 ## Pages
 
