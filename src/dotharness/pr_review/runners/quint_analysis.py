@@ -21,6 +21,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from dotharness.pr_review.config import QuintConfig
 
@@ -51,6 +52,20 @@ VIOLATION_MARKER = "[violation]"
 # first trace that reaches it); not reached -> "[not observed]" (exit 1).
 OBSERVED_MARKER = "[observed]"
 NOT_OBSERVED_MARKER = "[not observed]"
+
+# P2 limit (not user-settable, DEC-5). Applied to the one check that had no cap: `quint typecheck` inside `analyse`.
+INIT_CHECK_TIMEOUT_SECONDS = 10
+
+# Check statuses (R-1.3).
+STATUS_DONE = "done"
+STATUS_REFUSED = "refused"
+STATUS_ERROR = "error"
+STATUS_DID_NOT_FINISH = "did_not_finish"
+CheckStatus = Literal["done", "refused", "error", "did_not_finish"]
+
+# OD-4 (open): which output separates "the solver or Apalache refuses a construct" from a plain error.
+# No recorded refusal output exists in the repository, so these markers are provisional guesses.
+REFUSAL_MARKERS = ("unsupported", "not supported", "unimplemented", "not implemented")
 
 
 def build_typecheck_argv(quint: str, spec: Path) -> list[str]:
@@ -141,6 +156,17 @@ class WitnessOutcome:
 
 
 @dataclass
+class CheckRecord:
+    """One quint process: what ran, with which seed, for how long, and how it ended (G7)."""
+
+    name: str
+    argv: list[str]
+    seed: int | None
+    duration: float
+    status: CheckStatus
+
+
+@dataclass
 class AnalysisResult:
     typecheck: TypecheckResult
     invariants: list[InvariantOutcome] = field(default_factory=list)
@@ -149,6 +175,7 @@ class AnalysisResult:
     verify_trace: str | None = None
     timed_out: bool = False
     durations: dict[str, float] = field(default_factory=dict)
+    checks: list[CheckRecord] = field(default_factory=list)
 
     @property
     def verify_completed(self) -> bool:
@@ -169,6 +196,21 @@ class _Deadline:
 
     def remaining(self) -> float:
         return self._end - self._clock()
+
+
+def classify_ending(res: _Run) -> CheckStatus:
+    """Status of one finished process. The only place that maps exit codes and output to a status (OD-4)."""
+    if res.timed_out:
+        return STATUS_DID_NOT_FINISH
+    lowered = res.output.lower()
+    if res.returncode != 0 and any(marker in lowered for marker in REFUSAL_MARKERS):
+        return STATUS_REFUSED
+    if res.returncode == 0:
+        return STATUS_DONE
+    # A verdict ("violation", "not observed") means the process finished; judging it is model classification.
+    if any(m in res.output for m in (VIOLATION_MARKER, NOT_OBSERVED_MARKER)):
+        return STATUS_DONE
+    return STATUS_ERROR
 
 
 def _typecheck_result(res: _Run) -> TypecheckResult:
@@ -246,17 +288,20 @@ def analyse(
     deadline = _Deadline(cfg.step_timeout_minutes * 60, clock)
     cwd = spec.parent
     durations: dict[str, float] = {}
+    checks: list[CheckRecord] = []
 
-    def timed(name: str, argv: list[str], cap: float | None = None) -> _Run:
+    def timed(name: str, argv: list[str], cap: float | None = None, seed: int | None = None) -> _Run:
         start = clock()
-        logger.info("quint: %s: %s", name, " ".join(argv))
         res = _run(argv, deadline, cwd, run, cap=cap)
-        durations[name] = clock() - start
+        duration = clock() - start
+        durations[name] = duration
+        checks.append(CheckRecord(name, list(argv), seed, duration, classify_ending(res)))
+        logger.info("quint: %s: %.1fs", name, duration)  # no argv, env or output in logs (NF-4)
         return res
 
-    tc = timed("typecheck", build_typecheck_argv(quint, spec))
+    tc = timed("typecheck", build_typecheck_argv(quint, spec), INIT_CHECK_TIMEOUT_SECONDS)
     tc_result = _typecheck_result(tc)
-    result = AnalysisResult(typecheck=tc_result, durations=durations)
+    result = AnalysisResult(typecheck=tc_result, durations=durations, checks=checks)
     if not tc_result.passed:
         result.timed_out = tc.timed_out
         return result
@@ -284,7 +329,7 @@ def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult,
         return
     cap = cfg.simulate_timeout_seconds
     argv = build_invariant_argv(quint, spec, invariants, cfg.max_samples, max_steps=cfg.max_steps, seed=cfg.seed)
-    res = timed("invariants", argv, cap)
+    res = timed("invariants", argv, cap, cfg.seed)
     if res.timed_out:
         result.timed_out = True
         result.invariants += [InvariantOutcome(inv, False, error=True) for inv in invariants]
@@ -307,6 +352,7 @@ def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult,
             f"invariant:{inv}",
             build_invariant_argv(quint, spec, inv, cfg.max_samples, max_steps=cfg.max_steps, seed=cfg.seed),
             cap,
+            cfg.seed,
         )
         violated = parse_violation(one.returncode, one.output)
         result.invariants.append(
@@ -328,6 +374,7 @@ def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, d
             f"witness:{obs}",
             build_witness_argv(quint, spec, obs, max_samples=cfg.max_samples, seed=cfg.seed),
             cfg.simulate_timeout_seconds,
+            cfg.seed,
         )
         reached = witness_reached(res.returncode, res.output)
         if not reached and not res.timed_out and java_available and cfg.verify and deadline.remaining() > 0:

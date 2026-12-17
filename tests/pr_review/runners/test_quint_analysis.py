@@ -194,7 +194,11 @@ def test_deadline_shared_across_steps(tmp_path):
         run=run,
         clock=lambda: t[0],
     )
-    assert seen == [1200, 800, 400]  # typecheck, invariants, w1; then the deadline is gone
+    assert seen == [
+        qa.INIT_CHECK_TIMEOUT_SECONDS,
+        800,
+        400,
+    ]  # typecheck (capped), invariants, w1; then the deadline is gone
     assert res.timed_out and [w.error for w in res.witnesses] == [True, True, True]
 
 
@@ -277,3 +281,124 @@ def test_log_pilot(caplog):
     assert "trace" not in line
     with pytest.raises(ValueError):
         qa.log_pilot(outcome="bogus")
+
+
+# --- check records (R-1.3, R-1.5, R-1.8, R-1.14) ---
+
+
+def _statuses(res):
+    return {c.name: c.status for c in res.checks}
+
+
+def test_records_carry_argv_seed_and_duration(tmp_path):
+    t = [0.0]
+
+    def run(argv, **kw):
+        t[0] += 2
+        return subprocess.CompletedProcess(argv, 0, stdout=RUN_OK, stderr="")
+
+    run_calls = []
+    res = qa.analyse(
+        tmp_path / "s.qnt",
+        QuintConfig(seed=5),
+        invariants=["a"],
+        witnesses=["w"],
+        run=lambda argv, **kw: run_calls.append(argv) or run(argv, **kw),
+        clock=lambda: t[0],
+    )
+    assert [c.argv for c in res.checks] == run_calls  # exact, in execution order
+    by_name = {c.name: c for c in res.checks}
+    assert by_name["typecheck"].seed is None and by_name["verify"].seed is None
+    assert by_name["invariants"].seed == 5 and by_name["witness:w"].seed == 5
+    assert all(c.duration == 2 and c.status == "done" for c in res.checks)
+    assert res.durations == {c.name: c.duration for c in res.checks}  # durations stays populated
+
+
+def test_status_done_refused_error_and_cap(tmp_path):
+    cases = [
+        ((0, RUN_OK), "done"),
+        ((1, "error: construct is unsupported by the solver"), "refused"),
+        ((1, "error: crashed"), "error"),
+    ]
+    for (rc, out), want in cases:
+        res = qa.analyse(
+            tmp_path / "s.qnt",
+            QuintConfig(verify=False),
+            invariants=["i"],
+            run=make_run(lambda a, rc=rc, out=out: (0, "") if "typecheck" in a else (rc, out)),
+        )
+        assert _statuses(res)["invariants"] == want
+
+
+def test_status_oserror_is_error(tmp_path):
+    def run(argv, **kw):
+        if "verify" in argv:
+            raise OSError
+        return subprocess.CompletedProcess(argv, 0, stdout=RUN_OK, stderr="")
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], run=run)
+    assert _statuses(res)["verify"] == "error"
+
+
+def test_status_did_not_finish_by_cap(tmp_path):
+    def run(argv, **kw):
+        if "verify" in argv:
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(argv, 0, stdout=RUN_OK, stderr="")
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], run=run)
+    assert _statuses(res)["verify"] == "did_not_finish" and not res.timed_out
+
+
+def test_status_did_not_finish_by_deadline(tmp_path):
+    t = [0.0]
+
+    def run(argv, **kw):
+        t[0] += 2000  # past the 20-minute deadline
+        return subprocess.CompletedProcess(argv, 0, stdout=RUN_OK, stderr="")
+
+    res = qa.analyse(
+        tmp_path / "s.qnt",
+        QuintConfig(verify=False, step_timeout_minutes=20, simulate_timeout_seconds=10_000),
+        invariants=["a"],
+        witnesses=["w"],
+        run=run,
+        clock=lambda: t[0],
+    )
+    assert res.timed_out
+    # typecheck ran; the invariants check found the deadline gone and never started a process.
+    assert _statuses(res)["invariants"] == "did_not_finish"
+    assert res.checks[-1].status == "did_not_finish" and res.checks[-1].status != "error"
+
+
+def test_errored_check_does_not_stop_later_checks(tmp_path):
+    def script(argv):
+        if "typecheck" in argv:
+            return 0, ""
+        if "--observation=w" in argv:
+            return 1, NOT_OBSERVED
+        return 1, "error: crashed"  # invariants, per-invariant retry, verify
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], witnesses=["w"], run=make_run(script))
+    names = [c.name for c in res.checks]
+    assert names[:2] == ["typecheck", "invariants"] and "witness:w" in names and "verify" in names
+    assert _statuses(res)["invariants"] == "error"
+
+
+def test_typecheck_and_witness_caps(tmp_path):
+    run = make_run(ok_script)
+    cfg = QuintConfig(verify=False)
+    qa.analyse(tmp_path / "s.qnt", cfg, witnesses=["w"], run=run)
+    assert run.calls[0][1]["timeout"] == qa.INIT_CHECK_TIMEOUT_SECONDS == 10
+    assert run.calls[1][1]["timeout"] == cfg.simulate_timeout_seconds
+
+
+def test_no_log_line_contains_argv(tmp_path, caplog):
+    run = make_run(ok_script)
+    with caplog.at_level(logging.DEBUG, logger=qa.logger.name):
+        res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["a"], witnesses=["w"], run=run)
+    assert caplog.records
+    for rec in caplog.records:
+        msg = rec.getMessage()
+        assert str(tmp_path) not in msg and "--seed" not in msg and RUN_OK not in msg
+    assert len(res.checks) >= 3
