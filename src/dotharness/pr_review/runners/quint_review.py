@@ -347,18 +347,24 @@ async def write_specs(
     if contract_for is None:
 
         async def contract_for(outcome: SpecOutcome) -> Path | None:
-            return await _write_contract(
-                backend,
-                outcome,
-                knowledge_dir=knowledge_dir,
-                pr_context=pr_context,
-                skills_dir=skills_dir,
-                temp_dir=temp_dir,
-                typecheck=typecheck,
-                repair_loop=repair_loop,
-                pr_section=pr_section,
-                timeout=file_timeout() if file_timeout is not None else quint.step_timeout_minutes * 60,
-            )
+            timeout = file_timeout() if file_timeout is not None else quint.step_timeout_minutes * 60
+            if timeout <= 0:
+                return None
+            try:
+                async with asyncio.timeout(timeout):
+                    return await _write_contract(
+                        backend,
+                        outcome,
+                        knowledge_dir=knowledge_dir,
+                        pr_context=pr_context,
+                        skills_dir=skills_dir,
+                        temp_dir=temp_dir,
+                        typecheck=typecheck,
+                        repair_loop=repair_loop,
+                        pr_section=pr_section,
+                    )
+            except TimeoutError:
+                return None
 
     for item in dependency_order(selected):
         index = indexes[item.path]
@@ -417,7 +423,6 @@ async def _write_contract(
     typecheck: Typecheck,
     repair_loop: RepairLoop,
     pr_section: str,
-    timeout: float,
 ) -> Path | None:
     """One extra spec-agent call that writes ``contract_<spec name>.qnt`` for a defective dependency (OD-13).
 
@@ -425,7 +430,7 @@ async def _write_contract(
     spec instead; this never raises.
     """
     full = outcome.spec
-    if full is None or timeout <= 0:
+    if full is None:
         return None
     contract = temp_dir / f"contract_{full.name}"
     prompt = render_contract_prompt(
@@ -454,7 +459,7 @@ async def _write_contract(
         return repair.passed
 
     try:
-        return contract if await asyncio.wait_for(attempt(), timeout=timeout) else None
+        return contract if await attempt() else None
     except (TimeoutError, subprocess.TimeoutExpired, RepairError):
         return None
     except Exception:
