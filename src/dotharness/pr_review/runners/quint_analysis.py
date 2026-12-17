@@ -21,7 +21,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners.quint_env import ApalacheServer, apalache_server
@@ -73,12 +73,12 @@ CheckStatus = Literal["done", "refused", "error", "did_not_finish"]
 REFUSAL_MARKERS = ("unsupported", "not supported", "unimplemented", "not implemented")
 
 # Model classes (R-1.6). The first is the clean one; the rest are model defects.
-MODEL_CHECKED = "checked"
-MODEL_INIT_VIOLATION = "init-violation"
-MODEL_DEADLOCK = "deadlock"
-MODEL_DEAD_OBSERVATION = "dead-observation"
-MODEL_SOLVER_REFUSAL = "solver-refusal"
 ModelClass = Literal["checked", "init-violation", "deadlock", "dead-observation", "solver-refusal"]
+MODEL_CHECKED: Final[ModelClass] = "checked"
+MODEL_INIT_VIOLATION: Final[ModelClass] = "init-violation"
+MODEL_DEADLOCK: Final[ModelClass] = "deadlock"
+MODEL_DEAD_OBSERVATION: Final[ModelClass] = "dead-observation"
+MODEL_SOLVER_REFUSAL: Final[ModelClass] = "solver-refusal"
 
 # OD-6 (OPEN): precedence when several defects apply, most important first. Provisional; this tuple is the only place.
 MODEL_DEFECT_PRECEDENCE: tuple[ModelClass, ...] = (
@@ -184,7 +184,10 @@ def is_deadlock(returncode: int, output: str) -> bool:
 
 def pick_model_class(defects: Sequence[ModelClass]) -> ModelClass:
     """The one class for a module: the first of MODEL_DEFECT_PRECEDENCE present in ``defects``, else checked."""
-    return next((d for d in MODEL_DEFECT_PRECEDENCE if d in defects), MODEL_CHECKED)
+    for model_class in MODEL_DEFECT_PRECEDENCE:
+        if model_class in defects:
+            return model_class
+    return MODEL_CHECKED
 
 
 # --- results ---
@@ -438,7 +441,9 @@ def _note_defects(name: str, res: _Run, status: CheckStatus, defects: list[Model
             found.append(MODEL_DEADLOCK)
     if status == STATUS_REFUSED and (name == "verify" or name.startswith("reach:")):
         found.append(MODEL_SOLVER_REFUSAL)
-    defects += [d for d in found if d not in defects]
+    for d in found:
+        if d not in defects:
+            defects.append(d)
 
 
 def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult, deadline) -> None:
