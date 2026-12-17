@@ -1,11 +1,51 @@
+# ruff: noqa: TRY003
+from __future__ import annotations
+
 import hashlib
+import os
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
 from dotharness.fileio import LockContended, file_lock
-from dotharness.paths import data_dir
+from dotharness.paths import DATA_DIR_TILDE, data_dir
 
 XDG_RUNTIME = data_dir()
+
+# Default dir for the non-blocking keyed lock below (kept at the sisyphus path for behavior parity).
+DEFAULT_LOCK_DIR = f"{DATA_DIR_TILDE}/sisyphus/locks"
+
+
+class LockHeld(Exception):
+    """Another process holds the lock for this directory. The CLI maps this to a quiet exit 0."""
+
+
+def lock_key(clone_dir: str | os.PathLike[str]) -> str:
+    """Hash of the resolved directory (path only; the path need not exist)."""
+    resolved = str(Path(clone_dir).expanduser().resolve())
+    return hashlib.sha256(resolved.encode()).hexdigest()[:16]
+
+
+def lock_path(clone_dir: str | os.PathLike[str], lock_dir: str | os.PathLike[str] | None = None) -> Path:
+    base = Path(lock_dir if lock_dir is not None else DEFAULT_LOCK_DIR).expanduser()
+    return base / f"{lock_key(clone_dir)}.lock"
+
+
+@contextmanager
+def clone_lock(
+    clone_dir: str | os.PathLike[str],
+    lock_dir: str | os.PathLike[str] | None = None,
+) -> Generator[Path]:
+    """Hold the lock for ``clone_dir``; raise :class:`LockHeld` if contended.
+
+    Non-blocking. Released on normal exit and on exceptions. Different dirs never contend.
+    """
+    path = lock_path(clone_dir, lock_dir)
+    try:
+        with file_lock(path):
+            yield path
+    except LockContended:
+        raise LockHeld(f"lock held for clone {clone_dir} ({path})") from None
 
 
 def working_dir_lock_key(prefix: str, working_dir: Path) -> str:
@@ -29,7 +69,7 @@ def _lock_file_path(lock_dir: Path, lock_key: str) -> Path:
     if the key would place the file outside ``lock_dir``."""
     lock_file = lock_dir / f"{lock_key}.lock"
     if not str(lock_file.resolve()).startswith(str(lock_dir.resolve())):
-        raise ValueError(f"Invalid lock_key: {lock_key!r}")  # noqa: TRY003
+        raise ValueError(f"Invalid lock_key: {lock_key!r}")
     return lock_file
 
 
@@ -57,4 +97,4 @@ def acquire_lock(lock_key: str, *, blocking: bool = False):
         with file_lock(lock_file, blocking=blocking):
             yield
     except LockContended as ex:
-        raise SystemExit(f"Another instance is already running for {lock_key}") from ex  # noqa: TRY003
+        raise SystemExit(f"Another instance is already running for {lock_key}") from ex
