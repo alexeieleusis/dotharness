@@ -497,24 +497,9 @@ def _run_witnesses(
         )
         reached = witness_reached(res.returncode, res.output)
         escalation: EscalationState = ESCALATION_REACHED if reached else ESCALATION_UNKNOWN
-        if not reached and not res.timed_out and java_available and cfg.verify and deadline.remaining() > 0:
-            # Simulation may have under-sampled: the model checker settles whether the observation is reachable.
-            chk = timed(
-                f"reach:{obs}",
-                build_verify_argv(quint, spec, f"not({obs})", cfg.verify_max_steps + 4, endpoint),
-                cfg.verify_timeout_seconds,
-            )
-            reached = parse_violation(chk.returncode, chk.output)
-            if reached:
-                escalation = ESCALATION_REACHED
-            elif chk.returncode == 0 and not chk.timed_out:
-                escalation = ESCALATION_NOT_REACHED  # clean escalation: the observation is dead
-                if (
-                    witness_not_reached(res.returncode, res.output)
-                    and MODEL_DEAD_OBSERVATION not in result.model_defects
-                ):
-                    result.model_defects.append(MODEL_DEAD_OBSERVATION)
-            # else: refused, timed out or errored -> stays unknown
+        can_escalate = not reached and not res.timed_out and java_available and cfg.verify
+        if can_escalate and deadline.remaining() > 0:
+            reached, escalation = _escalate_witness(quint, spec, obs, cfg, timed, result, res, endpoint)
         result.witnesses.append(
             WitnessOutcome(
                 obs,
@@ -523,6 +508,25 @@ def _run_witnesses(
                 escalation=escalation,
             )
         )
+
+
+def _escalate_witness(
+    quint, spec, obs, cfg, timed, result: AnalysisResult, res, endpoint
+) -> tuple[bool, EscalationState]:
+    """Simulation may have under-sampled: the model checker settles whether the observation is reachable."""
+    chk = timed(
+        f"reach:{obs}",
+        build_verify_argv(quint, spec, f"not({obs})", cfg.verify_max_steps + 4, endpoint),
+        cfg.verify_timeout_seconds,
+    )
+    if parse_violation(chk.returncode, chk.output):
+        return True, ESCALATION_REACHED
+    if chk.returncode != 0 or chk.timed_out:
+        return False, ESCALATION_UNKNOWN  # refused, timed out or errored -> stays unknown
+    # clean escalation: the observation is dead
+    if witness_not_reached(res.returncode, res.output) and MODEL_DEAD_OBSERVATION not in result.model_defects:
+        result.model_defects.append(MODEL_DEAD_OBSERVATION)
+    return False, ESCALATION_NOT_REACHED
 
 
 def _verify(quint, spec, invariants, cfg, timed, result: AnalysisResult, endpoint=None) -> str:
