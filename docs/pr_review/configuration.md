@@ -325,7 +325,7 @@ The optional quint review is one extra review pass on a pull request. It asks an
 
 With no `[quint]` section, or `enabled = false`, behaviour, prompts and state are byte-identical to today: no new reads, state keys, backend calls or submodule sync.
 
-The quint review runs once per PR and is not re-run when new commits are pushed. `local-review` is unaffected.
+The quint review runs at most twice per PR: a first run that does not complete posts a non-final comment and is retried once, and the second run always ends with the final comment. It is not re-run when new commits are pushed. `local-review` is unaffected.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -352,11 +352,12 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 
 **Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
 
-**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
+**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. A run that does not complete and has a retry left instead posts a non-final comment with the marker `<!-- dotharness-review-quint-incomplete -->`; it does not mark the PR done. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
 
 **State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state. For it, a PR is done when the marker is in its PR comments. It skips an unavailable Quint silently in each cycle. The key behaves as follows:
 
-- It is written lazily, and only for a PR whose pass ended marked. A PR whose pass failed or was skipped as unavailable is not added, and is retried.
+- It is written lazily, and only for a PR whose pass ended marked.
+- `quint_attempts` maps a PR number to the number of non-final runs that `self-review` has made. It is also created lazily. The attempt count a run uses is the larger of this count and the number of non-final quint comments already on the PR, so runs by `self-review` and `review-requested` on the same repo are counted together. If the comments cannot be read, `self-review` uses the state count alone. `review-requested` counts comments only. A PR whose pass failed or was skipped as unavailable is not added, and is retried.
 - It is not part of the state defaults. A repo that never enables the quint review never gets the key.
 - Pruning of closed PRs touches it only when the key already exists in the file.
 

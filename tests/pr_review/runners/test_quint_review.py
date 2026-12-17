@@ -1203,3 +1203,12 @@ async def test_pass_reserves_budget_for_the_incomplete_comment(tmp_path):
     assert result.outcome == "incomplete" and not result.marked
     assert env.phases == ["quint_triage"] and stamps == [545.0] and stamps[0] <= 600.0
     assert_non_final(env)
+
+
+async def test_non_final_comment_is_posted_when_wait_for_cut_the_analysis(tmp_path):
+    """The analysis result is lost when wait_for cancels it; the non-final comment still goes out, checks 'none'."""
+    env = PassEnv(tmp_path, analysis=AnalysisResult(typecheck=TypecheckResult(True), timed_out=True, checks=[]))
+    result = await env.go()
+    assert result.attempted and not result.marked
+    (body,) = env.comments
+    assert QUINT_INCOMPLETE_MARKER in body and "Checks that finished: none" in body
