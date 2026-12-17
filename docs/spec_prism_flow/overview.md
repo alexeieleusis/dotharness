@@ -16,6 +16,9 @@ uv run spec_prism_flow plan draft-phases
 uv run spec_prism_flow plan review
 ```
 
+A separate command refines work items on the code host: `spec_prism_flow plan refine-work-item [NUMBER]
+[--dry-run]`. See [refine-work-item](../spec_prism_flow.md#plan-refine-work-item).
+
 Every `plan` command takes `--config PATH` (default `./.spec-prism-flow.toml`).
 
 ## Configuration notes
