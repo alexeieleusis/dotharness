@@ -38,12 +38,7 @@ from dotharness.code_host.errors import (
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
 from dotharness.code_host.interfaces import CodeHost
-from dotharness.code_host.limits import (
-    DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS,
-    DISCLAIMER,
-    DISCLAIMER_SUFFIX_LEN,
-    append_disclaimer,
-)
+from dotharness.code_host.limits import DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS, DISCLAIMER
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
@@ -74,6 +69,7 @@ from dotharness.code_host.prompts import (
     HOST_REPLY_INLINE_CMD,
     HOST_RESOLVE_THREAD_CMD,
 )
+from dotharness.code_host.reference_body import _MAX_REVIEW_BODY_CHARS, _decorate, _truncate_body
 from dotharness.code_host.reference_gh import gh_argv
 
 # The underscore names are kept as extracted from this module so existing call sites and patch targets stay unchanged;
@@ -137,13 +133,11 @@ PROMPT_VARIABLES_NO_DISCLAIMER: Mapping[str, str] = {
 
 
 _MAX_INLINE_COMMENTS = 50
-_MAX_REVIEW_BODY_CHARS = 60_000  # The host limit is about 65536. Keep headroom.
 _POST_TIMEOUT_SECONDS = 60
 _LANDED_CHECK_ATTEMPTS = 3
 _LANDED_CHECK_DELAY_SECONDS = 5.0
 _LANDED_CLOCK_SKEW_SECONDS = 120.0
 _SLOW_REPO_TIMEOUT_SECONDS = 3600.0  # sisyphus limit before Phase 2 (DEC-45)
-_TRUNCATION_NOTICE = "\n\n_...review body truncated to fit GitHub's size limit._"
 _NOT_INSTALLED = "gh CLI is not installed or not in PATH. Install it from https://cli.github.com/"
 _PR_VIEW = "pr view"
 _FIND_BY_BRANCH_OP = "ChangeRequests.find_by_branch"
@@ -318,28 +312,6 @@ def identity_check(expected_repo_name: str) -> IdentityCheck:
 # --------------------------------------------------------------------------------------------------------------------
 # Size limits
 # --------------------------------------------------------------------------------------------------------------------
-
-
-def _decorate(body: str, *, disclaimer: bool = True) -> str:
-    """Return ``body`` ending with the disclaimer (unchanged when off). The one place in this module that appends it."""
-    return append_disclaimer(body) if disclaimer else body
-
-
-def _reserve(*, disclaimer: bool = True) -> int:
-    """Code points ``_decorate`` may add to a body. The one place in this module that reads the suffix length."""
-    return DISCLAIMER_SUFFIX_LEN if disclaimer else 0
-
-
-def _truncate_body(body: str, *, disclaimer: bool = True) -> str:
-    """Return the review body with the disclaimer, cut so the result fits ``_MAX_REVIEW_BODY_CHARS``.
-
-    A cut body ends with the truncation notice and then the disclaimer, so the disclaimer is always last.
-    """
-    decorated = _decorate(body, disclaimer=disclaimer)
-    if len(decorated) <= _MAX_REVIEW_BODY_CHARS:
-        return decorated
-    cut = _MAX_REVIEW_BODY_CHARS - len(_TRUNCATION_NOTICE) - _reserve(disclaimer=disclaimer)
-    return _decorate(body[:cut] + _TRUNCATION_NOTICE, disclaimer=disclaimer)
 
 
 # --------------------------------------------------------------------------------------------------------------------
