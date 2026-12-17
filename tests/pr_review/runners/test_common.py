@@ -11,6 +11,9 @@ from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.pr_review.runners import common
 from dotharness.pr_review.runners.common import (
     CONVENTIONS_REVIEW_MARKER,
+    DESIGN_REVIEW_MARKER,
+    REGRET_REVIEW_MARKER,
+    TRACEABILITY_REVIEW_MARKER,
     FatalGitError,
     build_conventions_review_prompt,
     check_conventions_review_comment_status,
@@ -24,6 +27,12 @@ from dotharness.pr_review.runners.common import (
     pass_state,
     repo_identity_check,
     run_cmd,
+)
+from dotharness.pr_review.runners.common.pass_state import (
+    CONVENTIONS_PASS,
+    DESIGN_PASS,
+    REGRET_PASS,
+    TRACEABILITY_PASS,
 )
 from dotharness.repo_guard import RepoIdentityError
 from tests.pr_review.runners.approve_support import ME, REPO, make_host, put_comment, seed_pr
@@ -549,16 +558,34 @@ def test_conventions_marker_is_pr_level_and_not_a_summary_comment():
 
 async def test_conventions_helpers_delegate_with_the_marker():
     host, repo = MagicMock(), RepositoryRef("acme/app")
-    with patch.object(pass_state, "has_pr_level_pass_comment", AsyncMock(return_value=True)) as has:
+    # Hop (a): legacy alias -> spec-taking function with CONVENTIONS_PASS.
+    with patch.object(pass_state, "has_pass_comment", AsyncMock(return_value=True)) as has:
         assert await has_conventions_review_comment(host, repo, 5, "bot") is True
-    has.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
+    has.assert_awaited_once_with(host, repo, CONVENTIONS_PASS, 5, "bot")
     for value in (True, False, None):
-        with patch.object(pass_state, "check_pr_level_pass_comment_status", AsyncMock(return_value=value)) as check:
+        with patch.object(pass_state, "check_pass_comment_status", AsyncMock(return_value=value)) as check:
             assert await check_conventions_review_comment_status(host, repo, 5, "bot") is value
-        check.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
-    with patch.object(pass_state, "get_pr_level_flagged_locations", AsyncMock(return_value=[("a.py", 1)])) as flagged:
+        check.assert_awaited_once_with(host, repo, CONVENTIONS_PASS, 5, "bot")
+    with patch.object(pass_state, "get_pass_flagged_locations", AsyncMock(return_value=[("a.py", 1)])) as flagged:
         assert await get_conventions_review_flagged_locations(host, repo, 5, "bot") == [("a.py", 1)]
+    flagged.assert_awaited_once_with(host, repo, CONVENTIONS_PASS, 5, "bot")
+    # Hop (b): spec-taking function -> marker-taking generic with spec.marker.
+    with patch.object(pass_state, "check_pr_level_pass_comment_status", AsyncMock(return_value=True)) as check:
+        assert await pass_state.check_pass_comment_status(host, repo, CONVENTIONS_PASS, 5, "bot") is True
+        assert await pass_state.has_pass_comment(host, repo, CONVENTIONS_PASS, 5, "bot") is True
+    check.assert_awaited_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
+    with patch.object(pass_state, "get_pr_level_flagged_locations", AsyncMock(return_value=[("a.py", 1)])) as flagged:
+        assert await pass_state.get_pass_flagged_locations(host, repo, CONVENTIONS_PASS, 5, "bot") == [("a.py", 1)]
     flagged.assert_awaited_once_with(host, repo, CONVENTIONS_REVIEW_MARKER, 5, "bot")
+
+
+def test_pass_specs_pair_names_with_unchanged_markers():
+    assert [(p.name, p.marker) for p in (DESIGN_PASS, TRACEABILITY_PASS, REGRET_PASS, CONVENTIONS_PASS)] == [
+        ("design", DESIGN_REVIEW_MARKER),
+        ("traceability", TRACEABILITY_REVIEW_MARKER),
+        ("regret", REGRET_REVIEW_MARKER),
+        ("conventions", CONVENTIONS_REVIEW_MARKER),
+    ]
 
 
 async def test_conventions_comment_helpers_against_in_memory_host():

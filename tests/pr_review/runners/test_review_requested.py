@@ -1,5 +1,6 @@
 import contextlib
 import subprocess
+from collections.abc import Generator, Iterator
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
@@ -23,6 +24,13 @@ from dotharness.pr_review.runners.common import (
     LinkedTicket,
     post_no_linked_ticket_comment,
 )
+from dotharness.pr_review.runners.common.pass_state import (
+    CONVENTIONS_PASS,
+    DESIGN_PASS,
+    REGRET_PASS,
+    TRACEABILITY_PASS,
+    PassSpec,
+)
 from dotharness.pr_review.runners.regret_review import IntroducingHunk, RegretCandidate
 from tests.pr_review.runners.approve_support import (
     T,
@@ -34,6 +42,46 @@ from tests.pr_review.runners.approve_support import (
     update_pr,
 )
 from tests.pr_review.runners.runner_support import REPO, make_change_request, make_scaffold
+
+
+@contextlib.contextmanager
+def _pass_comments(
+    *,
+    design: bool | list[bool] | None = None,
+    traceability: bool | list[bool] | None = None,
+    regret: bool | list[bool] | None = None,
+    conventions: bool | list[bool] | None = None,
+) -> Generator[AsyncMock]:
+    """Patch review_requested.has_pass_comment with per-pass results keyed on `spec`.
+
+    A bool is returned on every call; a list is consumed one entry per call for that pass.
+    A pass left as None defers to whatever has_pass_comment was before this patch (an
+    enclosing _pass_comments, or the real function), so patches nest like the former
+    per-pass patches did. Yields the mock so tests can inspect calls (see _specs_checked).
+    """
+    results: dict[PassSpec, bool | Iterator[bool]] = {}
+    for spec, value in (
+        (DESIGN_PASS, design),
+        (TRACEABILITY_PASS, traceability),
+        (REGRET_PASS, regret),
+        (CONVENTIONS_PASS, conventions),
+    ):
+        if value is not None:
+            results[spec] = iter(value) if isinstance(value, list) else value
+    outer = review_requested.has_pass_comment
+
+    async def fake(host, repo, spec, pr_number, current_user):
+        if spec not in results:
+            return await outer(host, repo, spec, pr_number, current_user)
+        value = results[spec]
+        return value if isinstance(value, bool) else next(value)
+
+    with patch("dotharness.pr_review.runners.review_requested.has_pass_comment", side_effect=fake) as mock:
+        yield mock
+
+
+def _specs_checked(mock: AsyncMock) -> list[PassSpec]:
+    return [call.args[2] for call in mock.call_args_list]
 
 
 def _pr(number, **fields):
@@ -85,8 +133,8 @@ def _full_run_mocks(*, prs=None, changed_files=None, skip_pr=False):
         # Design/traceability passes are decoupled and out of scope for these
         # correctness/state tests — treat them as already-done so neither invokes the
         # backend or hits `gh` for real (each is tested on its own below).
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.review_requested.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         # Not previously requested by default, so the re-request path (tested on its own
         # below) doesn't fire a real `gh` call for tests that don't care about it. These
         # are called from inside common.preserve_reviewer_request, not review_requested
@@ -343,13 +391,13 @@ async def test_vibe_heal_context_absent_when_empty(tmp_xdg, tmp_path):
 
 
 async def test_design_review_invoked_when_no_marker_present(tmp_xdg, tmp_path):
-    """With no persisted state, has_design_review_comment is the only idempotency
+    """With no persisted state, has_pass_comment (DESIGN_PASS) is the only idempotency
     signal — when it's absent, the design pass must actually invoke the backend."""
     _setup_knowledge(tmp_path)
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=False),
+        _pass_comments(design=False),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     # 1 file + 1 summary + 1 design = 3 backend calls
@@ -364,7 +412,7 @@ async def test_design_review_noop_when_marker_already_present(tmp_xdg, tmp_path)
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=True),
+        _pass_comments(design=True),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     # 1 file + 1 summary = 2 backend calls; design is skipped entirely.
@@ -402,19 +450,17 @@ _TICKET = LinkedTicket(3, "acme/frontend", "Do the thing", "body", "closing_keyw
 
 
 async def test_traceability_review_invoked_when_no_marker_present(tmp_xdg, tmp_path):
-    """With no persisted state, has_traceability_review_comment is the only idempotency
+    """With no persisted state, has_pass_comment (TRACEABILITY_PASS) is the only idempotency
     signal — when it's absent and a ticket resolves, the pass must actually invoke the
     backend."""
     _setup_knowledge(tmp_path)
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.review_requested.resolve_linked_tickets", return_value=[_TICKET]),
         patch("dotharness.pr_review.runners.review_requested.build_early_comment_context", return_value=""),
-        patch(
-            "dotharness.pr_review.runners.review_requested.get_traceability_review_flagged_locations", return_value=[]
-        ),
+        patch("dotharness.pr_review.runners.review_requested.get_pass_flagged_locations", return_value=[]),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     # 1 file + 1 summary + 1 traceability = 3 backend calls
@@ -433,7 +479,7 @@ async def test_traceability_review_noop_when_marker_already_present(tmp_xdg, tmp
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_traceability_review_comment", return_value=True),
+        _pass_comments(traceability=True),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
     # 1 file + 1 summary = 2 backend calls; traceability is skipped entirely.
@@ -447,7 +493,7 @@ async def test_traceability_review_no_linked_ticket_posts_comment_without_backen
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.review_requested.resolve_linked_tickets", return_value=[]),
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -466,7 +512,7 @@ async def test_traceability_review_no_linked_ticket_post_failure_is_not_retried(
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.review_requested.resolve_linked_tickets", return_value=[]),
         caplog.at_level("ERROR"),
     ):
@@ -514,11 +560,11 @@ async def test_regret_review_not_run_when_disabled(tmp_xdg, tmp_path):
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_regret_review_comment") as mock_has_regret,
+        _pass_comments(regret=False) as mock_has_regret,
         patch("dotharness.pr_review.runners.review_requested._run_regret_review") as mock_regret,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
-    mock_has_regret.assert_not_called()
+    assert _specs_checked(mock_has_regret).count(REGRET_PASS) == 0
     mock_regret.assert_not_called()
     # 1 file + 1 summary = 2 backend calls; regret is never entered.
     assert mocks.backend.return_value.run.call_count == 2
@@ -533,7 +579,7 @@ async def test_regret_review_noop_when_marker_already_present(tmp_xdg, tmp_path)
     cfg.regret_review.enabled = True
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_regret_review_comment", return_value=True),
+        _pass_comments(regret=True),
         patch("dotharness.pr_review.runners.review_requested.find_introducing_prs") as mock_find_prs,
         patch("dotharness.pr_review.runners.review_requested.find_regret_candidates") as mock_find_candidates,
     ):
@@ -547,7 +593,7 @@ async def test_regret_review_noop_when_marker_already_present(tmp_xdg, tmp_path)
 async def test_regret_review_posts_comment_and_confirms_marker_on_findings(tmp_xdg, tmp_path):
     """The full pipeline: candidate search → backend verdict lines → findings parsed
     from the recorded reply → regret comment posted by the harness (the backend posts
-    nothing) → marker confirmed via the plain-bool has_regret_review_comment."""
+    nothing) → marker confirmed via the plain-bool has_pass_comment (REGRET_PASS)."""
     _setup_knowledge(tmp_path)
     cfg = _cfg(tmp_path)
     cfg.regret_review.enabled = True
@@ -555,7 +601,7 @@ async def test_regret_review_posts_comment_and_confirms_marker_on_findings(tmp_x
         _full_run_mocks() as mocks,
         # False when the loop checks regret_done; True when the post-run confirmation
         # re-checks the marker after the harness posts.
-        patch("dotharness.pr_review.runners.review_requested.has_regret_review_comment", side_effect=[False, True]),
+        _pass_comments(regret=[False, True]),
         patch("dotharness.pr_review.runners.review_requested.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.review_requested.find_regret_candidates",
@@ -593,7 +639,7 @@ async def test_regret_review_no_candidates_no_backend_call(tmp_xdg, tmp_path):
     cfg.regret_review.enabled = True
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_regret_review_comment", return_value=False),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.review_requested.find_introducing_prs", return_value=[_regret_hunk()]),
         patch("dotharness.pr_review.runners.review_requested.find_regret_candidates", return_value=[]),
         patch("dotharness.pr_review.runners.review_requested.post_regret_comment") as mock_post,
@@ -613,7 +659,7 @@ async def test_regret_review_no_findings_counts_complete_without_posting(tmp_xdg
     cfg.regret_review.enabled = True
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_regret_review_comment", return_value=False),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.review_requested.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.review_requested.find_regret_candidates",
@@ -641,7 +687,7 @@ async def test_regret_review_writes_no_persisted_state(tmp_xdg, tmp_path):
     cfg.regret_review.enabled = True
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_regret_review_comment", side_effect=[False, True]),
+        _pass_comments(regret=[False, True]),
         patch("dotharness.pr_review.runners.review_requested.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.review_requested.find_regret_candidates",
@@ -681,7 +727,7 @@ async def test_conventions_review_runs_once_and_second_cycle_is_noop(tmp_xdg, tm
     with (
         _full_run_mocks(skip_pr=True) as mocks,
         # False at the gate, True for the post-run confirmation.
-        patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        _pass_comments(conventions=[False, True]),
         patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()) as mock_discover,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -694,7 +740,7 @@ async def test_conventions_review_runs_once_and_second_cycle_is_noop(tmp_xdg, tm
 
     with (
         _full_run_mocks(skip_pr=True) as mocks2,
-        patch(f"{_RR}.has_conventions_review_comment", return_value=True),
+        _pass_comments(conventions=True),
         patch(f"{_CM}.discover_convention_docs") as mock_discover2,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
@@ -709,7 +755,7 @@ async def test_conventions_review_marker_not_confirmed_stays_pending(tmp_xdg, tm
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks(skip_pr=True) as mocks,
-        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        _pass_comments(conventions=False),
         patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
@@ -725,7 +771,7 @@ async def test_conventions_review_no_doc_no_call_no_marker_not_requeued(tmp_xdg,
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks(skip_pr=True) as mocks,
-        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        _pass_comments(conventions=False),
         patch(f"{_CM}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.base_ref_resolves", return_value=True),
@@ -742,7 +788,7 @@ async def test_conventions_unresolved_base_ref_stays_pending(tmp_xdg, tmp_path):
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks(skip_pr=True) as mocks,
-        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        _pass_comments(conventions=False),
         patch(f"{_CM}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.base_ref_resolves", return_value=False),
@@ -753,7 +799,7 @@ async def test_conventions_unresolved_base_ref_stays_pending(tmp_xdg, tmp_path):
     # Still processed for other reasons (files/summary pending): the conventions pass adds no call.
     with (
         _full_run_mocks() as mocks,
-        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        _pass_comments(conventions=False),
         patch(f"{_CM}.discover_convention_docs", return_value=[]),
         patch(f"{_RR}.discover_convention_docs", return_value=[]),
     ):
@@ -767,26 +813,26 @@ async def test_conventions_review_disabled_forces_done_without_marker_check(tmp_
     cfg = _cfg(tmp_path)
     cfg.convention_docs.enabled = False
     with (
-        patch(f"{_RR}.has_conventions_review_comment") as mock_has,
+        _pass_comments(conventions=False) as mock_has,
         patch(f"{_CM}.discover_convention_docs") as mock_discover,
-        patch(f"{_RR}.has_design_review_comment", return_value=True),
-        patch(f"{_RR}.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(f"{_RR}._should_skip_pr", return_value=True),
     ):
         _, done = await review_requested._passes_done(_pr(1), cfg, make_host().code_host(), REPO, "bot")
     assert done.conventions is True
     assert done.all_done
-    mock_has.assert_not_called()
+    assert _specs_checked(mock_has).count(CONVENTIONS_PASS) == 0
     mock_discover.assert_not_called()
 
     with (
         _full_run_mocks() as mocks,
-        patch(f"{_RR}.has_conventions_review_comment") as mock_has,
+        _pass_comments(conventions=False) as mock_has,
         patch(f"{_CM}.discover_convention_docs") as mock_discover,
         patch(f"{_RR}._run_conventions_review") as mock_pass,
     ):
         await review_requested._run_locked(cfg, pr_url=None)
-    mock_has.assert_not_called()
+    assert _specs_checked(mock_has).count(CONVENTIONS_PASS) == 0
     mock_discover.assert_not_called()
     mock_pass.assert_not_called()
     assert mocks.backend.return_value.run.call_count == 2
@@ -806,14 +852,14 @@ async def test_conventions_failure_does_not_stop_other_passes(tmp_xdg, tmp_path)
     cfg.regret_review.enabled = True
     with (
         _full_run_mocks(skip_pr=True) as mocks,
-        patch(f"{_RR}.has_design_review_comment", side_effect=[False, True]),
-        patch(f"{_RR}.has_traceability_review_comment", side_effect=[False, True]),
-        patch(f"{_RR}.has_regret_review_comment", side_effect=[False, True]),
+        _pass_comments(design=[False, True]),
+        _pass_comments(traceability=[False, True]),
+        _pass_comments(regret=[False, True]),
         patch(f"{_RR}.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(f"{_RR}.find_regret_candidates", return_value=[_regret_candidate(_regret_hunk())]),
         patch(f"{_RR}.post_regret_comment", return_value=True),
         patch(f"{_RR}._run_conventions_review", side_effect=RuntimeError("boom")) as mock_conv,
-        patch(f"{_RR}.has_conventions_review_comment", return_value=False),
+        _pass_comments(conventions=False),
         patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
@@ -831,10 +877,10 @@ async def test_other_pass_failure_does_not_stop_conventions(tmp_xdg, tmp_path, f
     cfg.regret_review.enabled = True
     with (
         _full_run_mocks(skip_pr=True) as mocks,
-        patch(f"{_RR}.has_regret_review_comment", return_value=False),
-        patch(f"{_RR}.has_design_review_comment", return_value=False),
+        _pass_comments(regret=False),
+        _pass_comments(design=False),
         patch(f"{_RR}.{failing}", side_effect=RuntimeError("boom")),
-        patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        _pass_comments(conventions=[False, True]),
         patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
@@ -847,7 +893,7 @@ async def test_conventions_review_writes_no_persisted_state(tmp_xdg, tmp_path):
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks(skip_pr=True),
-        patch(f"{_RR}.has_conventions_review_comment", side_effect=[False, True]),
+        _pass_comments(conventions=[False, True]),
         patch(f"{_CM}.discover_convention_docs", return_value=_convention_docs()),
         patch(f"{_RR}.discover_convention_docs", return_value=_convention_docs()),
     ):
@@ -865,7 +911,7 @@ async def test_re_requests_review_when_incomplete_and_previously_requested(tmp_x
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=False),
+        _pass_comments(design=False),
     ):
         mocks.get_requested.return_value = True
         # file review, then summary, then a failing design-review call
@@ -886,7 +932,7 @@ async def test_does_not_re_request_review_if_not_previously_requested(tmp_xdg, t
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks() as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=False),
+        _pass_comments(design=False),
     ):
         mocks.get_requested.return_value = False
         mocks.backend.return_value.run = AsyncMock()
@@ -1109,7 +1155,7 @@ async def _run_design(tmp_path, *, files=_TEST_LAYER_FILES, enabled=True, **back
     cfg.test_layer_review.enabled = enabled
     with (
         _full_run_mocks(changed_files=files) as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=False),
+        _pass_comments(design=False),
     ):
         _route_backend(mocks, **backend_kwargs)
         await review_requested._run_locked(cfg, pr_url=None)
@@ -1164,7 +1210,7 @@ async def test_test_layer_timeout_does_not_block_design(tmp_xdg, tmp_path):
     cfg = _cfg(tmp_path)
     with (
         _full_run_mocks(changed_files=_TEST_LAYER_FILES) as mocks,
-        patch("dotharness.pr_review.runners.review_requested.has_design_review_comment", return_value=False),
+        _pass_comments(design=False),
     ):
 
         async def run(prompt, cwd=None, opencode_dir=None, context=""):

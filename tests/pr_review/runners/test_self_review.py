@@ -10,6 +10,13 @@ from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.pr_review import state
 from dotharness.pr_review.runners import self_review
 from dotharness.pr_review.runners.common import REGRET_REVIEW_MARKER, LinkedTicket
+from dotharness.pr_review.runners.common.pass_state import (
+    CONVENTIONS_PASS,
+    DESIGN_PASS,
+    REGRET_PASS,
+    TRACEABILITY_PASS,
+    PassSpec,
+)
 from dotharness.pr_review.runners.regret_review import IntroducingHunk, RegretCandidate
 from tests.pr_review.runners.runner_support import REPO, make_change_request, make_scaffold
 
@@ -25,6 +32,49 @@ def _default_not_previously_requested():
     within their own `with patch(...)` block."""
     with patch("dotharness.pr_review.runners.common.reviewers.was_review_requested", return_value=False):
         yield
+
+
+PASSES = {
+    "design": DESIGN_PASS,
+    "traceability": TRACEABILITY_PASS,
+    "regret": REGRET_PASS,
+    "conventions": CONVENTIONS_PASS,
+}
+
+
+def _spec_patch(name: str, **by_pass):
+    """Patch self_review.<name> with per-pass results keyed on `spec`.
+
+    Keyword names are the pass names (design, traceability, regret, conventions); the value
+    is returned on every call for that pass. A pass left out defers to whatever <name> was
+    before this patch (an enclosing helper call, or the real function), so patches nest like
+    the former per-pass patches did. The patched mock is yielded for call inspection.
+    """
+    by_spec = {PASSES[k]: v for k, v in by_pass.items()}
+    outer = getattr(self_review, name)
+
+    async def fake(host, repo, spec, pr_number, current_user):
+        if spec in by_spec:
+            return by_spec[spec]
+        return await outer(host, repo, spec, pr_number, current_user)
+
+    return patch(f"dotharness.pr_review.runners.self_review.{name}", side_effect=fake)
+
+
+def _pass_comments(**by_pass):
+    return _spec_patch("has_pass_comment", **by_pass)
+
+
+def _pass_statuses(**by_pass):
+    return _spec_patch("check_pass_comment_status", **by_pass)
+
+
+def _pass_locations(**by_pass):
+    return _spec_patch("get_pass_flagged_locations", **by_pass)
+
+
+def _specs_checked(mock: AsyncMock) -> list[PassSpec]:
+    return [call.args[2] for call in mock.call_args_list]
 
 
 def _cfg(tmp_path):
@@ -62,11 +112,11 @@ async def test_skips_already_reviewed_pr(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.open_host", return_value=make_scaffold()),
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # design_reviewed_prs is empty, so the design pass still runs even though
-        # files/summary are already reviewed — has_design_review_comment must actually
+        # files/summary are already reviewed — has_pass_comment must actually
         # be reached (and the context-gathering mocks below let it get there) for this
         # test to prove the backend is skipped for the right reason.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(5, url="u", head_reference="b")],
@@ -93,11 +143,11 @@ async def test_backup_check_marks_reviewed_without_running(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.open_host", return_value=make_scaffold()),
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # design_reviewed_prs is empty, so the design pass still runs even though
-        # files/summary are already reviewed — has_design_review_comment must actually
+        # files/summary are already reviewed — has_pass_comment must actually
         # be reached (and the context-gathering mocks below let it get there) for this
         # test to prove the backend is skipped for the right reason.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(3, url="u", head_reference="b")],
@@ -129,8 +179,8 @@ async def test_updates_state_on_success(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
@@ -167,8 +217,8 @@ async def test_does_not_update_state_when_summary_comment_missing(tmp_xdg, tmp_p
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(15, url="u", head_reference="b")],
@@ -206,8 +256,8 @@ async def test_does_not_update_state_on_failure(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(9, url="u", head_reference="b")],
@@ -241,8 +291,8 @@ async def test_backend_called_once_per_file_plus_summary(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(11, url="u", head_reference="feat")],
@@ -279,8 +329,8 @@ async def test_does_not_update_state_when_file_call_fails(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(13, url="u", head_reference="feat")],
@@ -313,8 +363,8 @@ async def test_vibe_heal_context_included_in_prompts(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
@@ -351,8 +401,8 @@ async def test_vibe_heal_context_absent_when_empty(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
@@ -386,7 +436,7 @@ async def test_git_restore_called_on_context_gathering_exception(tmp_xdg, tmp_pa
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
+        _pass_comments(design=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(20, url="u", head_reference="b")],
@@ -417,8 +467,8 @@ async def test_timeout_expired_does_not_mark_reviewed(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(21, url="u", head_reference="b")],
@@ -451,11 +501,11 @@ async def test_inconclusive_comment_check_skips_cycle_without_marking_reviewed(t
         patch("dotharness.pr_review.runners.self_review.open_host", return_value=make_scaffold()),
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # design_reviewed_prs is empty, so the design pass still runs even though
-        # files/summary status is inconclusive — has_design_review_comment must
+        # files/summary status is inconclusive — has_pass_comment must
         # actually be reached (and the context-gathering mocks below let it get there)
         # for this test to prove the backend is skipped for the right reason.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(30, url="u", head_reference="b")],
@@ -488,11 +538,11 @@ async def test_prunes_stale_entries_for_closed_prs(tmp_xdg, tmp_path):
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # design_reviewed_prs is empty, so the design pass still runs for the
         # surviving PR even though files/summary are already reviewed —
-        # has_design_review_comment must actually be reached (and the
+        # has_pass_comment must actually be reached (and the
         # context-gathering mocks below let it get there) for this test to prove
         # the backend is skipped for the right reason.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(5, url="u", head_reference="b")],
@@ -525,7 +575,7 @@ async def test_failed_pr_fetch_skips_cycle_without_touching_state(tmp_xdg, tmp_p
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
+        _pass_comments(design=True),
         patch("dotharness.pr_review.runners.self_review._list_my_prs", return_value=None),
         patch("dotharness.pr_review.runners.self_review.Backend") as mock_be,
     ):
@@ -635,9 +685,9 @@ async def test_design_review_runs_independently_of_already_reviewed_files(tmp_xd
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=False),
-        patch("dotharness.pr_review.runners.self_review.check_design_review_comment_status", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=False),
+        _pass_statuses(design=True),
+        _pass_comments(traceability=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -675,8 +725,8 @@ async def test_design_review_failure_does_not_block_files_summary_state(tmp_xdg,
         patch(
             "dotharness.pr_review.runners.self_review.check_review_summary_comment_status", side_effect=[False, True]
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=False),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=False),
+        _pass_comments(traceability=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -737,8 +787,8 @@ async def test_design_review_marker_found_marks_done_without_invoking_backend(tm
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(10, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -769,9 +819,9 @@ async def test_design_review_not_marked_done_when_comment_confirmed_missing(tmp_
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(11, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=False),
-        patch("dotharness.pr_review.runners.self_review.check_design_review_comment_status", return_value=False),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=False),
+        _pass_statuses(design=False),
+        _pass_comments(traceability=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -803,9 +853,9 @@ async def test_design_review_not_marked_done_when_comment_check_inconclusive(tmp
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(12, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=False),
-        patch("dotharness.pr_review.runners.self_review.check_design_review_comment_status", return_value=None),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=False),
+        _pass_statuses(design=None),
+        _pass_comments(traceability=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -835,8 +885,8 @@ async def test_does_not_update_state_when_summary_check_inconclusive(tmp_xdg, tm
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
         # Design pass is decoupled and out of scope for these correctness/state tests —
         # treat it as already-done so it never invokes the backend or hits `gh` for real.
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(31, url="u", head_reference="b")],
@@ -879,9 +929,9 @@ async def test_traceability_review_runs_independently_of_already_reviewed_files(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=[ticket]),
-        patch("dotharness.pr_review.runners.self_review.check_traceability_review_comment_status", return_value=True),
+        _pass_statuses(traceability=True),
         patch("dotharness.pr_review.runners.self_review.build_early_comment_context", return_value=""),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
@@ -920,7 +970,7 @@ async def test_traceability_review_no_linked_ticket_posts_comment_without_backen
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=[]),
         patch("dotharness.pr_review.runners.self_review.post_no_linked_ticket_comment", return_value=True) as mock_post,
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
@@ -955,7 +1005,7 @@ async def test_traceability_review_inconclusive_ticket_lookup_skips_without_post
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=None),
         patch("dotharness.pr_review.runners.self_review.post_no_linked_ticket_comment") as mock_post,
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
@@ -988,7 +1038,7 @@ async def test_traceability_review_no_linked_ticket_comment_post_failure_leaves_
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=[]),
         patch("dotharness.pr_review.runners.self_review.post_no_linked_ticket_comment", return_value=False),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
@@ -1025,7 +1075,7 @@ async def test_traceability_review_failure_does_not_block_files_summary_state(tm
         patch(
             "dotharness.pr_review.runners.self_review.check_review_summary_comment_status", side_effect=[False, True]
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=[ticket]),
         patch("dotharness.pr_review.runners.self_review.build_early_comment_context", return_value=""),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
@@ -1065,7 +1115,7 @@ async def test_traceability_review_marker_found_marks_done_without_invoking_back
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(10, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(traceability=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -1098,10 +1148,10 @@ async def test_traceability_review_not_marked_done_when_comment_confirmed_missin
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(11, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=[ticket]),
         patch("dotharness.pr_review.runners.self_review.build_early_comment_context", return_value=""),
-        patch("dotharness.pr_review.runners.self_review.check_traceability_review_comment_status", return_value=False),
+        _pass_statuses(traceability=False),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -1135,10 +1185,10 @@ async def test_traceability_review_not_marked_done_when_comment_check_inconclusi
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(12, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=False),
+        _pass_comments(traceability=False),
         patch("dotharness.pr_review.runners.self_review.resolve_linked_tickets", return_value=[ticket]),
         patch("dotharness.pr_review.runners.self_review.build_early_comment_context", return_value=""),
-        patch("dotharness.pr_review.runners.self_review.check_traceability_review_comment_status", return_value=None),
+        _pass_statuses(traceability=None),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -1270,9 +1320,9 @@ async def test_regret_review_marker_found_marks_done_without_invoking_backend(tm
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(52, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_regret_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
+        _pass_comments(regret=True),
         patch("dotharness.pr_review.runners.self_review.find_introducing_prs") as mock_find_prs,
         patch("dotharness.pr_review.runners.self_review.find_regret_candidates") as mock_find_candidates,
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
@@ -1308,15 +1358,15 @@ async def test_regret_review_posts_comment_and_marks_done_on_findings(tmp_xdg, t
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(53, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_regret_review_comment", return_value=False),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.self_review.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.self_review.find_regret_candidates",
             return_value=[_regret_candidate(_regret_hunk())],
         ),
-        patch("dotharness.pr_review.runners.self_review.check_regret_review_comment_status", return_value=True),
+        _pass_statuses(regret=True),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -1362,9 +1412,9 @@ async def test_regret_review_no_candidates_no_backend_call_and_unmarked(tmp_xdg,
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(54, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_regret_review_comment", return_value=False),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.self_review.find_introducing_prs", return_value=[_regret_hunk()]),
         patch("dotharness.pr_review.runners.self_review.find_regret_candidates", return_value=[]),
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
@@ -1400,9 +1450,9 @@ async def test_regret_review_no_findings_marks_done_without_posting(tmp_xdg, tmp
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(55, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_regret_review_comment", return_value=False),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.self_review.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.self_review.find_regret_candidates",
@@ -1444,15 +1494,15 @@ async def test_regret_review_post_failure_leaves_unmarked(tmp_xdg, tmp_path):
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(56, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_regret_review_comment", return_value=False),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.self_review.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.self_review.find_regret_candidates",
             return_value=[_regret_candidate(_regret_hunk())],
         ),
-        patch("dotharness.pr_review.runners.self_review.check_regret_review_comment_status") as mock_check,
+        _pass_statuses() as mock_check,
         patch("dotharness.pr_review.runners.self_review.git_detach_and_record", return_value="sha"),
         patch("dotharness.pr_review.runners.self_review.git_fetch_and_checkout"),
         patch("dotharness.pr_review.runners.self_review.git_restore"),
@@ -1470,7 +1520,7 @@ async def test_regret_review_post_failure_leaves_unmarked(tmp_xdg, tmp_path):
             returncode=0, stdout=b"CANDIDATE 1: YES - it predicted the empty-input failure\n"
         )
         await self_review._run_locked(cfg)
-    mock_check.assert_not_called()
+    assert _specs_checked(mock_check).count(REGRET_PASS) == 0
     assert 56 not in state.get_regret_reviewed_prs("acme-frontend")
 
 
@@ -1492,9 +1542,9 @@ async def test_regret_review_incomplete_reply_leaves_unmarked(tmp_xdg, tmp_path)
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(57, url="u", head_reference="b")],
         ),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_regret_review_comment", return_value=False),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
+        _pass_comments(regret=False),
         patch("dotharness.pr_review.runners.self_review.find_introducing_prs", return_value=[_regret_hunk()]),
         patch(
             "dotharness.pr_review.runners.self_review.find_regret_candidates",
@@ -1537,8 +1587,8 @@ async def test_re_requests_review_when_previously_requested_on_assigned_pr(tmp_x
     with (
         patch("dotharness.pr_review.runners.self_review.open_host", return_value=make_scaffold()),
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
@@ -1576,8 +1626,8 @@ async def test_does_not_re_request_review_if_not_previously_requested(tmp_xdg, t
     with (
         patch("dotharness.pr_review.runners.self_review.open_host", return_value=make_scaffold()),
         patch("dotharness.pr_review.runners.self_review.host_current_user", return_value="alice"),
-        patch("dotharness.pr_review.runners.self_review.has_design_review_comment", return_value=True),
-        patch("dotharness.pr_review.runners.self_review.has_traceability_review_comment", return_value=True),
+        _pass_comments(design=True),
+        _pass_comments(traceability=True),
         patch(
             "dotharness.pr_review.runners.self_review._list_my_prs",
             return_value=[make_change_request(7, url="u", head_reference="b")],
@@ -1638,9 +1688,9 @@ def _design_run(tmp_path, number, files, *, enabled=True, test_layer_reply=b"", 
         patch(base + "open_host", return_value=make_scaffold()),
         patch(base + "host_current_user", return_value="alice"),
         patch(base + "_list_my_prs", return_value=[make_change_request(number, url="u", head_reference="b")]),
-        patch(base + "has_design_review_comment", return_value=False),
-        patch(base + "check_design_review_comment_status", return_value=True),
-        patch(base + "has_traceability_review_comment", return_value=True),
+        _pass_comments(design=False),
+        _pass_statuses(design=True),
+        _pass_comments(traceability=True),
         patch(base + "git_detach_and_record", return_value="sha"),
         patch(base + "git_fetch_and_checkout"),
         patch(base + "git_restore"),
@@ -1771,11 +1821,11 @@ async def _conventions_cycle(
         patch(f"{_SR}.open_host", return_value=make_scaffold()),
         patch(f"{_SR}.host_current_user", return_value="alice"),
         patch(f"{_SR}._list_my_prs", return_value=[make_change_request(number, url="u", head_reference="b")]),
-        patch(f"{_SR}.has_design_review_comment", return_value=design_done),
-        patch(f"{_SR}.check_design_review_comment_status", return_value=True),
-        patch(f"{_SR}.has_conventions_review_comment", return_value=marker_before),
-        patch(f"{_SR}.check_conventions_review_comment_status", return_value=marker_after),
-        patch(f"{_SR}.get_conventions_review_flagged_locations", return_value=[]),
+        _pass_comments(design=design_done),
+        _pass_statuses(design=True),
+        _pass_comments(conventions=marker_before),
+        _pass_statuses(conventions=marker_after),
+        _pass_locations(conventions=[]),
         patch(f"{_CM}.discover_convention_docs", discover),
         patch(f"{_SR}.discover_convention_docs", discover),
         patch(f"{_SR}.git_detach_and_record", return_value="sha"),
@@ -1908,7 +1958,7 @@ async def test_skip_pr_check_requires_all_five_flags_false(tmp_xdg, tmp_path, wh
         patch(f"{_SR}._list_my_prs", return_value=[make_change_request(number, url="u", head_reference="b")]),
         patch(f"{_SR}.check_review_summary_comment_status", return_value=False),
         patch(f"{_SR}.git_detach_and_record", return_value="sha"),
-        patch(f"{_SR}.has_conventions_review_comment", return_value=False),
+        _pass_comments(conventions=False),
         patch(f"{_SR}.get_pr_base_branch", return_value="main"),
         patch(f"{_CM}.discover_convention_docs", return_value=_doc()),
         patch(f"{_SR}.discover_convention_docs", return_value=_doc()),

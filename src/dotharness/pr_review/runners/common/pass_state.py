@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TypeVar
 
 from dotharness.code_host import (
@@ -102,71 +103,6 @@ async def check_pr_level_pass_comment_status(
     return None if matches is None else bool(matches)
 
 
-async def has_design_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
-    """This is the design pass's *only* idempotency signal in review-requested (no
-    persisted state there); self-review uses it only as defense-in-depth alongside its
-    own persisted design_reviewed_prs state."""
-    return await has_pr_level_pass_comment(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_design_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_design_review_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
-
-
-async def has_traceability_review_comment(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool:
-    """Mirrors has_design_review_comment exactly (see requirement-traceability-requirements.md
-    §7.4/§7.5): review-requested's only idempotency signal for this pass; self-review's
-    defense-in-depth check alongside its own persisted traceability_reviewed_prs state.
-    Also covers the "no linked ticket found" outcome, which is terminal (§7.3/§11.1) —
-    any comment carrying this marker, including that one, counts as done."""
-    return await has_pr_level_pass_comment(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_traceability_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_traceability_review_comment: None means the check itself
-    was inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
-
-
-async def has_regret_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
-    """Mirrors has_design_review_comment / has_traceability_review_comment exactly
-    (regret-review-requirements.md §7.4/§7.6): review-requested's only idempotency signal
-    for this pass (no persisted state there); self-review's defense-in-depth check
-    alongside its own persisted regret_reviewed_prs state (§7.3)."""
-    return await has_pr_level_pass_comment(host, repo, REGRET_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_regret_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_regret_review_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, REGRET_REVIEW_MARKER, pr_number, current_user)
-
-
-async def has_conventions_review_comment(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool:
-    """True when the current user already posted this PR's conventions-review marker comment."""
-    return await has_pr_level_pass_comment(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
-
-
-async def check_conventions_review_comment_status(
-    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
-) -> bool | None:
-    """Tri-state version of has_conventions_review_comment: None means the check itself was
-    inconclusive (API failure), as opposed to a confirmed absence of the comment."""
-    return await check_pr_level_pass_comment_status(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
-
-
 async def get_pr_level_flagged_locations(
     host: CodeHost, repo: RepositoryRef, marker: str, pr_number: int, current_user: str
 ) -> list[tuple[str, int]]:
@@ -188,22 +124,119 @@ async def get_pr_level_flagged_locations(
     return [(t.anchor.path, t.anchor.line) for _c, t in matches if t.anchor is not None and t.anchor.path]
 
 
+@dataclass(frozen=True)
+class PassSpec:
+    name: str
+    marker: str
+
+
+# Only idempotency signal in review-requested (no persisted state there); defense-in-depth in self-review,
+# alongside its own persisted design_reviewed_prs state.
+DESIGN_PASS = PassSpec("design", DESIGN_REVIEW_MARKER)
+# Mirrors the design pass (requirement-traceability-requirements.md section 7.4/7.5). Also covers the terminal
+# "no linked ticket found" outcome (section 7.3/11.1): any comment carrying this marker counts as done.
+TRACEABILITY_PASS = PassSpec("traceability", TRACEABILITY_REVIEW_MARKER)
+# Mirrors the design pass (regret-review-requirements.md section 7.4/7.6); self-review's defense-in-depth check
+# sits alongside its persisted regret_reviewed_prs state (section 7.3).
+REGRET_PASS = PassSpec("regret", REGRET_REVIEW_MARKER)
+# True when the current user already posted this PR's conventions-review marker comment.
+CONVENTIONS_PASS = PassSpec("conventions", CONVENTIONS_REVIEW_MARKER)
+
+
+async def has_pass_comment(
+    host: CodeHost, repo: RepositoryRef, spec: PassSpec, pr_number: int, current_user: str
+) -> bool:
+    """True when the current user already posted spec's marker comment on this PR."""
+    return bool(await check_pass_comment_status(host, repo, spec, pr_number, current_user))
+
+
+async def check_pass_comment_status(
+    host: CodeHost, repo: RepositoryRef, spec: PassSpec, pr_number: int, current_user: str
+) -> bool | None:
+    """Tri-state version of has_pass_comment: None means the check itself was inconclusive
+    (API failure), as opposed to a confirmed absence of the comment."""
+    return await check_pr_level_pass_comment_status(host, repo, spec.marker, pr_number, current_user)
+
+
+async def get_pass_flagged_locations(
+    host: CodeHost, repo: RepositoryRef, spec: PassSpec, pr_number: int, current_user: str
+) -> list[tuple[str, int]]:
+    """(path, line) pairs already flagged by a prior inline comment carrying spec's marker; see
+    get_pr_level_flagged_locations."""
+    return await get_pr_level_flagged_locations(host, repo, spec.marker, pr_number, current_user)
+
+
+async def has_design_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
+    """Whether the design pass already posted its marker comment. Deprecated: use has_pass_comment."""
+    return await has_pass_comment(host, repo, DESIGN_PASS, pr_number, current_user)
+
+
+async def check_design_review_comment_status(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool | None:
+    """Tri-state version of has_design_review_comment. Deprecated: use check_pass_comment_status."""
+    return await check_pass_comment_status(host, repo, DESIGN_PASS, pr_number, current_user)
+
+
+async def has_traceability_review_comment(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool:
+    """Whether the traceability pass already posted its marker comment. Deprecated: use has_pass_comment."""
+    return await has_pass_comment(host, repo, TRACEABILITY_PASS, pr_number, current_user)
+
+
+async def check_traceability_review_comment_status(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool | None:
+    """Tri-state version of has_traceability_review_comment. Deprecated: use check_pass_comment_status."""
+    return await check_pass_comment_status(host, repo, TRACEABILITY_PASS, pr_number, current_user)
+
+
+async def has_regret_review_comment(host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str) -> bool:
+    """Whether the regret pass already posted its marker comment. Deprecated: use has_pass_comment."""
+    return await has_pass_comment(host, repo, REGRET_PASS, pr_number, current_user)
+
+
+async def check_regret_review_comment_status(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool | None:
+    """Tri-state version of has_regret_review_comment. Deprecated: use check_pass_comment_status."""
+    return await check_pass_comment_status(host, repo, REGRET_PASS, pr_number, current_user)
+
+
+async def has_conventions_review_comment(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool:
+    """Whether the conventions pass already posted its marker comment. Deprecated: use has_pass_comment."""
+    return await has_pass_comment(host, repo, CONVENTIONS_PASS, pr_number, current_user)
+
+
+async def check_conventions_review_comment_status(
+    host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
+) -> bool | None:
+    """Tri-state version of has_conventions_review_comment. Deprecated: use check_pass_comment_status."""
+    return await check_pass_comment_status(host, repo, CONVENTIONS_PASS, pr_number, current_user)
+
+
 async def get_design_review_flagged_locations(
     host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
 ) -> list[tuple[str, int]]:
-    return await get_pr_level_flagged_locations(host, repo, DESIGN_REVIEW_MARKER, pr_number, current_user)
+    """(path, line) pairs the design pass already flagged. Deprecated: use get_pass_flagged_locations."""
+    return await get_pass_flagged_locations(host, repo, DESIGN_PASS, pr_number, current_user)
 
 
 async def get_conventions_review_flagged_locations(
     host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
 ) -> list[tuple[str, int]]:
-    return await get_pr_level_flagged_locations(host, repo, CONVENTIONS_REVIEW_MARKER, pr_number, current_user)
+    """(path, line) pairs the conventions pass already flagged. Deprecated: use get_pass_flagged_locations."""
+    return await get_pass_flagged_locations(host, repo, CONVENTIONS_PASS, pr_number, current_user)
 
 
 async def get_traceability_review_flagged_locations(
     host: CodeHost, repo: RepositoryRef, pr_number: int, current_user: str
 ) -> list[tuple[str, int]]:
-    return await get_pr_level_flagged_locations(host, repo, TRACEABILITY_REVIEW_MARKER, pr_number, current_user)
+    """(path, line) pairs the traceability pass already flagged. Deprecated: use get_pass_flagged_locations."""
+    return await get_pass_flagged_locations(host, repo, TRACEABILITY_PASS, pr_number, current_user)
 
 
 async def fetch_review_threads(host: CodeHost, repo: RepositoryRef, pr_number: int) -> list[ReviewThread] | None:
