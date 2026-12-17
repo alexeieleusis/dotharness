@@ -1130,7 +1130,13 @@ def test_quint_absent_equals_defaults(minimal_toml):
     assert cfg.quint == QuintConfig()
     q = cfg.quint
     assert (q.enabled, q.paths, q.max_files, q.quint_path, q.max_samples) == (False, [], 50, None, 50)
-    assert (q.verify, q.verify_max_steps, q.keep, q.budget_minutes, q.step_timeout_minutes) == (True, 15, False, 80, 20)
+    assert (q.verify, q.verify_max_steps, q.keep, q.budget_minutes, q.step_timeout_minutes) == (
+        True,
+        15,
+        False,
+        600,
+        120,
+    )
 
 
 def test_quint_parsed(tmp_path):

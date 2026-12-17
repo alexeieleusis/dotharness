@@ -57,6 +57,7 @@ def build_backend(
     *,
     identity_check: IdentityCheck | None = None,
     max_retries: int = 1,
+    timeout: int | None = None,
 ) -> Backend:
     """Resolve the phase, pre-flight its backend, log it, and construct a :class:`Backend`.
 
@@ -68,7 +69,7 @@ def build_backend(
     resolution = start_phase(config, phase)
     return Backend(
         resolution.backend.value,
-        config.harness.backend_timeout_seconds,
+        timeout if timeout is not None else config.harness.backend_timeout_seconds,
         config.harness.path_prepend,
         env,
         identity_check=identity_check,

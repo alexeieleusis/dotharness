@@ -337,8 +337,8 @@ The quint review runs once per PR and is not re-run when new commits are pushed.
 | `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. |
 | `verify_max_steps` | integer | `15` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
-| `budget_minutes` | integer | `80` | Wall-clock budget for the whole pass, in minutes. |
-| `step_timeout_minutes` | integer | `20` | Wall-clock limit for each step, in minutes. |
+| `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |
+| `step_timeout_minutes` | integer | `120` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
 
 The integer keys must be positive integers. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
 
@@ -370,8 +370,8 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 # verify = true
 # verify_max_steps = 15
 # keep = false
-# budget_minutes = 80
-# step_timeout_minutes = 20
+# budget_minutes = 600
+# step_timeout_minutes = 120
 
 [harness.phases.quint_spec]
 # backend = "claude"
@@ -546,8 +546,8 @@ enabled = false
 # verify = true
 # verify_max_steps = 15
 # keep = false
-# budget_minutes = 80
-# step_timeout_minutes = 20
+# budget_minutes = 600
+# step_timeout_minutes = 120
 
 # [[repo.subdir]]
 # path = "."
