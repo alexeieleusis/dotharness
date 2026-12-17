@@ -1050,6 +1050,14 @@ async def _spec_and_integrate(
 ) -> tuple[list[tuple[SelectedFile, Path]], Path | None]:
     """Spec per file, then the integration model; returns the modules (file, spec) in generation order and the
     integration model or None (R-3.7), or raises :class:`_Stop`."""
+    modules = await _write_module_specs(p, files, temp_dir)
+    return modules, await _integrate_modules(p, modules, temp_dir)
+
+
+async def _write_module_specs(
+    p: _QuintPass, files: Sequence[SelectedFile], temp_dir: Path
+) -> list[tuple[SelectedFile, Path]]:
+    """Spec per file; returns the modules (file, spec) in generation order, or raises :class:`_Stop`."""
     a, pilot = p.args, p.pilot
     if p.remaining() <= 0:
         raise p.unfinished("spec", _FAIL_BUDGET)
@@ -1081,7 +1089,14 @@ async def _spec_and_integrate(
             raise await p.exhausted("spec")
         raise p.failed("spec", _FAIL_ALL_SPECS)
 
-    modules = [(o.file, cast(Path, o.spec)) for o in good]
+    return [(o.file, cast(Path, o.spec)) for o in good]
+
+
+async def _integrate_modules(
+    p: _QuintPass, modules: Sequence[tuple[SelectedFile, Path]], temp_dir: Path
+) -> Path | None:
+    """The integration model over the spec modules, or None (R-3.7), or raises :class:`_Stop`."""
+    a, pilot = p.args, p.pilot
     outcome = await p.timed(
         "integrate",
         lambda: integrate_specs(
@@ -1107,7 +1122,7 @@ async def _spec_and_integrate(
         # An integration model with no invariant or observation of its own states no cross-component property (OD-9).
         logger.info("quint: the integration model declares nothing of its own; analysing the modules only")
         model = None
-    return modules, model
+    return model
 
 
 async def _analyse(
