@@ -8,12 +8,14 @@ import os
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.config import QuintConfig
+from dotharness.pr_review.runners import quint_analysis as qa
 from dotharness.pr_review.runners import quint_review as qr
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
@@ -786,6 +788,7 @@ class PassEnv:
             "temp_base",
             "apalache",
             "repair_init",
+            "mutation_fn",
         ):
             if key in kw:
                 hooks[key] = kw.pop(key)
@@ -1644,3 +1647,111 @@ async def test_non_python_repository_runs_triage_ordering_analysis_and_integrati
         "integration.qnt",
     ]
     assert env.leftovers() == []
+
+
+# --- mutation check (C7, R-3.10, R-3.11) ---
+
+
+class MutationEnv(PassEnv):
+    """PassEnv whose analysis writes the contract module of the first spec, as the spec agent would (OD-13)."""
+
+    def __init__(self, tmp_path, result=None, exc=None, **kw):
+        super().__init__(tmp_path, **kw)
+        self.calls: list[tuple[Path, list[str], dict[Path, Path], dict[str, Any]]] = []
+        self.result, self.exc = result, exc
+
+    def analyse(self, model, cfg, **kw):
+        if model.name == "integration.qnt":
+            (model.parent / "contract_01_src_a_py.qnt").write_text("module AEnv {}")
+        return super().analyse(model, cfg, **kw)
+
+    def mutate(self, integration, baseline, contracts, cfg, **kw):
+        self.calls.append((integration, [o.name for o in baseline], dict(contracts), kw))
+        if self.exc:
+            raise self.exc
+        callee = next(iter(contracts))
+        return self.result(callee) if callable(self.result) else self.result
+
+    async def go(self, quint=None, **kw):
+        return await super().go(quint, mutation_fn=self.mutate, **kw)
+
+
+def mutation_section(env):
+    prompt = env.report.runs[0][0]
+    return prompt.split(qr.MUTATION_HEADING)[1].split("The model file")[0] if qr.MUTATION_HEADING in prompt else None
+
+
+def entries_for(env, status):
+    return lambda callee: qa.MutationResult([qa.MutationEntry("inv1", callee, status)])
+
+
+async def test_mutation_unchanged_is_fed_to_the_report_as_does_not_cover(tmp_path):
+    env = MutationEnv(tmp_path)
+    env.result = entries_for(env, qa.MUTATION_UNCHANGED)
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    (integration, names, contracts, _kw) = env.calls[0]
+    assert integration.name == "integration.qnt" and names == ["inv1"]
+    assert [(c.name, k.name) for c, k in contracts.items()] == [("01_src_a_py.qnt", "contract_01_src_a_py.qnt")]
+    section = mutation_section(env)
+    assert section is not None and "inv1: does not cover src/a.py" in section and '"Does not cover"' in section
+    assert str(tmp_path) not in section
+
+
+async def test_mutation_changed_is_not_listed(tmp_path):
+    env = MutationEnv(tmp_path)
+    env.result = entries_for(env, qa.MUTATION_CHANGED)
+    assert (await env.go()).outcome == "reported"
+    section = mutation_section(env)
+    assert section is not None and "inv1: constrains src/a.py" in section and "does not cover" not in section
+
+
+async def test_mutation_not_checked_is_reported_as_such_and_outcome_unchanged(tmp_path):
+    env = MutationEnv(tmp_path)
+    env.result = entries_for(env, qa.MUTATION_NOT_CHECKED)
+    assert await env.go() == qr.QuintPassResult("reported", True)
+    section = mutation_section(env)
+    assert section is not None and "inv1: not mutation-checked against src/a.py" in section
+
+
+async def test_mutation_error_does_not_alter_the_outcome(tmp_path):
+    env = MutationEnv(tmp_path, exc=RuntimeError("boom"))
+    assert await env.go() == qr.QuintPassResult("reported", True)
+    section = mutation_section(env)
+    assert section is not None and "inv1: not mutation-checked" in section and "boom" not in section
+    assert len(env.comments) == 0
+
+
+async def test_no_mutation_step_without_an_integration_model(tmp_path):
+    env = MutationEnv(tmp_path, triage_reply=model_reply(entry("src/a.py")))
+    assert (await env.go()).outcome == "reported"
+    assert env.calls == [] and mutation_section(env) is None
+
+
+async def test_no_mutation_step_when_the_integration_model_has_no_invariants(tmp_path):
+    env = MutationEnv(tmp_path, analysis=good_analysis(invariants=[]))
+    assert (await env.go()).outcome == "reported"
+    assert env.calls == [] and mutation_section(env) is None
+
+
+async def test_mutation_runs_after_all_analysis_and_receives_the_pass_limits(tmp_path):
+    env = MutationEnv(tmp_path)
+    env.result = entries_for(env, qa.MUTATION_UNCHANGED)
+    await env.go(QuintConfig(step_timeout_minutes=3))
+    assert spec_names(env)[-1] == "integration.qnt"  # the last analysis ran before the one mutation call
+    assert len(env.calls) == 1 and env.calls[0][3]["binary"] is None
+
+
+async def test_mutation_budget_exhausted_skips_the_check(tmp_path):
+    env = MutationEnv(tmp_path)
+    p = SimpleNamespace(
+        remaining=lambda: 0, mutation_fn=env.mutate, limited=lambda: QuintConfig(), binary=None, clock=lambda: 0.0
+    )
+    integration = tmp_path / "integration.qnt"
+    (tmp_path / "contract_01_a.qnt").write_text("module E {}")
+    analysis = good_analysis()
+    analysis.modules = [qa.ModuleRecord(integration, True, good_analysis())]
+    modules = [(qr.SelectedFile("src/a.py", True, "w", "b"), tmp_path / "01_a.qnt")]
+    out = await qr._mutation_check(cast(Any, p), modules, integration, analysis)
+    assert out is not None and [(e.invariant, e.status) for e in out.entries] == [("inv1", "not checked")]
+    assert env.calls == []

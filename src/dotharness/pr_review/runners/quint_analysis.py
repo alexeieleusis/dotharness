@@ -613,6 +613,147 @@ def _analyse_module(spec, is_integration, cfg, deadline, analyse_fn, discover, r
     return ModuleRecord(spec, is_integration, second, repair_rounds=1, limit=second.model_class == MODEL_INIT_VIOLATION)
 
 
+# --- mutation check (C7, R-3.10) ---
+
+MUTATION_UNCHANGED = "unchanged"  # same verdict with the callee replaced: the invariant does not constrain it
+MUTATION_CHANGED = "changed"
+MUTATION_NOT_CHECKED = "not checked"  # budget gone, no contract, or the re-check did not settle
+MutationStatus = Literal["unchanged", "changed", "not checked"]
+
+_IMPORT_RE = re.compile(
+    r"^(?P<head>[ \t]*import[ \t]+)(?P<module>\w+)(?P<tail>\.\*|[ \t]+as[ \t]+\w+)?"
+    r'(?P<mid>[ \t]+from[ \t]+)"(?P<path>[^"\n]*)"',
+    re.MULTILINE,
+)
+_MODULE_RE = re.compile(r"^\s*module\s+(\w+)", re.MULTILINE)
+
+
+@dataclass
+class MutationEntry:
+    """One cross-component invariant against one callee (None: no callee could be substituted)."""
+
+    invariant: str
+    callee: Path | None
+    status: MutationStatus
+
+
+@dataclass
+class MutationResult:
+    entries: list[MutationEntry] = field(default_factory=list)
+    checks: list[CheckRecord] = field(default_factory=list)
+
+    @property
+    def does_not_cover(self) -> list[MutationEntry]:
+        return [e for e in self.entries if e.status == MUTATION_UNCHANGED]
+
+    @property
+    def not_checked(self) -> list[MutationEntry]:
+        return [e for e in self.entries if e.status == MUTATION_NOT_CHECKED]
+
+
+def substitute_import(text: str, spec: Path, contract: Path) -> str | None:
+    """``text`` with the import of ``spec`` pointed at ``contract`` (textual, on the import line), else None.
+
+    The contract has its own module name, so the imported name changes too: ``import M.* from`` becomes
+    ``import C.* from``, ``import M as A from`` keeps its alias, and a plain ``import M from`` becomes
+    ``import C as M from`` so qualified uses keep resolving. None when no import line names ``spec`` or the contract
+    declares no module.
+    """
+    found = _MODULE_RE.search(contract.read_text(encoding="utf-8"))
+    if found is None:
+        return None
+    new_module = found.group(1)
+    done = False
+
+    def swap(m: re.Match[str]) -> str:
+        nonlocal done
+        name = Path(m.group("path")).name.removesuffix(".qnt")
+        if name != spec.name.removesuffix(".qnt"):
+            return m.group(0)
+        done = True
+        tail = m.group("tail") or f" as {m.group('module')}"
+        return f'{m.group("head")}{new_module}{tail}{m.group("mid")}"./{contract.name.removesuffix(".qnt")}"'
+
+    out = _IMPORT_RE.sub(swap, text)
+    return out if done else None
+
+
+def mutation_check(
+    integration: Path,
+    baseline: Sequence[InvariantOutcome],
+    contracts: dict[Path, Path],
+    cfg: QuintConfig,
+    *,
+    binary: str | None = None,
+    run=subprocess.run,
+    clock=time.monotonic,
+) -> MutationResult:
+    """Does each cross-component invariant of ``integration`` constrain the callees it imports? (R-3.10)
+
+    For every callee in ``contracts`` (spec path -> contract path, both in the integration model's directory) the
+    import is replaced by the contract in a copy beside the integration model, never in the reviewed clone, and the
+    invariants are re-checked with the same simulation as the main analysis. A verdict equal to the baseline means the
+    invariant does not constrain that callee. Only invariants that held in the baseline are checked. Budget gone, a
+    re-check that errors or times out, or a copy that cannot be written gives ``not checked``; nothing raises and
+    nothing here changes the pass outcome.
+    """
+    result = MutationResult()
+    held = {o.name: o for o in baseline if not o.violated and not o.error}
+    names = list(held)
+    if not names:
+        return result
+    quint = binary or quint_binary(cfg)
+    deadline = _Deadline(cfg.step_timeout_minutes * 60, clock)
+    cwd = integration.parent
+
+    def timed(name: str, argv: list[str], cap: float | None = None, seed: int | None = None) -> _Run:
+        start = clock()
+        res = _run(argv, deadline, cwd, run, cap=cap)
+        result.checks.append(CheckRecord(f"mutation:{name}", list(argv), seed, clock() - start, classify_ending(res)))
+        return res
+
+    try:
+        text = integration.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    attempted = False
+    for index, (callee, contract) in enumerate(contracts.items()):
+        try:
+            mutated = substitute_import(text, callee, contract)
+        except OSError:
+            mutated = None
+        if mutated is None:
+            continue
+        attempted = True
+        verdicts = _recheck(integration, mutated, index, names, quint, cfg, timed, deadline)
+        result.entries += [MutationEntry(n, callee, _mutation_status(held[n], verdicts.get(n))) for n in names]
+    if not attempted:
+        result.entries = [MutationEntry(name, None, MUTATION_NOT_CHECKED) for name in names]
+    return result
+
+
+def _mutation_status(before: InvariantOutcome, after: InvariantOutcome | None) -> MutationStatus:
+    if after is None or after.error:
+        return MUTATION_NOT_CHECKED
+    return MUTATION_UNCHANGED if after.violated == before.violated else MUTATION_CHANGED
+
+
+def _recheck(integration, mutated, index, names, quint, cfg, timed, deadline) -> dict[str, InvariantOutcome]:
+    """Invariant verdicts for the mutated copy; empty when the budget is gone or the copy cannot be written."""
+    if deadline.remaining() <= 0:
+        return {}
+    copy = integration.with_name(f"mutation{index}_{integration.name}")
+    scratch = AnalysisResult(typecheck=TypecheckResult(True))
+    try:
+        copy.write_text(mutated, encoding="utf-8")
+        _run_invariants(quint, copy, names, cfg, timed, scratch, deadline)
+    except OSError:
+        return {}
+    finally:
+        copy.unlink(missing_ok=True)
+    return {o.name: o for o in scratch.invariants}
+
+
 # --- offline entry (R-1.11, R-1.12) ---
 
 

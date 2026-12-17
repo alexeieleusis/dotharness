@@ -915,3 +915,149 @@ def test_describe_analysis_names_each_module_by_label_and_hides_temp_paths(tmp_p
     assert "### Module: lib/a.go" in text and "### Module: src/B.java" in text
     assert "### Integration model: integration model" in text and "invCross: no violation found" in text
     assert "01_a.qnt" not in text and "deadlock" in text
+
+
+# --- mutation check (C7, R-3.10, R-3.11) ---
+
+
+def _mutation_dir(tmp_path, imp='import A.* from "./01_a"'):
+    callee = tmp_path / "01_a.qnt"
+    callee.write_text("module A { var n: int }\n")
+    contract = tmp_path / "contract_01_a.qnt"
+    contract.write_text("module AEnv { var n: int }\n")
+    integ = tmp_path / "integration.qnt"
+    text = f"module I {{\n  {imp}\n  val invGood = n >= 0\n  val invBad = n < 3\n}}\n"
+    integ.write_text(text)
+    return callee, contract, integ, text
+
+
+def _held(*names):
+    return [qa.InvariantOutcome(n, False) for n in names]
+
+
+def _mutant_run(script):
+    """Fake process runner: ``script(argv, text_of_spec)`` -> (rc, output); sees the copy's text."""
+
+    def inner(argv):
+        spec = next((Path(a) for a in argv if a.endswith(".qnt")), None)
+        return script(argv, spec.read_text() if spec and spec.exists() else "")
+
+    return make_run(inner)
+
+
+def test_mutation_verdict_unchanged_is_listed(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+    seen = []
+
+    def script(argv, text):
+        seen.append(text)
+        return 0, RUN_OK
+
+    run = _mutant_run(script)
+    res = qa.mutation_check(integ, _held("invGood"), {callee: contract}, QuintConfig(), run=run)
+    assert [(e.invariant, e.callee, e.status) for e in res.entries] == [("invGood", callee, qa.MUTATION_UNCHANGED)]
+    assert res.does_not_cover == res.entries and not res.not_checked
+    # the copy imports the contract, runs only the invariant simulation, and is removed again
+    assert 'import AEnv.* from "./contract_01_a"' in seen[0]
+    assert "--invariants" in run.calls[0][0] and "invGood" in run.calls[0][0]
+    assert [c.name for c in res.checks] == ["mutation:invariants"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["01_a.qnt", "contract_01_a.qnt", "integration.qnt"])
+
+
+def test_mutation_verdict_changed_is_not_listed(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+    run = _mutant_run(lambda argv, text: (1, VIOLATION.replace("big", "invGood")))
+    res = qa.mutation_check(integ, _held("invGood"), {callee: contract}, QuintConfig(), run=run)
+    assert [e.status for e in res.entries] == [qa.MUTATION_CHANGED]
+    assert res.does_not_cover == [] and res.not_checked == []
+
+
+def test_mutation_only_unchanged_invariants_are_listed(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+    run = _mutant_run(lambda argv, text: (1, VIOLATION.replace("big", "invBad")))
+    res = qa.mutation_check(integ, _held("invGood", "invBad"), {callee: contract}, QuintConfig(), run=run)
+    assert {e.invariant: e.status for e in res.entries} == {
+        "invGood": qa.MUTATION_UNCHANGED,
+        "invBad": qa.MUTATION_CHANGED,
+    }
+
+
+def test_mutation_budget_exhausted_skips_without_running(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+    ticks = iter(range(0, 10**6, 10_000))
+    run = _mutant_run(lambda argv, text: (0, RUN_OK))
+    res = qa.mutation_check(
+        integ, _held("invGood"), {callee: contract}, QuintConfig(), run=run, clock=lambda: next(ticks)
+    )
+    assert [e.status for e in res.entries] == [qa.MUTATION_NOT_CHECKED] and res.does_not_cover == []
+    assert run.calls == []
+
+
+@pytest.mark.parametrize("script", [lambda argv, text: (1, "error: crashed"), lambda argv, text: (2, "")])
+def test_mutation_recheck_error_is_not_listed_and_not_claimed(tmp_path, script):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+    res = qa.mutation_check(integ, _held("invGood"), {callee: contract}, QuintConfig(), run=_mutant_run(script))
+    assert [e.status for e in res.entries] == [qa.MUTATION_NOT_CHECKED] and res.does_not_cover == []
+
+
+def test_mutation_recheck_timeout_is_not_checked(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+
+    def run(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    res = qa.mutation_check(integ, _held("invGood"), {callee: contract}, QuintConfig(), run=run)
+    assert [e.status for e in res.entries] == [qa.MUTATION_NOT_CHECKED]
+    assert [c.status for c in res.checks] == [qa.STATUS_DID_NOT_FINISH]
+
+
+def test_mutation_without_contract_or_import_is_not_checked(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path, imp='import Other.* from "./03_other"')
+    run = _mutant_run(lambda argv, text: (0, RUN_OK))
+    for contracts in ({}, {callee: contract}):
+        res = qa.mutation_check(integ, _held("invGood"), contracts, QuintConfig(), run=run)
+        assert [(e.callee, e.status) for e in res.entries] == [(None, qa.MUTATION_NOT_CHECKED)]
+    assert run.calls == []
+
+
+def test_mutation_no_held_invariants_means_no_step(tmp_path):
+    callee, contract, integ, _ = _mutation_dir(tmp_path)
+    run = _mutant_run(lambda argv, text: (0, RUN_OK))
+    baseline = [qa.InvariantOutcome("invGood", True, "t"), qa.InvariantOutcome("invBad", False, error=True)]
+    res = qa.mutation_check(integ, baseline, {callee: contract}, QuintConfig(), run=run)
+    assert res.entries == [] and run.calls == []
+    assert qa.mutation_check(integ, [], {callee: contract}, QuintConfig(), run=run).entries == []
+
+
+def test_mutation_leaves_the_integration_model_and_callee_untouched(tmp_path):
+    callee, contract, integ, text = _mutation_dir(tmp_path)
+    qa.mutation_check(
+        integ, _held("invGood"), {callee: contract}, QuintConfig(), run=_mutant_run(lambda a, t: (0, RUN_OK))
+    )
+    assert integ.read_text() == text and callee.read_text() == "module A { var n: int }\n"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('import A.* from "./01_a"', 'import AEnv.* from "./contract_01_a"'),
+        ('import A.* from "./01_a.qnt"', 'import AEnv.* from "./contract_01_a"'),
+        ('import A as X from "./01_a"', 'import AEnv as X from "./contract_01_a"'),
+        ('import A from "./01_a"', 'import AEnv as A from "./contract_01_a"'),
+        ('import B.* from "./02_b"', None),
+    ],
+)
+def test_substitute_import_is_textual_on_the_import_line(tmp_path, line, expected):
+    callee, contract, _, _ = _mutation_dir(tmp_path)
+    text = f'module I {{\n  {line}\n  import B.* from "./02_b"\n  val inv = true\n}}\n'
+    out = qa.substitute_import(text, callee, contract)
+    if expected is None:
+        assert out is None
+    else:
+        assert out is not None and expected in out and 'import B.* from "./02_b"' in out
+
+
+def test_substitute_import_needs_a_module_in_the_contract(tmp_path):
+    callee, contract, _, text = _mutation_dir(tmp_path)
+    contract.write_text("// no module here\n")
+    assert qa.substitute_import(text, callee, contract) is None

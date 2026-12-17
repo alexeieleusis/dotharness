@@ -18,6 +18,7 @@ The Analysis result section below lists these items:
 - when there is more than one module, the same items for each module and for the integration model (the model that
   imports the modules and states cross-component properties), each under its own heading
 - the state of the exhaustive check
+- when present, a mutation check of the cross-component invariants of the integration model
 - checker traces for violations found in this run
 
 Use only that section. Do not run the checker yourself. Do not change any file.
@@ -32,6 +33,9 @@ Use only that section. Do not run the checker yourself. Do not change any file.
    model added and that does not come from the code.
 4. The invariants and observations, each stated in terms of the changed code or its domain, with its result.
 5. A "Does not cover" list: what the model leaves out, what was not checked, and anything that did not finish.
+   Add to this list every invariant that the Analysis result section says "does not cover" a module: it holds
+   whatever that module does, so it says nothing about that module. For an invariant the section says is "not
+   mutation-checked", write that it was not mutation-checked. Never present it as covering the module.
 6. This disclosure, word for word, in its own paragraph:
    "These findings come from an agent-written model of the change, not from the code itself or from running it."
 

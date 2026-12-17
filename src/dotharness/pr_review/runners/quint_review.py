@@ -755,6 +755,7 @@ class _QuintPass:
         self.stack: ExitStack | None = None  # closes the per-pass Apalache server when the pass ends
         self.apalache: Callable[..., AbstractContextManager[ApalacheServer]] = apalache_server
         self.repair_init_hook: RepairInitAsync | None = None
+        self.mutation_fn: Callable[..., quint_analysis.MutationResult] = quint_analysis.mutation_check
         self.integration: Path | None = None  # the integration model, once built (picks the repair agent)
 
     def backend_for(self, phase: str) -> Backend:
@@ -910,6 +911,67 @@ class QuintHooks:
     # Repairs a module whose initial state is invalid (R-1.10), by editing the file in place; async, bridged to the
     # sync analysis thread. None: the default, one call to the module's own step agent.
     repair_init: RepairInitAsync | None = None
+    # The mutation check (C7): re-checks cross-component invariants with a callee swapped for its contract module.
+    mutation_fn: Callable[..., quint_analysis.MutationResult] = quint_analysis.mutation_check
+
+
+MUTATION_HEADING = "Mutation check of the cross-component invariants:"
+
+
+def describe_mutation(result: quint_analysis.MutationResult | None, labels: Mapping[Path, str]) -> str:
+    """The mutation-check lines of the analysis section (R-3.10); empty when there is nothing to say.
+
+    Entries whose verdict did not change go to the report's "Does not cover" list. Entries that were not checked say
+    so and are not claimed covered. Callees appear by their source file path, never a temporary path.
+    """
+    if result is None or not result.entries:
+        return ""
+    out = ["", MUTATION_HEADING]
+    for e in result.entries:
+        callee = labels.get(e.callee, "a modelled module") if e.callee is not None else None
+        if e.status == quint_analysis.MUTATION_UNCHANGED:
+            out.append(
+                f"- {e.invariant}: does not cover {callee} (same result when that module is replaced by a reduced"
+                ' stand-in). List it under "Does not cover".'
+            )
+        elif e.status == quint_analysis.MUTATION_NOT_CHECKED:
+            against = f" against {callee}" if callee else ""
+            out.append(f"- {e.invariant}: not mutation-checked{against}. Say so; do not claim it covers a module.")
+        else:
+            out.append(f"- {e.invariant}: constrains {callee} (the result changed).")
+    return "\n".join(out) + "\n"
+
+
+async def _mutation_check(
+    p: _QuintPass, modules: Sequence[tuple[SelectedFile, Path]], integration: Path | None, analysis: AnalysisResult
+) -> quint_analysis.MutationResult | None:
+    """Last analysis step (R-3.10): a reporting aid only. Never raises and never changes the outcome.
+
+    Runs only for an integration model with cross-component invariants and only inside the remaining budget; a spent
+    budget or a failing re-check leaves those invariants "not mutation-checked".
+    """
+    if integration is None:
+        return None
+    record = next((r for r in analysis.modules if r.spec == integration), None)
+    if record is None or not record.result.typecheck.passed or not record.result.invariants:
+        return None
+    contracts = {
+        path: contract for _, path in modules if (contract := path.with_name(f"contract_{path.name}")).is_file()
+    }
+    baseline = record.result.invariants
+    if p.remaining() <= 0:
+        return quint_analysis.MutationResult([
+            quint_analysis.MutationEntry(o.name, None, "not checked") for o in baseline
+        ])
+    try:
+        return await asyncio.to_thread(
+            p.mutation_fn, integration, baseline, contracts, p.limited(), binary=p.binary, clock=p.clock
+        )
+    except Exception:
+        logger.warning("quint: mutation check failed; the invariants are reported as not mutation-checked")
+        return quint_analysis.MutationResult([
+            quint_analysis.MutationEntry(o.name, None, "not checked") for o in baseline
+        ])
 
 
 async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
@@ -942,6 +1004,7 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
     files = triaged.files
     modules, integration = await _spec_and_integrate(p, files, temp_dir)
     analysis = await _analyse(p, modules, integration)
+    mutation = await _mutation_check(p, modules, integration, analysis)
     labels = {path: f.path for f, path in modules}
     paths = [path for _, path in modules]
     model = integration or paths[-1]
@@ -955,7 +1018,7 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
     prompt = render_report_prompt(
         a.knowledge_dir,
         _fill_post_placeholders(a.host_variables, a.pr_number, a.repo_name),
-        describe_analysis(files, assumptions, analysis, model, labels),
+        describe_analysis(files, assumptions, analysis, model, labels) + describe_mutation(mutation, labels),
         a.pr_section,
     )
 
@@ -1118,6 +1181,7 @@ async def run_quint_pass(
             ExitStack() as stack,
         ):
             state.stack, state.apalache, state.repair_init_hook = stack, hooks.apalache, hooks.repair_init
+            state.mutation_fn = hooks.mutation_fn
             result = await _steps(state, temp_dir)
     except _Stop as stop:
         result = stop.result
