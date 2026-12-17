@@ -56,6 +56,15 @@ spec by its absolute path to learn its module name, its state and its actions. N
 the interaction with the dependency through the imported definitions, and abstract everything not covered by a listed
 dependency spec as before. When the Task section lists no dependency specs, ignore this section.
 
+## Contract module
+
+Sometimes the Task section is titled "contract module". Then you do not model a file for review. A full spec of a
+dependency was written but it is defective, so a caller cannot build on it. Write a contract module instead: a small
+spec of that dependency as its callers see it. Read the full spec by its absolute path and keep only the state and
+actions that a caller can observe, as an environment abstraction. Make it initialise, make it able to take a step
+forever, and keep it free of invariants and witnesses. Use a module name that differs from the full spec's module name.
+Write only the path named in the Task section and never change the full spec.
+
 ## Do not ask questions
 
 Nobody answers. If something is unclear, pick the most plausible reading and continue.

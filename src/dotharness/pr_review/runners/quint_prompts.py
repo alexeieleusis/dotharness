@@ -98,6 +98,35 @@ def render_spec_prompt(
     )
 
 
+def render_contract_prompt(
+    knowledge_dir: Path,
+    selected: SelectedFile,
+    *,
+    full_spec: Path,
+    contract: Path,
+    model_class: str,
+    skills_dir: Path,
+    pr_section: str = "",
+) -> str:
+    """The prompt for a contract module of ``selected`` (OD-13): a reduced spec written by the spec agent.
+
+    ``full_spec`` is the defective full spec (read-only); ``contract`` is the one path the agent may write. Both sit
+    in the same temporary directory so the contract typechecks and a caller can import it.
+    """
+    template = render_prompt((knowledge_dir / SPEC_TEMPLATE).read_text(encoding="utf-8"), {})
+    skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
+    return _with_pr(
+        f"{template.rstrip()}\n\n## Task: contract module\n\n"
+        f'- Write a contract module, not a full spec (see the section "Contract module" above).\n'
+        f"- File it abstracts: `{selected.path}`\n"
+        f"- Behaviour to capture: {selected.behaviour}\n"
+        f"- Full spec of that file, defective ({model_class}) and read-only: {full_spec}\n"
+        f"- Write the contract module to exactly this path: {contract}\n"
+        f"- Skills, by absolute path:\n{skills}\n",
+        pr_section,
+    )
+
+
 def build_spec_repair_prompt(spec: Path, error_text: str) -> str:
     """The repair prompt for the spec step; the Quint error text goes only to the agent (FR-5)."""
     return (

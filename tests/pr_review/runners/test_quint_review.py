@@ -293,10 +293,10 @@ class SpecBackend:
             if key in instructions:
                 raise e
         code = next((c for k, c in self.fail.items() if k in instructions), 0)
-        marker = "Write the spec to exactly this path: "
-        if self.write and code == 0 and marker in instructions:
-            line = next(ln for ln in instructions.splitlines() if marker in ln)
-            Path(line.split(marker)[1]).write_text("module m {}")
+        for marker in ("Write the spec to exactly this path: ", "Write the contract module to exactly this path: "):
+            if self.write and code == 0 and marker in instructions:
+                line = next(ln for ln in instructions.splitlines() if marker in ln)
+                Path(line.split(marker)[1]).write_text("module m {}")
         return subprocess.CompletedProcess(["fake"], code, b"secret backend output", b"")
 
 
@@ -1324,7 +1324,7 @@ async def test_defective_dependency_uses_the_contract_seam_when_given(tmp_path):
     contract = tmp_path / "contract.qnt"
     seen: list[qr.SpecOutcome] = []
 
-    def contract_for(outcome):
+    async def contract_for(outcome):
         seen.append(outcome)
         return contract
 
@@ -1334,24 +1334,74 @@ async def test_defective_dependency_uses_the_contract_seam_when_given(tmp_path):
     assert f"`src/b.py`: {contract}" in spec_prompts(env)[1]
 
 
+async def _fail_contract(outcome):
+    pytest.fail("contract requested for a checked module")
+
+
 async def test_checked_dependency_never_asks_for_a_contract(tmp_path):
     env = SpecEnv(tmp_path)
     out, _ = await _go_analysed(
         env,
         [dsel("src/a.py", "src/b.py"), dsel("src/b.py")],
         {"src_b_py.qnt": "checked"},
-        lambda o: pytest.fail("contract requested for a checked module"),
+        _fail_contract,
     )
     assert f"`src/b.py`: {out[0].spec}" in spec_prompts(env)[1]
 
 
-async def test_defective_dependency_without_a_contract_provider_gets_the_full_spec(tmp_path):
-    # OD-13 (open): there is no default contract module, so the full spec is passed.
+def contract_prompts(env):
+    return [p for p in spec_prompts(env) if "## Task: contract module" in p]
+
+
+async def test_defective_dependency_gets_a_contract_written_by_the_spec_agent(tmp_path):
     env = SpecEnv(tmp_path)
     out, _ = await _go_analysed(
         env, [dsel("src/a.py", "src/b.py"), dsel("src/b.py")], {"src_b_py.qnt": "init-violation"}
     )
-    assert f"`src/b.py`: {out[0].spec}" in spec_prompts(env)[1]
+    contract = env.temp / "contract_02_src_b_py.qnt"
+    assert contract.is_file() and env.phases == ["quint_spec"]
+    prompts = spec_prompts(env)
+    assert len(prompts) == 3 and len(contract_prompts(env)) == 1
+    assert f"to exactly this path: {contract}" in contract_prompts(env)[0]
+    assert f"{out[0].spec}" in contract_prompts(env)[0] and "init-violation" in contract_prompts(env)[0]
+    assert f"`src/b.py`: {contract}" in prompts[2] and str(out[0].spec) not in prompts[2].split("## Task")[1]
+    assert env.repairs == [out[0].spec, contract, out[1].spec]
+
+
+async def test_contract_is_not_written_for_a_checked_dependency(tmp_path):
+    env = SpecEnv(tmp_path)
+    await _go_analysed(env, [dsel("src/a.py", "src/b.py"), dsel("src/b.py")], {"src_b_py.qnt": "checked"})
+    assert contract_prompts(env) == [] and len(env.backend.runs) == 2
+
+
+@pytest.mark.parametrize("mode", ["call-fails", "not-written", "repair-fails", "raises"])
+async def test_a_contract_that_cannot_be_produced_falls_back_to_the_full_spec(tmp_path, mode):
+    marker = "## Task: contract module"
+    backend = SpecBackend(
+        fail={marker: 1} if mode == "call-fails" else None,
+        exc={marker: RuntimeError("x")} if mode == "raises" else None,
+    )
+    env = SpecEnv(tmp_path, backend)
+    if mode == "not-written":
+        real = backend.run
+
+        async def run(instructions, cwd, opencode_dir=None, context=None):
+            if marker in instructions:
+                backend.runs.append((instructions, cwd, context))
+                return subprocess.CompletedProcess(["fake"], 0, b"", b"")
+            return await real(instructions, cwd, opencode_dir, context)
+
+        backend.run = run
+    if mode == "repair-fails":
+
+        async def repair(spec, *, typecheck, build_repair_prompt, run_agent):
+            return qr.RepairResult("contract_" not in spec.name, 0, 1)
+
+        env.repair = repair
+    out, _ = await _go_analysed(env, [dsel("src/a.py", "src/b.py"), dsel("src/b.py")], {"src_b_py.qnt": "deadlock"})
+    assert len(contract_prompts(env)) == 1
+    assert [o.ok for o in out] == [True, True]
+    assert f"`src/b.py`: {out[0].spec}" in spec_prompts(env)[-1]
 
 
 async def test_a_raising_analysis_does_not_stop_the_caller(tmp_path):

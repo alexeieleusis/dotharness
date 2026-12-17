@@ -64,6 +64,7 @@ from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-expo
     describe_analysis,
     describe_pr,
     render_consolidate_prompt,
+    render_contract_prompt,
     render_report_prompt,
     render_spec_prompt,
     render_triage_prompt,
@@ -323,9 +324,10 @@ async def write_specs(
 
     ``analyse_module`` (R-3.4) analyses a finished spec that a caller builds on; its model class goes on the outcome.
     A dependency without a spec is left out of the caller's prompt and the caller still runs (OD-16, provisional).
-    When the dependency is defective (class other than ``checked``) and ``contract_for`` returns a path, the caller
-    gets that contract module instead of the full spec. The contract module is undecided (OD-13): no default exists,
-    so without ``contract_for`` the caller gets the full spec of the defective dependency.
+    When the dependency is defective (class other than ``checked``) the caller gets a contract module instead of the
+    full spec (OD-13). By default the same ``quint_spec`` agent writes it in one extra call to
+    ``contract_<spec name>.qnt`` in ``temp_dir``, typechecked by the same repair loop. ``contract_for`` (async) replaces
+    that. If the contract cannot be produced the caller gets the full spec.
 
     The backend comes only from ``backend_for("quint_spec")``. It runs with ``temp_dir`` as its working directory and
     is told the one path it may write; the clone is only named as a read-only source (NG4, O-5). A failed or timed-out
@@ -341,6 +343,22 @@ async def write_specs(
     backend = backend_for(SPEC_PHASE)
     outcomes: list[SpecOutcome] = []
     done: dict[str, SpecOutcome] = {}
+    if contract_for is None:
+
+        async def contract_for(outcome: SpecOutcome) -> Path | None:
+            return await _write_contract(
+                backend,
+                outcome,
+                knowledge_dir=knowledge_dir,
+                pr_context=pr_context,
+                skills_dir=skills_dir,
+                temp_dir=temp_dir,
+                typecheck=typecheck,
+                repair_loop=repair_loop,
+                pr_section=pr_section,
+                timeout=file_timeout() if file_timeout is not None else quint.step_timeout_minutes * 60,
+            )
+
     for item in dependency_order(selected):
         index = indexes[item.path]
         limit = file_timeout() if file_timeout is not None else quint.step_timeout_minutes * 60
@@ -361,7 +379,7 @@ async def write_specs(
                     typecheck=typecheck,
                     repair_loop=repair_loop,
                     pr_section=pr_section,
-                    dependencies=_dependency_specs(item, done, contract_for),
+                    dependencies=await _dependency_specs(item, done, contract_for),
                 ),
                 timeout=limit,
             )
@@ -375,7 +393,7 @@ async def write_specs(
 
 
 AnalyseModule = Callable[[Path], AnalysisResult]
-ContractFor = Callable[[SpecOutcome], Path | None]
+ContractFor = Callable[[SpecOutcome], Awaitable[Path | None]]
 
 
 async def _classify(analyse_module: AnalyseModule, spec: Path) -> str | None:
@@ -387,7 +405,63 @@ async def _classify(analyse_module: AnalyseModule, spec: Path) -> str | None:
         return None
 
 
-def _dependency_specs(
+async def _write_contract(
+    backend: Backend,
+    outcome: SpecOutcome,
+    *,
+    knowledge_dir: Path,
+    pr_context: str,
+    skills_dir: Path,
+    temp_dir: Path,
+    typecheck: Typecheck,
+    repair_loop: RepairLoop,
+    pr_section: str,
+    timeout: float,
+) -> Path | None:
+    """One extra spec-agent call that writes ``contract_<spec name>.qnt`` for a defective dependency (OD-13).
+
+    The contract is typechecked by the same repair loop. Any failure returns None so the caller builds on the full
+    spec instead; this never raises.
+    """
+    full = outcome.spec
+    if full is None or timeout <= 0:
+        return None
+    contract = temp_dir / f"contract_{full.name}"
+    prompt = render_contract_prompt(
+        knowledge_dir,
+        outcome.file,
+        full_spec=full,
+        contract=contract,
+        model_class=outcome.model_class or "",
+        skills_dir=skills_dir,
+        pr_section=pr_section,
+    )
+
+    async def run_agent(repair_prompt: str) -> subprocess.CompletedProcess[bytes]:
+        return await backend.run(repair_prompt, str(temp_dir), context=pr_context)
+
+    async def attempt() -> bool:
+        completed = await backend.run(prompt, str(temp_dir), context=pr_context)
+        if completed.returncode != 0 or not contract.is_file():
+            return False
+        repair = await repair_loop(
+            contract,
+            typecheck=typecheck,
+            build_repair_prompt=lambda error_text: build_spec_repair_prompt(contract, error_text),
+            run_agent=run_agent,
+        )
+        return repair.passed
+
+    try:
+        return contract if await asyncio.wait_for(attempt(), timeout=timeout) else None
+    except (TimeoutError, subprocess.TimeoutExpired, RepairError):
+        return None
+    except Exception:
+        logger.warning("quint: contract module call failed; the caller builds on the full spec")
+        return None
+
+
+async def _dependency_specs(
     item: SelectedFile, done: Mapping[str, SpecOutcome], contract_for: ContractFor | None
 ) -> dict[str, Path]:
     """Source path -> absolute spec path for each dependency of ``item`` that has a spec (R-3.3, R-3.4)."""
@@ -397,7 +471,7 @@ def _dependency_specs(
         if outcome is None or not outcome.ok or outcome.spec is None:
             continue  # OD-16 (provisional): no spec to build on, the caller runs without it
         defective = outcome.model_class not in (None, quint_analysis.MODEL_CHECKED)
-        contract = contract_for(outcome) if defective and contract_for is not None else None
+        contract = await contract_for(outcome) if defective and contract_for is not None else None
         specs[dep] = contract or outcome.spec
     return specs
 
