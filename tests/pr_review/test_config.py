@@ -1,3 +1,5 @@
+import dataclasses
+import json
 import re
 import subprocess
 from importlib import resources
@@ -1165,11 +1167,41 @@ def test_quint_parsed(tmp_path):
         'paths = "src/**"',
         "paths = [1]",
         "quint_path = 3",
+        "max_steps = 0",
+        "seed = -1",
+        "seed = true",
+        "simulate_timeout_seconds = true",
+        "verify_timeout_seconds = nan",
+        "verify_timeout_seconds = inf",
+        "verify_timeout_seconds = 0",
     ],
 )
 def test_quint_invalid_values_rejected(tmp_path, body):
     with pytest.raises(ConfigError):
         _quint_cfg(tmp_path, body)
+
+
+def test_quint_every_declared_field_round_trips(tmp_path):
+    values = {
+        "enabled": True,
+        "paths": ["specs"],
+        "max_files": 7,
+        "quint_path": "/usr/bin/quint",
+        "max_samples": 11,
+        "verify": False,
+        "verify_max_steps": 5,
+        "keep": True,
+        "budget_minutes": 30,
+        "step_timeout_minutes": 1.5,
+        "max_steps": 9,
+        "seed": 0,
+        "simulate_timeout_seconds": 2.5,
+        "verify_timeout_seconds": 3,
+    }
+    # Fails when a QuintConfig field is added without being made settable (or vice versa).
+    assert set(values) == {f.name for f in dataclasses.fields(QuintConfig)}
+    body = "\n".join(f"{k} = {json.dumps(v)}" for k, v in values.items())
+    assert dataclasses.asdict(_quint_cfg(tmp_path, body).quint) == values
 
 
 def test_quint_section_not_a_table_rejected(tmp_path):
