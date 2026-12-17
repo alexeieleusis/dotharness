@@ -114,6 +114,16 @@ def _parse_target_language(data: dict) -> str:
     return resolve_target_language(data.get("target_language"), "target_language")
 
 
+def _config_from_data(data: dict) -> SpecPrismFlowConfig:
+    return SpecPrismFlowConfig(
+        agent=_parse_agent(data),
+        plan=_parse_plan(data),
+        harness=_parse_harness(data),
+        prose_review=_parse_prose_review(data),
+        target_language=_parse_target_language(data),
+    )
+
+
 def load_config(path: Path) -> SpecPrismFlowConfig:
     """Load the config. Unknown keys and tables (e.g. legacy ``[build]``, ``[review]``, ``[vibe_heal]``) are ignored."""
     if not path.exists():
@@ -124,10 +134,4 @@ def load_config(path: Path) -> SpecPrismFlowConfig:
     except TOMLDecodeError as e:
         raise ConfigError(f"Invalid TOML in config file: {e}") from None  # noqa: TRY003
 
-    return SpecPrismFlowConfig(
-        agent=_parse_agent(data),
-        plan=_parse_plan(data),
-        harness=_parse_harness(data),
-        prose_review=_parse_prose_review(data),
-        target_language=_parse_target_language(data),
-    )
+    return _config_from_data(data)
