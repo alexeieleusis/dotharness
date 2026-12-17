@@ -49,6 +49,11 @@ def build_requirements_prompt(
     return "".join(sections)
 
 
+def _is_empty_or_missing(path: Path) -> bool:
+    """True when `path` is not a file or holds only whitespace."""
+    return not path.is_file() or not path.read_text().strip()
+
+
 async def run_draft_requirements(cfg: SpecPrismFlowConfig) -> Path:
     try:
         manifest = load_manifest(cfg.plan.workspace_dir)
@@ -96,7 +101,7 @@ async def run_draft_requirements(cfg: SpecPrismFlowConfig) -> Path:
     # prose review can't block the pipeline) — but a backend that *succeeds* can still blank or
     # mangle the document. Surface that silent-corruption case in the logs without changing the
     # never-block behavior: an empty/missing doc must not flow into the next stage unnoticed.
-    if not requirements_path.is_file() or not requirements_path.read_text().strip():
+    if _is_empty_or_missing(requirements_path):
         logger.warning(
             "prose review of %s left the requirements document empty or missing; the pipeline "
             "continues, but downstream stages may operate on a corrupted document",
