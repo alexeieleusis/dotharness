@@ -597,6 +597,32 @@ def _analyse_module(spec, is_integration, cfg, deadline, analyse_fn, discover, r
     return ModuleRecord(spec, is_integration, second, repair_rounds=1, limit=second.model_class == MODEL_INIT_VIOLATION)
 
 
+# --- offline entry (R-1.11, R-1.12) ---
+
+
+def analyse_directory(
+    directory: Path,
+    cfg: QuintConfig,
+    *,
+    discover: Callable[[Path], tuple[list[str], list[str]]] | None = None,
+    **kwargs,
+) -> AnalysisResult:
+    """Re-analyse a directory of ``.qnt`` files offline: no backend call, no PR access.
+
+    Every ``*.qnt`` file directly in ``directory`` (sorted by name) is analysed as its own module through
+    ``analyse_modules`` (P1-P6, shared deadline, ``cfg.seed`` and ``cfg.max_steps`` for the simulation). With more
+    than one file there is no integration model: the result's top-level fields come from the last file. There is no
+    repair round (``repair_init`` is not passed). ``discover`` defaults to the review's own name discovery. Extra
+    keyword arguments go to ``analyse_modules`` (``analyse_fn``, ``clock``, ``binary``, ``java_available``, ...).
+    """
+    if discover is None:
+        from dotharness.pr_review.runners.quint_review import discover_names
+
+        discover = discover_names
+    specs = sorted(directory.glob("*.qnt"))
+    return analyse_modules(specs, None, cfg, discover=discover, **kwargs)
+
+
 # --- pilot logging (FR-11.1) ---
 
 

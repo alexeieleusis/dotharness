@@ -338,9 +338,13 @@ The quint review runs at most twice per PR: a first run that does not complete p
 | `verify_max_steps` | integer | `8` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
 | `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |
-| `step_timeout_minutes` | integer | `120` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
+| `step_timeout_minutes` | integer | `20` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
+| `max_steps` | integer | `25` | Depth (steps per trace) of the simulation with `quint run`. |
+| `seed` | integer | `1` | Random seed for `quint run`. It is fixed so a run can be replayed. The seed of each check is recorded in the check list. |
+| `simulate_timeout_seconds` | integer | `60` | Time limit, in seconds, of each `quint run` process. |
+| `verify_timeout_seconds` | integer | `120` | Time limit, in seconds, of each `quint verify` process. |
 
-The integer keys must be positive integers. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
+The integer keys, including `max_steps`, `seed` and the two timeout keys, must be positive integers (so `seed = 0` is refused). Fractions are not accepted. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
 
 - A non-boolean `enabled`, `verify` or `keep`.
 - A `paths` that is not a list of strings.
@@ -372,7 +376,11 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 # verify_max_steps = 8
 # keep = false
 # budget_minutes = 600
-# step_timeout_minutes = 120
+# step_timeout_minutes = 20
+# max_steps = 25
+# seed = 1
+# simulate_timeout_seconds = 60
+# verify_timeout_seconds = 120
 
 [harness.phases.quint_spec]
 # backend = "claude"

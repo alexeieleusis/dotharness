@@ -113,7 +113,7 @@ class QuintConfig:
     verify_max_steps: int = 8
     keep: bool = False
     budget_minutes: int = 600
-    step_timeout_minutes: float = 120
+    step_timeout_minutes: float = 20
     max_steps: int = 25  # simulation depth
     seed: int = 1  # fixed so a run can be replayed
     simulate_timeout_seconds: float = 60  # per `quint run` process

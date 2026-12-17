@@ -708,3 +708,37 @@ def test_real_init_check_clean_continues_and_is_off_by_default(tmp_path):
     assert [c.name for c in res.checks] == ["typecheck", "init", "invariants"]
     plain = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), invariants=["inv"], run=make_run(ok_script))
     assert [c.name for c in plain.checks] == ["typecheck", "invariants"]
+
+
+# --- offline entry (R-1.11) ---
+
+
+def test_analyse_directory_runs_every_qnt_file_sorted_without_repair(tmp_path):
+    for name in ("b.qnt", "a.qnt", "notes.txt"):
+        (tmp_path / name).write_text("module m {}")
+    calls = []
+    analyse_fn = _fake_analyse(lambda name, n: _module_result(invariants=[name]), calls)
+    res = qa.analyse_directory(tmp_path, QuintConfig(), analyse_fn=analyse_fn, discover=_discover)
+    assert [c[0] for c in calls] == ["a.qnt", "b.qnt"]
+    assert [m.spec.name for m in res.modules] == ["a.qnt", "b.qnt"]
+    assert not any(m.integration for m in res.modules)
+
+
+def test_analyse_directory_empty_directory_gives_empty_result(tmp_path):
+    res = qa.analyse_directory(tmp_path, QuintConfig(), discover=_discover)
+    assert res.modules == [] and res.typecheck.passed
+
+
+def test_analyse_directory_uses_seed_and_max_steps_and_records_them(tmp_path):
+    (tmp_path / "a.qnt").write_text("module a {\n val inv_ok = true\n}")
+    argvs = []
+
+    def run(argv, **kw):
+        argvs.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    cfg = QuintConfig(seed=7, max_steps=11, verify=False)
+    res = qa.analyse_directory(tmp_path, cfg, run=run, java_available=False)
+    sim = [a for a in argvs if a[1] == "run" and any(x.startswith("--invariant") for x in a)]
+    assert sim and all("--seed=7" in a and "--max-steps=11" in a for a in sim)
+    assert {c.seed for c in res.checks if c.name == "invariants"} == {7}

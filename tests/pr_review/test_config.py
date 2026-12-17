@@ -1137,8 +1137,9 @@ def test_quint_absent_equals_defaults(minimal_toml):
         8,
         False,
         600,
-        120,
+        20,
     )
+    assert (q.max_steps, q.seed, q.simulate_timeout_seconds, q.verify_timeout_seconds) == (25, 1, 60, 120)
 
 
 def test_quint_parsed(tmp_path):
@@ -1148,6 +1149,27 @@ def test_quint_parsed(tmp_path):
         "verify = false\nverify_max_steps = 5\nkeep = true\nbudget_minutes = 6\nstep_timeout_minutes = 7",
     )
     assert cfg.quint == QuintConfig(True, ["src/**"], 3, "/opt/quint", 4, False, 5, True, 6, 7)
+
+
+_QUINT_NEW_KEYS = ("max_steps", "seed", "simulate_timeout_seconds", "verify_timeout_seconds", "step_timeout_minutes")
+
+
+@pytest.mark.parametrize("key", _QUINT_NEW_KEYS)
+def test_quint_numeric_key_valid(tmp_path, key):
+    assert getattr(_quint_cfg(tmp_path, f"{key} = 9").quint, key) == 9
+
+
+@pytest.mark.parametrize("key", _QUINT_NEW_KEYS)
+@pytest.mark.parametrize("value", ["0", "-1", "true", "false", '"5"', "[1]"])
+def test_quint_numeric_key_invalid(tmp_path, key, value):
+    with pytest.raises(ConfigError, match=f"quint.{key} must be a positive integer"):
+        _quint_cfg(tmp_path, f"{key} = {value}")
+
+
+@pytest.mark.parametrize("key", ["max_attempts", "init_timeout_seconds", "apalache_port"])
+def test_quint_unlisted_keys_rejected(tmp_path, key):
+    with pytest.raises(ConfigError, match="not a recognized key"):
+        _quint_cfg(tmp_path, f"{key} = 2")
 
 
 @pytest.mark.parametrize(
