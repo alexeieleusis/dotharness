@@ -460,6 +460,18 @@ _INVARIANT_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(inv\w*)", re.IGNORECASE | re
 _WITNESS_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(observed\w*|wit\w*)", re.IGNORECASE | re.MULTILINE)
 
 
+def _fill_post_placeholders(variables: Mapping[str, str], pr_number: int, repo_name: str) -> dict[str, str]:
+    """Host command values with ``{PR_NUMBER}`` and ``{REPO}`` filled in. The report agent runs in a temp dir that
+    is not a clone, so it cannot find the repository by itself and would post nowhere."""
+    fill = {"{PR_NUMBER}": str(pr_number), "{REPO}": repo_name} if repo_name else {"{PR_NUMBER}": str(pr_number)}
+    out = dict(variables)
+    for name, value in out.items():
+        for placeholder, text in fill.items():
+            value = value.replace(placeholder, text)
+        out[name] = value
+    return out
+
+
 def failure_comment_body() -> str:
     """The harness-posted D-15 failure comment: fixed text plus the shared marker, no Quint text."""
     return f"{FAILURE_COMMENT}\n\n{QUINT_REVIEW_MARKER}"
@@ -597,6 +609,7 @@ class PassArgs:
     host_variables: Mapping[str, str]
     pr_title: str = ""
     base_branch: str = ""
+    repo_name: str = ""
     pr_section: str = ""
 
 
@@ -642,7 +655,7 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
     analysis = await _analyse(p, model)
     prompt = render_report_prompt(
         a.knowledge_dir,
-        a.host_variables,
+        _fill_post_placeholders(a.host_variables, a.pr_number, a.repo_name),
         describe_analysis(files, extract_assumptions(model), analysis, model),
         a.pr_section,
     )
@@ -771,7 +784,9 @@ async def run_quint_pass(
     """
     hooks = hooks or QuintHooks()
     pr_number = args.pr_number
-    args = replace(args, pr_section=describe_pr(pr_number, args.pr_title, args.base_branch, args.changed_files))
+    args = replace(
+        args, pr_section=describe_pr(pr_number, args.pr_title, args.base_branch, args.changed_files, args.repo_name)
+    )
     state = _QuintPass(
         quint,
         backend_for,
@@ -917,6 +932,7 @@ async def run_quint_pass_for_pr(quint: QuintConfig, knowledge_root: str, inputs:
             host_variables=inputs.variables,
             pr_title=inputs.pr_title,
             base_branch=inputs.ctx["base_branch"],
+            repo_name=inputs.ctx["repo"].value,
         ),
         QuintHooks(binary=inputs.availability.binary),
     )

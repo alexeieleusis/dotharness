@@ -1073,3 +1073,11 @@ async def test_only_triage_backend_gets_the_repo_identity_check():
         "quint_consolidate": None,
         "quint_report": None,
     }
+
+
+def test_fill_post_placeholders_gives_report_agent_the_repo_and_number():
+    filled = qr._fill_post_placeholders(
+        {"host-post-comment-cmd": "gh pr comment {PR_NUMBER} --repo {REPO} --body"}, 366, "o/r"
+    )
+    assert filled["host-post-comment-cmd"] == "gh pr comment 366 --repo o/r --body"
+    assert "- Repository: o/r" in qr.describe_pr(366, "", "", ["a"], "o/r")

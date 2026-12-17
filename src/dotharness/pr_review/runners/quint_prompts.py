@@ -26,13 +26,17 @@ REPORT_TEMPLATE = "review-quint-report.md"
 MAX_TRACE_CHARS = 4000
 
 
-def describe_pr(pr_number: int, pr_title: str, base_branch: str, changed_files: Sequence[str]) -> str:
+def describe_pr(
+    pr_number: int, pr_title: str, base_branch: str, changed_files: Sequence[str], repo_name: str = ""
+) -> str:
     """The "Pull request" section appended to every Quint agent prompt: number, title, base branch and the changed
     files (capped at :data:`MAX_LISTED_FILES`). The diff itself is not inlined; the agent reads it from the checkout."""
     listed = [f"- {f}" for f in changed_files[:MAX_LISTED_FILES]] or ["- (none)"]
     if len(changed_files) > MAX_LISTED_FILES:
         listed.append(f"- ... and {len(changed_files) - MAX_LISTED_FILES} more")
     lines = ["## Pull request", "", f"- Number: #{pr_number}"]
+    if repo_name:
+        lines.append(f"- Repository: {repo_name}")
     if pr_title:
         lines.append(f"- Title: {pr_title}")
     if base_branch:
