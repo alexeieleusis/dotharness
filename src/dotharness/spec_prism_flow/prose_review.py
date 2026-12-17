@@ -73,6 +73,18 @@ def _phase_label(cfg: ProseReviewConfig) -> str:
         return line if cfg.model is None else f"{line} [model {cfg.model}]"
 
 
+def _failure_reasons(timed_out: bool, not_found: bool, returncode: int) -> list[str]:
+    """Describe each way a finished backend run failed, in report order; empty when it succeeded."""
+    reasons: list[str] = []
+    if timed_out:
+        reasons.append(f"timed out after {DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS}s")
+    if not_found:
+        reasons.append("backend executable not found")
+    if returncode != 0:
+        reasons.append(f"exited with code {returncode}")
+    return reasons
+
+
 async def review_document(
     cfg: ProseReviewConfig,
     target_path: Path,
@@ -109,16 +121,7 @@ async def review_document(
             backend_options=options,
             target_language=target_language,
         )
-        if result.timed_out:
-            logger.warning(
-                "prose review of %s failed (%s): timed out after %ss",
-                target_path,
-                label,
-                DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS,
-            )
-        if result.not_found:
-            logger.warning("prose review of %s failed (%s): backend executable not found", target_path, label)
-        if result.returncode != 0:
-            logger.warning("prose review of %s failed (%s): exited with code %s", target_path, label, result.returncode)
+        for reason in _failure_reasons(result.timed_out, result.not_found, result.returncode):
+            logger.warning("prose review of %s failed (%s): %s", target_path, label, reason)
     except Exception as exc:
         logger.warning("prose review of %s failed (%s): %s", target_path, label, exc)
