@@ -50,6 +50,14 @@ def _parse_links(links: str | None) -> list[str]:
     return [link.strip() for link in (links or "").split(",") if link.strip()]
 
 
+def _review_report_lines(report: review.ReviewReport) -> list[str]:
+    lines: list[str] = []
+    for check in report.checks:
+        lines.append(f"{check.name}: {'PASS' if check.passed else 'FAIL'}")
+        lines.extend(f"  - {violation}" for violation in check.violations)
+    return lines
+
+
 def _load_cfg_or_raise(config_path: Path | None) -> SpecPrismFlowConfig:
     try:
         return load_config(resolve_config_path(str(config_path) if config_path else None).resolve())
@@ -209,10 +217,8 @@ def plan_review(config: ConfigOption = None) -> None:
     except review.ReviewError as e:
         fail(str(e))
 
-    for check in report.checks:
-        typer.echo(f"{check.name}: {'PASS' if check.passed else 'FAIL'}")
-        for violation in check.violations:
-            typer.echo(f"  - {violation}")
+    for line in _review_report_lines(report):
+        typer.echo(line)
 
     if not report.all_passed:
         raise typer.Exit(1)
