@@ -43,7 +43,6 @@ from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
     Check,
-    CheckStatus,
     Comment,
     CommitInfo,
     Credential,
@@ -70,6 +69,7 @@ from dotharness.code_host.prompts import (
     HOST_RESOLVE_THREAD_CMD,
 )
 from dotharness.code_host.reference_body import _MAX_REVIEW_BODY_CHARS, _decorate, _truncate_body
+from dotharness.code_host.reference_checks import _check
 from dotharness.code_host.reference_gh import gh_argv
 
 # The underscore names are kept as extracted from this module so existing call sites and patch targets stay unchanged;
@@ -77,7 +77,6 @@ from dotharness.code_host.reference_gh import gh_argv
 from dotharness.code_host.reference_parse import (
     _change_request,
     _commit_info,
-    _enum,
     _graphql_comment,
     _int,
     _parse_time,
@@ -1087,50 +1086,13 @@ mutation($threadId: ID!, $body: String!) {
 
 
 _CHECK_FIELDS = "name,bucket,link,workflow,startedAt,completedAt"
-_ZERO_YEAR = 1  # gh reports an unset completedAt as 0001-01-01T00:00:00Z
 _NO_CHECKS_TEXT = "no checks reported"
 _NO_REQUIRED_CHECKS_TEXT = "no required checks reported"
 # ``gh pr checks --required`` says "no required checks reported" when checks exist but none is required, and plain
 # "no checks reported" when the change request has no checks at all (e.g. a conflicting PR, whose workflows never ran).
 _EMPTY_REQUIRED_TEXTS = (_NO_REQUIRED_CHECKS_TEXT, _NO_CHECKS_TEXT)
 _PENDING_EXIT = 8  # ``gh pr checks`` exits 8 while checks are pending and still prints the JSON
-_JOB_ID_RE = re.compile(r"/job/(\d+)")
 _RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
-_UNNAMED_CHECK = "<unnamed>"
-
-
-def _check_time(value: object) -> datetime | None:
-    """A check timestamp, or ``None`` when it is unset (empty, unparseable or the zero value)."""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        when = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if when.year <= _ZERO_YEAR:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
-
-
-def _check(row: Mapping[str, Any]) -> Check:
-    """A ``Check`` from one ``gh pr checks --json`` entry. The ``/job/<id>`` of the link is the job id."""
-    status = _enum(CheckStatus, row.get("bucket"), None)
-    if status is None:
-        msg = "gh pr checks returned a check with an unknown bucket"
-        raise CodeHostError(msg)
-    name = row.get("name")
-    link = row.get("link")
-    workflow = row.get("workflow")
-    job = _JOB_ID_RE.search(link) if isinstance(link, str) else None
-    return Check(
-        name=name if isinstance(name, str) and name else _UNNAMED_CHECK,
-        status=status,
-        details_url=link if isinstance(link, str) and link else None,
-        workflow_name=workflow if isinstance(workflow, str) and workflow else None,
-        started_at=_check_time(row.get("startedAt")),
-        completed_at=_check_time(row.get("completedAt")),
-        job_id=job.group(1) if job else None,
-    )
 
 
 class _Checks:
