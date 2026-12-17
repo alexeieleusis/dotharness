@@ -335,7 +335,7 @@ The quint review runs once per PR and is not re-run when new commits are pushed.
 | `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
 | `max_samples` | integer | `3000` | Samples per invariant for `quint run`. |
 | `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. |
-| `verify_max_steps` | integer | `15` | Step bound for `quint verify`. |
+| `verify_max_steps` | integer | `8` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
 | `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |
 | `step_timeout_minutes` | integer | `120` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
@@ -368,7 +368,7 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 # quint_path = "/usr/local/bin/quint"
 # max_samples = 3000
 # verify = true
-# verify_max_steps = 15
+# verify_max_steps = 8
 # keep = false
 # budget_minutes = 600
 # step_timeout_minutes = 120
@@ -544,7 +544,7 @@ enabled = false
 # max_files = 50
 # max_samples = 3000
 # verify = true
-# verify_max_steps = 15
+# verify_max_steps = 8
 # keep = false
 # budget_minutes = 600
 # step_timeout_minutes = 120
