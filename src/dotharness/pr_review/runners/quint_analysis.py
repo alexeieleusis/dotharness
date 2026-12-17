@@ -12,6 +12,7 @@ No trace-length statistics are collected (D-27).
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -39,6 +40,8 @@ OUTCOMES = ("reported", "not modelled", "failed", "skipped-unavailable", "unfini
 # --- O-2 (settled against Quint 0.35.0 / Apalache 0.62.4): CLI flags and output
 # markers live here only. All flags take the ``--flag=value`` form. ---
 MAX_SAMPLES_FLAG = "--max-samples"
+MAX_STEPS_FLAG = "--max-steps"
+INVARIANTS_FLAG = "--invariants"  # `run`: space-separated names, all checked together
 INVARIANT_FLAG = "--invariant"  # `run`: one name/expression; `verify`: comma-separated names
 OBSERVATION_FLAG = "--observation"
 VERIFY_MAX_STEPS_FLAG = "--max-steps"  # `verify` only; never passed to `run` (FR-6.3)
@@ -54,17 +57,47 @@ def build_typecheck_argv(quint: str, spec: Path) -> list[str]:
     return [quint, "typecheck", str(spec)]
 
 
-def build_invariant_argv(quint: str, spec: Path, invariant: str, max_samples: int) -> list[str]:
-    return [quint, "run", f"{MAX_SAMPLES_FLAG}={max_samples}", f"{INVARIANT_FLAG}={invariant}", str(spec)]
+def build_invariant_argv(
+    quint: str, spec: Path, invariants: Sequence[str] | str, max_samples: int, *, max_steps: int = 25, seed: int = 1
+) -> list[str]:
+    """One simulation over all ``invariants`` (combined with AND; the output names the violated ones)."""
+    names = [invariants] if isinstance(invariants, str) else list(invariants)
+    # The spec comes before --invariants: that flag takes every following word as a name.
+    return [
+        quint,
+        "run",
+        str(spec),
+        f"{MAX_SAMPLES_FLAG}={max_samples}",
+        f"{MAX_STEPS_FLAG}={max_steps}",
+        f"--seed={seed}",
+        INVARIANTS_FLAG,
+        *names,
+    ]
 
 
-def build_witness_argv(quint: str, spec: Path, observation: str) -> list[str]:
-    # Deliberately no --max-steps (D-8).
-    return [quint, "run", f"{OBSERVATION_FLAG}={observation}", str(spec)]
+def build_witness_argv(
+    quint: str, spec: Path, observation: str, *, max_samples: int = 10000, seed: int = 1
+) -> list[str]:
+    # Deliberately no --max-steps (D-8); the sample count is capped so a miss ends quickly.
+    return [
+        quint,
+        "run",
+        f"{OBSERVATION_FLAG}={observation}",
+        f"{MAX_SAMPLES_FLAG}={max_samples}",
+        f"--seed={seed}",
+        str(spec),
+    ]
 
 
 def build_verify_argv(quint: str, spec: Path, invariant: str, max_steps: int) -> list[str]:
+    """``invariant`` is a comma-separated list of names or one expression."""
     return [quint, "verify", f"{VERIFY_MAX_STEPS_FLAG}={max_steps}", f"{INVARIANT_FLAG}={invariant}", str(spec)]
+
+
+def violated_names(output: str, candidates: Sequence[str]) -> list[str]:
+    """Names from ``candidates`` that the checker marks with a cross in ``output``."""
+    marked = {m.strip() for m in re.findall(r"❌\s*(.+)", output)}
+    return [c for c in candidates if c in marked]
 
 
 def parse_violation(returncode: int, output: str) -> bool:
@@ -144,10 +177,13 @@ def _typecheck_result(res: _Run) -> TypecheckResult:
     )
 
 
-def _run(argv: Sequence[str], deadline: _Deadline, cwd: Path, run=subprocess.run) -> _Run:
+def _run(argv: Sequence[str], deadline: _Deadline, cwd: Path, run=subprocess.run, *, cap: float | None = None) -> _Run:
+    """Run ``argv``; ``cap`` limits this one process. ``timed_out`` is True when it hit ``cap`` or the deadline."""
     remaining = deadline.remaining()
     if remaining <= 0:
         return _Run(-1, "", timed_out=True)
+    if cap is not None:
+        remaining = min(remaining, cap)
     try:
         proc = run(
             list(argv),
@@ -211,9 +247,10 @@ def analyse(
     cwd = spec.parent
     durations: dict[str, float] = {}
 
-    def timed(name: str, argv: list[str]) -> _Run:
+    def timed(name: str, argv: list[str], cap: float | None = None) -> _Run:
         start = clock()
-        res = _run(argv, deadline, cwd, run)
+        logger.info("quint: %s: %s", name, " ".join(argv))
+        res = _run(argv, deadline, cwd, run, cap=cap)
         durations[name] = clock() - start
         return res
 
@@ -224,64 +261,105 @@ def analyse(
         result.timed_out = tc.timed_out
         return result
 
-    if _run_invariants(quint, spec, invariants, cfg, timed, result) or _run_witnesses(
-        quint, spec, witnesses, timed, result
-    ):
-        return result
+    # Cheap checks (simulation) first, then Apalache. A check that times out is recorded and the rest still run;
+    # only the shared deadline ends the analysis.
+    _run_invariants(quint, spec, invariants, cfg, timed, result, deadline)
+    _run_witnesses(quint, spec, witnesses, cfg, timed, result, deadline, java_available)
 
-    if cfg.verify:
+    if cfg.verify and not deadline.remaining() <= 0:
         if not invariants:
             result.verify = VERIFY_SKIPPED_NO_INVARIANTS  # nothing to check: never claim a vacuous "ok"
         elif not java_available:
             result.verify = VERIFY_SKIPPED_NO_JAVA
         else:
             result.verify = _verify(quint, spec, invariants, cfg, timed, result)
+    if deadline.remaining() <= 0:
+        result.timed_out = True
     return result
 
 
-def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult) -> bool:
-    """Run invariant checks; return True if the deadline was hit."""
+def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult, deadline) -> None:
+    """One simulation for all invariants; on a violation, attribute it by name, else check each one alone."""
+    if not invariants:
+        return
+    cap = cfg.simulate_timeout_seconds
+    argv = build_invariant_argv(quint, spec, invariants, cfg.max_samples, max_steps=cfg.max_steps, seed=cfg.seed)
+    res = timed("invariants", argv, cap)
+    if res.timed_out:
+        result.timed_out = True
+        result.invariants += [InvariantOutcome(inv, False, error=True) for inv in invariants]
+        return
+    if res.returncode == 0:
+        result.invariants += [InvariantOutcome(inv, False) for inv in invariants]
+        return
+    bad = violated_names(res.output, invariants) if parse_violation(res.returncode, res.output) else []
+    if bad:
+        result.invariants += [
+            InvariantOutcome(inv, inv in bad, res.output if inv in bad else None) for inv in invariants
+        ]
+        return
+    # A usage or runtime error: find out which invariant it belongs to, one process each.
     for inv in invariants:
-        res = timed(f"invariant:{inv}", build_invariant_argv(quint, spec, inv, cfg.max_samples))
-        if res.timed_out:
-            result.timed_out = True
-            return True
-        violated = parse_violation(res.returncode, res.output)
+        if deadline.remaining() <= 0:
+            result.invariants.append(InvariantOutcome(inv, False, error=True))
+            continue
+        one = timed(
+            f"invariant:{inv}",
+            build_invariant_argv(quint, spec, inv, cfg.max_samples, max_steps=cfg.max_steps, seed=cfg.seed),
+            cap,
+        )
+        violated = parse_violation(one.returncode, one.output)
         result.invariants.append(
             InvariantOutcome(
-                inv, violated, res.output if violated else None, error=res.returncode != 0 and not violated
+                inv,
+                violated,
+                one.output if violated else None,
+                error=(one.returncode != 0 or one.timed_out) and not violated,
             )
         )
-    return False
 
 
-def _run_witnesses(quint, spec, witnesses, timed, result: AnalysisResult) -> bool:
-    """Run witness checks; return True if the deadline was hit."""
+def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, deadline, java_available) -> None:
     for obs in witnesses:
-        res = timed(f"witness:{obs}", build_witness_argv(quint, spec, obs))
-        if res.timed_out:
-            result.timed_out = True
-            return True
-        reached = witness_reached(res.returncode, res.output)
-        result.witnesses.append(
-            WitnessOutcome(obs, reached, error=not reached and not witness_not_reached(res.returncode, res.output))
+        if deadline.remaining() <= 0:
+            result.witnesses.append(WitnessOutcome(obs, False, error=True))
+            continue
+        res = timed(
+            f"witness:{obs}",
+            build_witness_argv(quint, spec, obs, max_samples=cfg.max_samples, seed=cfg.seed),
+            cfg.simulate_timeout_seconds,
         )
-    return False
+        reached = witness_reached(res.returncode, res.output)
+        if not reached and not res.timed_out and java_available and cfg.verify and deadline.remaining() > 0:
+            # Simulation may have under-sampled: the model checker settles whether the observation is reachable.
+            chk = timed(
+                f"reach:{obs}",
+                build_verify_argv(quint, spec, f"not({obs})", cfg.verify_max_steps + 4),
+                cfg.verify_timeout_seconds,
+            )
+            reached = parse_violation(chk.returncode, chk.output)
+        result.witnesses.append(
+            WitnessOutcome(
+                obs,
+                reached,
+                error=not reached and (res.timed_out or not witness_not_reached(res.returncode, res.output)),
+            )
+        )
 
 
 def _verify(quint, spec, invariants, cfg, timed, result: AnalysisResult) -> str:
-    outcome = VERIFY_OK
-    for inv in invariants:
-        res = timed(f"verify:{inv}", build_verify_argv(quint, spec, inv, cfg.verify_max_steps))
-        if res.timed_out:
-            result.timed_out = True
-            return VERIFY_DID_NOT_FINISH
-        if parse_violation(res.returncode, res.output):
-            result.verify_trace = res.output
-            return VERIFY_VIOLATION
-        if res.returncode != 0:
-            outcome = VERIFY_ERROR
-    return outcome
+    """One Apalache run for all invariants (the checker binds one port, so runs are sequential anyway)."""
+    res = timed(
+        "verify",
+        build_verify_argv(quint, spec, ",".join(invariants), cfg.verify_max_steps),
+        cfg.verify_timeout_seconds,
+    )
+    if res.timed_out:
+        return VERIFY_DID_NOT_FINISH
+    if parse_violation(res.returncode, res.output):
+        result.verify_trace = res.output
+        return VERIFY_VIOLATION
+    return VERIFY_OK if res.returncode == 0 else VERIFY_ERROR
 
 
 # --- pilot logging (FR-11.1) ---

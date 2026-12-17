@@ -107,12 +107,16 @@ class QuintConfig:
     paths: list[str] = field(default_factory=list)
     max_files: int = 50
     quint_path: str | None = None
-    max_samples: int = 50
+    max_samples: int = 3000
     verify: bool = True
-    verify_max_steps: int = 15
+    verify_max_steps: int = 8
     keep: bool = False
     budget_minutes: int = 600
     step_timeout_minutes: float = 120
+    max_steps: int = 25  # simulation depth
+    seed: int = 1  # fixed so a run can be replayed
+    simulate_timeout_seconds: float = 60  # per `quint run` process
+    verify_timeout_seconds: float = 120  # per `quint verify` process
 
 
 @dataclass

@@ -51,14 +51,14 @@ def test_typecheck_failure_stops_analysis(tmp_path):
 
 def test_invariant_trace_only_if_violated(tmp_path):
     def script(argv):
-        if "run" in argv and "--invariant=bad" in argv:
-            return 1, VIOLATION
+        if "run" in argv and "bad" in argv:
+            return 1, VIOLATION.replace("big", "bad")
         return 0, "ok"
 
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), invariants=["good", "bad"], run=make_run(script))
     good, bad = res.invariants
     assert not good.violated and good.trace is None
-    assert bad.violated and bad.trace == VIOLATION
+    assert bad.violated and "bad" in bad.trace
 
 
 def test_witnesses_and_no_max_steps(tmp_path):
@@ -173,7 +173,7 @@ def test_verify_timeout_keeps_earlier_results(tmp_path):
         return subprocess.CompletedProcess(argv, 0, stdout=RUN_OK, stderr="")
 
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["i"], run=run)
-    assert res.verify == qa.VERIFY_DID_NOT_FINISH and res.timed_out
+    assert res.verify == qa.VERIFY_DID_NOT_FINISH  # a per-check timeout, not the shared deadline
     assert res.typecheck.passed and len(res.invariants) == 1 and not res.verify_completed
 
 
@@ -188,13 +188,56 @@ def test_deadline_shared_across_steps(tmp_path):
 
     res = qa.analyse(
         tmp_path / "s.qnt",
-        QuintConfig(verify=False, step_timeout_minutes=20),
-        invariants=["a", "b", "c"],
+        QuintConfig(verify=False, step_timeout_minutes=20, simulate_timeout_seconds=10_000),
+        invariants=["a"],
+        witnesses=["w1", "w2", "w3"],
         run=run,
         clock=lambda: t[0],
     )
-    assert seen == [1200, 800, 400]
-    assert res.timed_out and len(res.invariants) == 2
+    assert seen == [1200, 800, 400]  # typecheck, invariants, w1; then the deadline is gone
+    assert res.timed_out and [w.error for w in res.witnesses] == [True, True, True]
+
+
+def test_invariants_run_in_one_process_with_seed_and_cap(tmp_path):
+    run = make_run(ok_script)
+    cfg = QuintConfig(verify=False)
+    res = qa.analyse(tmp_path / "s.qnt", cfg, invariants=["a", "b", "c"], run=run)
+    assert len(run.calls) == 2 and all(not i.violated for i in res.invariants)
+    argv, kw = run.calls[1]
+    assert argv[-3:] == ["a", "b", "c"] and "--seed=1" in argv and "--max-steps=25" in argv
+    assert kw["timeout"] == cfg.simulate_timeout_seconds
+
+
+def test_check_timeout_does_not_end_analysis(tmp_path):
+    def run(argv, **kw):
+        if "--observation=slow" in argv:
+            raise subprocess.TimeoutExpired(argv, 1)
+        return subprocess.CompletedProcess(argv, 0, stdout=OBSERVED, stderr="")
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), witnesses=["slow", "fast"], run=run)
+    assert [(w.observation, w.reached, w.error) for w in res.witnesses] == [
+        ("slow", False, True),
+        ("fast", True, False),
+    ]
+
+
+def test_unreached_witness_settled_by_model_checker(tmp_path):
+    def script(argv):
+        if "--observation=rare" in argv:
+            return 1, NOT_OBSERVED
+        if "verify" in argv and "--invariant=not(rare)" in argv:
+            return 1, VERIFY_VIOLATION
+        return 0, ""
+
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), witnesses=["rare"], run=make_run(script))
+    assert res.witnesses[0].reached
+
+
+def test_verify_is_one_batched_process(tmp_path):
+    run = make_run(ok_script)
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["a", "b"], run=run)
+    verifies = [a for a, _ in run.calls if "verify" in a]
+    assert len(verifies) == 1 and "--invariant=a,b" in verifies[0] and res.verify == qa.VERIFY_OK
 
 
 def test_quint_path_used(tmp_path):
