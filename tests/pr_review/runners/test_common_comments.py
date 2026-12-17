@@ -31,6 +31,15 @@ from dotharness.pr_review.runners.common import (
     has_traceability_review_comment,
     merge_thread_state,
 )
+from dotharness.pr_review.runners.common.pass_state import (
+    CONVENTIONS_PASS,
+    DESIGN_PASS,
+    REGRET_PASS,
+    TRACEABILITY_PASS,
+    check_pass_comment_status,
+    get_pass_flagged_locations,
+    has_pass_comment,
+)
 from tests.pr_review.runners.approve_support import NUMBER, REPO, T, make_host, put_comment, put_thread, seed_pr
 
 ME = "alice"
@@ -189,6 +198,70 @@ async def test_flagged_locations_are_empty_on_a_failed_read():
     put_thread(host, [(ME, f"flag{DESIGN_REVIEW_MARKER}", T)])
     host.fail_next("Discussion.review_threads", CodeHostError("boom"))
     assert (await get_design_review_flagged_locations(host.code_host(), REPO, NUMBER, ME)) == []
+
+
+ALL_SPECS = [DESIGN_PASS, TRACEABILITY_PASS, REGRET_PASS, CONVENTIONS_PASS]
+_spec_ids = [s.name for s in ALL_SPECS]
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=_spec_ids)
+async def test_spec_comment_readers_are_tri_state_and_match_user_and_marker(spec):
+    host = _host()
+    cur = host.code_host()
+    assert (await check_pass_comment_status(cur, REPO, spec, NUMBER, ME)) is False
+    assert (await has_pass_comment(cur, REPO, spec, NUMBER, ME)) is False
+    put_comment(host, OTHER, f"Review.{spec.marker}", T)
+    put_comment(host, ME, "# Review Summary\nNo blocking issues found.", T)
+    assert (await check_pass_comment_status(cur, REPO, spec, NUMBER, ME)) is False
+    put_comment(host, ME, f"prefix text {spec.marker} suffix", T)  # substring match
+    assert (await check_pass_comment_status(cur, REPO, spec, NUMBER, ME)) is True
+    assert (await has_pass_comment(cur, REPO, spec, NUMBER, ME)) is True
+    assert {c.operation for c in host.calls} == {"Discussion.comments"}
+    host.fail_next("Discussion.comments", CodeHostError("boom"))
+    assert (await check_pass_comment_status(cur, REPO, spec, NUMBER, ME)) is None
+    host.fail_next("Discussion.comments", CodeHostError("boom"))
+    assert (await has_pass_comment(cur, REPO, spec, NUMBER, ME)) is False
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=_spec_ids)
+async def test_spec_flagged_locations(spec):
+    host = _host()
+    cur = host.code_host()
+    put_thread(host, [(ME, f"flag{spec.marker}", T)])
+    put_thread(host, [(OTHER, f"flag{spec.marker}", T)])
+    put_thread(host, [(ME, "no marker", T)])
+    for other in ALL_SPECS:
+        if other is not spec:
+            put_thread(host, [(ME, f"flag{other.marker}", T)])
+    assert (await get_pass_flagged_locations(cur, REPO, spec, NUMBER, ME)) == [("a.py", 1)]
+    host.fail_next("Discussion.review_threads", CodeHostError("boom"))
+    assert (await get_pass_flagged_locations(cur, REPO, spec, NUMBER, ME)) == []
+
+
+@pytest.mark.parametrize("spec", ALL_SPECS, ids=_spec_ids)
+async def test_spec_flagged_locations_skip_threads_without_an_anchor_path(spec):
+    host = _host()
+    thread = put_thread(host, [(ME, f"flag{spec.marker}", T)])
+    host._threads[REPO][NUMBER][0] = replace(thread, anchor=None)
+    assert (await get_pass_flagged_locations(host.code_host(), REPO, spec, NUMBER, ME)) == []
+
+
+@pytest.mark.parametrize("read", [has_pass_comment, check_pass_comment_status, get_pass_flagged_locations])
+async def test_spec_functions_propagate_unsupported_capability(read):
+    host = _host(capabilities=frozenset(Capability) - {Capability.DISCUSSION})
+    with pytest.raises(UnsupportedCapabilityError):
+        await read(host.code_host(), REPO, REGRET_PASS, NUMBER, ME)
+
+
+async def test_legacy_aliases_match_spec_functions():
+    host = _host()
+    put_comment(host, ME, f"x{REGRET_PASS.marker}", T)
+    put_thread(host, [(ME, f"flag{DESIGN_PASS.marker}", T)])
+    cur = host.code_host()
+    assert (await has_regret_review_comment(cur, REPO, NUMBER, ME)) is True
+    assert (await check_regret_review_comment_status(cur, REPO, NUMBER, ME)) is True
+    assert (await has_design_review_comment(cur, REPO, NUMBER, ME)) is False
+    assert (await get_design_review_flagged_locations(cur, REPO, NUMBER, ME)) == [("a.py", 1)]
 
 
 # --- review threads and thread-state merge -------------------------------------------------------------------------
