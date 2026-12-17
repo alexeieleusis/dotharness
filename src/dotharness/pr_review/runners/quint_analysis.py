@@ -17,9 +17,9 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -99,6 +99,11 @@ EscalationState = Literal["reached", "not reached", "unknown"]
 
 def build_typecheck_argv(quint: str, spec: Path) -> list[str]:
     return [quint, "typecheck", str(spec)]
+
+
+def build_init_argv(quint: str, spec: Path, seed: int = 1) -> list[str]:
+    """P2: one short run that only has to establish the initial state."""
+    return [quint, "run", str(spec), f"{MAX_SAMPLES_FLAG}=1", f"{MAX_STEPS_FLAG}=1", f"--seed={seed}"]
 
 
 def build_invariant_argv(
@@ -221,6 +226,18 @@ class CheckRecord:
 
 
 @dataclass
+class ModuleRecord:
+    """What happened to one module (a per-file spec or the integration model) in the per-module loop (R-1.1)."""
+
+    spec: Path
+    integration: bool
+    result: AnalysisResult
+    repair_rounds: int = 0  # 0 or 1: the single init-violation repair round (R-1.10)
+    limit: bool = False  # still init-violation after the repair round (or no repair available): a reported limit
+    error: str | None = None  # fixed short reason when the module's analysis or repair raised
+
+
+@dataclass
 class AnalysisResult:
     typecheck: TypecheckResult
     invariants: list[InvariantOutcome] = field(default_factory=list)
@@ -232,6 +249,9 @@ class AnalysisResult:
     checks: list[CheckRecord] = field(default_factory=list)
     model_class: ModelClass = MODEL_CHECKED  # one per module (R-1.6); stays checked when typecheck fails
     model_defects: list[ModelClass] = field(default_factory=list)  # every defect seen, before precedence
+    modules: list[ModuleRecord] = field(
+        default_factory=list
+    )  # per-module records, in run order (R-1.4: beside the rest)
 
     @property
     def verify_completed(self) -> bool:
@@ -336,8 +356,12 @@ def analyse(
     binary: str | None = None,
     run=subprocess.run,
     clock=time.monotonic,
+    init_check: bool = False,
 ) -> AnalysisResult:
-    """Run the full deterministic analysis on ``spec`` (one step, one deadline)."""
+    """Run the full deterministic analysis on ``spec`` (one step, one deadline).
+
+    ``init_check`` adds the P2 initial-state check; when it shows an init-violation the later checks are skipped.
+    """
     quint = binary or quint_binary(cfg)
     deadline = _Deadline(cfg.step_timeout_minutes * 60, clock)
     cwd = spec.parent
@@ -362,6 +386,13 @@ def analyse(
     if not tc_result.passed:
         result.timed_out = tc.timed_out
         return result
+
+    if init_check:
+        timed("init", build_init_argv(quint, spec, cfg.seed), INIT_CHECK_TIMEOUT_SECONDS, cfg.seed)
+        if MODEL_INIT_VIOLATION in defects:  # simulating a model whose initial state fails says nothing
+            result.model_class = pick_model_class(defects)
+            result.timed_out = deadline.remaining() <= 0
+            return result
 
     # Cheap checks (simulation) first, then Apalache. A check that times out is recorded and the rest still run;
     # only the shared deadline ends the analysis.
@@ -490,6 +521,79 @@ def _verify(quint, spec, invariants, cfg, timed, result: AnalysisResult) -> str:
         result.verify_trace = res.output
         return VERIFY_VIOLATION
     return VERIFY_OK if res.returncode == 0 else VERIFY_ERROR
+
+
+# --- per-module loop (R-1.1, R-1.2, R-1.10) ---
+
+# Agent that edits ``spec`` in place to fix an init-violation; ``result`` is the failed analysis (its raw text is for
+# the repair prompt only). Returns when done; may raise, which leaves the first analysis as the module's result.
+RepairInit = Callable[[Path, AnalysisResult], None]
+
+
+def analyse_modules(
+    specs: Sequence[Path],
+    integration: Path | None,
+    cfg: QuintConfig,
+    *,
+    analyse_fn: Callable[..., AnalysisResult] = analyse,
+    discover: Callable[[Path], tuple[list[str], list[str]]],
+    repair_init: RepairInit | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    **analyse_kwargs,
+) -> AnalysisResult:
+    """Run P1-P6 for every per-file spec, then for the integration model if any, under one shared deadline.
+
+    A module that is defective, raises, or has checks that do not finish never stops the next module (R-1.2). An
+    init-violation gets exactly one repair round through ``repair_init`` and a second full run (R-1.10); its time
+    counts against the shared deadline. The returned result keeps the existing fields' meaning (R-1.4): they come
+    from the integration model when there is one, else from the last module, except ``timed_out``, which is true when
+    any module hit the deadline or a check cap. All modules are in ``modules``.
+    """
+    deadline = _Deadline(cfg.step_timeout_minutes * 60, clock)
+    records: list[ModuleRecord] = []
+    jobs = [(s, False) for s in specs] + ([(integration, True)] if integration is not None else [])
+    for spec, is_integration in jobs:
+        records.append(
+            _analyse_module(
+                spec, is_integration, cfg, deadline, analyse_fn, discover, repair_init, clock, analyse_kwargs
+            )
+        )
+    if not records:
+        return AnalysisResult(typecheck=TypecheckResult(True))
+    combined = replace(records[-1].result, modules=records)
+    combined.timed_out = any(r.result.timed_out for r in records)
+    return combined
+
+
+def _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs) -> AnalysisResult:
+    remaining = deadline.remaining()
+    if remaining <= 0:  # the deadline wins: did not finish, not error
+        return AnalysisResult(typecheck=TypecheckResult(False, timed_out=True), timed_out=True)
+    invariants, observations = discover(spec)
+    limited = replace(cfg, step_timeout_minutes=remaining / 60)
+    return analyse_fn(
+        spec, limited, invariants=invariants, witnesses=observations, clock=clock, init_check=True, **kwargs
+    )
+
+
+def _analyse_module(spec, is_integration, cfg, deadline, analyse_fn, discover, repair_init, clock, kwargs):
+    try:
+        first = _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs)
+    except Exception:
+        logger.exception("quint: analysis of a module raised; continuing with the next")
+        failed = AnalysisResult(typecheck=TypecheckResult(False))
+        return ModuleRecord(spec, is_integration, failed, error="analysis raised")
+    if first.model_class != MODEL_INIT_VIOLATION:
+        return ModuleRecord(spec, is_integration, first)
+    if repair_init is None:
+        return ModuleRecord(spec, is_integration, first, limit=True)
+    try:
+        repair_init(spec, first)
+        second = _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs)
+    except Exception:
+        logger.exception("quint: init-violation repair failed; keeping the first analysis")
+        return ModuleRecord(spec, is_integration, first, repair_rounds=1, limit=True, error="repair failed")
+    return ModuleRecord(spec, is_integration, second, repair_rounds=1, limit=second.model_class == MODEL_INIT_VIOLATION)
 
 
 # --- pilot logging (FR-11.1) ---

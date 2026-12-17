@@ -522,3 +522,189 @@ def test_model_class_in_report_text(tmp_path):
     res = _analyse(tmp_path, lambda a: (1, INIT_OUT), invariants=["inv"])
     _, text = _prompt_lines(res)
     assert "Model class: init-violation" in text and "limit of the model" not in text
+
+
+# --- per-module loop (R-1.1, R-1.2, R-1.10, R-1.13, R-1.14); analyse_fn / discover / clock injected, no quint ---
+
+
+def _module_result(model_class=qa.MODEL_CHECKED, *, timed_out=False, invariants=()):
+    res = qa.AnalysisResult(
+        typecheck=qa.TypecheckResult(True),
+        invariants=[qa.InvariantOutcome(n, False) for n in invariants],
+        timed_out=timed_out,
+    )
+    res.model_class = model_class
+    return res
+
+
+def _fake_analyse(script, calls):
+    def analyse_fn(spec, cfg, **kw):
+        calls.append((spec.name, kw, cfg))
+        return script(spec.name, len([c for c in calls if c[0] == spec.name]))
+
+    return analyse_fn
+
+
+def _discover(spec):
+    return [f"inv_{spec.stem}"], [f"obs_{spec.stem}"]
+
+
+def test_modules_run_per_file_first_then_integration(tmp_path):
+    calls = []
+    analyse_fn = _fake_analyse(lambda name, n: _module_result(invariants=[name]), calls)
+    specs = [tmp_path / "a.qnt", tmp_path / "b.qnt"]
+    res = qa.analyse_modules(specs, tmp_path / "all.qnt", QuintConfig(), analyse_fn=analyse_fn, discover=_discover)
+    assert [c[0] for c in calls] == ["a.qnt", "b.qnt", "all.qnt"]
+    assert [(m.spec.name, m.integration) for m in res.modules] == [
+        ("a.qnt", False),
+        ("b.qnt", False),
+        ("all.qnt", True),
+    ]
+    assert calls[0][1]["invariants"] == ["inv_a"] and calls[0][1]["witnesses"] == ["obs_a"]
+    assert calls[0][1]["init_check"] is True
+    # existing fields come from the integration model
+    assert [i.name for i in res.invariants] == ["all.qnt"]
+
+
+def test_modules_without_integration_use_last_module(tmp_path):
+    analyse_fn = _fake_analyse(lambda name, n: _module_result(invariants=[name]), [])
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt", tmp_path / "b.qnt"], None, QuintConfig(), analyse_fn=analyse_fn, discover=_discover
+    )
+    assert len(res.modules) == 2 and [i.name for i in res.invariants] == ["b.qnt"]
+
+
+def test_defective_or_raising_module_does_not_block_next(tmp_path):
+    def script(name, n):
+        if name == "a.qnt":
+            return _module_result(qa.MODEL_SOLVER_REFUSAL)
+        if name == "b.qnt":
+            msg = "boom"
+            raise RuntimeError(msg)
+        return _module_result(timed_out=name == "c.qnt")
+
+    calls = []
+    specs = [tmp_path / f"{n}.qnt" for n in "abcd"]
+    res = qa.analyse_modules(specs, None, QuintConfig(), analyse_fn=_fake_analyse(script, calls), discover=_discover)
+    assert [c[0] for c in calls] == ["a.qnt", "b.qnt", "c.qnt", "d.qnt"]
+    assert res.modules[0].result.model_class == qa.MODEL_SOLVER_REFUSAL
+    assert res.modules[1].error == "analysis raised" and not res.modules[1].result.typecheck.passed
+    assert res.timed_out  # partial results still reported, with the flag (R-1.13)
+    assert res.modules[3].result.typecheck.passed
+
+
+def test_init_violation_gets_one_repair_round_then_reanalysed(tmp_path):
+    seen = []
+
+    def script(name, n):
+        return _module_result(qa.MODEL_INIT_VIOLATION if n == 1 else qa.MODEL_CHECKED)
+
+    calls = []
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt"],
+        None,
+        QuintConfig(),
+        analyse_fn=_fake_analyse(script, calls),
+        discover=_discover,
+        repair_init=lambda spec, first: seen.append((spec.name, first.model_class)),
+    )
+    assert seen == [("a.qnt", qa.MODEL_INIT_VIOLATION)] and len(calls) == 2
+    rec = res.modules[0]
+    assert rec.repair_rounds == 1 and not rec.limit and rec.result.model_class == qa.MODEL_CHECKED
+
+
+def test_init_violation_still_failing_is_reported_as_limit_after_one_round(tmp_path):
+    repairs = []
+    calls = []
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt", tmp_path / "b.qnt"],
+        None,
+        QuintConfig(),
+        analyse_fn=_fake_analyse(lambda name, n: _module_result(qa.MODEL_INIT_VIOLATION), calls),
+        discover=_discover,
+        repair_init=lambda spec, first: repairs.append(spec.name),
+    )
+    assert repairs == ["a.qnt", "b.qnt"] and len(calls) == 4  # never a second repair
+    assert all(m.limit and m.repair_rounds == 1 for m in res.modules)
+
+
+def test_repair_failure_keeps_first_analysis_and_continues(tmp_path):
+    def repair(spec, first):
+        msg = "agent down"
+        raise RuntimeError(msg)
+
+    calls = []
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt", tmp_path / "b.qnt"],
+        None,
+        QuintConfig(),
+        analyse_fn=_fake_analyse(
+            lambda name, n: _module_result(qa.MODEL_INIT_VIOLATION if name == "a.qnt" else qa.MODEL_CHECKED), calls
+        ),
+        discover=_discover,
+        repair_init=repair,
+    )
+    assert res.modules[0].error == "repair failed" and res.modules[0].limit
+    assert [c[0] for c in calls] == ["a.qnt", "b.qnt"]
+
+
+def test_no_repair_hook_reports_limit_without_repair(tmp_path):
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt"],
+        None,
+        QuintConfig(),
+        analyse_fn=_fake_analyse(lambda name, n: _module_result(qa.MODEL_INIT_VIOLATION), []),
+        discover=_discover,
+    )
+    assert res.modules[0].limit and res.modules[0].repair_rounds == 0
+
+
+def test_shared_deadline_covers_repair_and_later_modules(tmp_path):
+    t = [0.0]
+
+    def script(name, n):
+        t[0] += 700  # each analysis run burns 700 s of a 1200 s deadline
+        return _module_result(qa.MODEL_INIT_VIOLATION if name == "a.qnt" else qa.MODEL_CHECKED)
+
+    def repair(spec, first):
+        t[0] += 400  # the repair agent's time counts too
+
+    calls = []
+    cfg = QuintConfig(step_timeout_minutes=20)
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt", tmp_path / "b.qnt"],
+        None,
+        cfg,
+        analyse_fn=_fake_analyse(script, calls),
+        discover=_discover,
+        repair_init=repair,
+        clock=lambda: t[0],
+    )
+    # a runs (700), repair (1100): 100 s left for the re-run, which burns the rest; b finds the deadline gone.
+    assert [c[0] for c in calls] == ["a.qnt", "a.qnt"]
+    assert calls[1][2].step_timeout_minutes == pytest.approx(100 / 60)
+    b = res.modules[1]
+    assert b.result.timed_out and not b.result.typecheck.passed and b.error is None  # did not finish, not error
+    assert res.timed_out
+
+
+def test_real_init_check_records_check_and_skips_rest_on_init_violation(tmp_path):
+    def script(argv):
+        if "--max-samples=1" in argv:
+            return 1, "error: initialization failed"
+        return 0, RUN_OK
+
+    run = make_run(script)
+    res = qa.analyse(tmp_path / "s.qnt", QuintConfig(), invariants=["inv"], witnesses=["w"], run=run, init_check=True)
+    assert [c.name for c in res.checks] == ["typecheck", "init"]
+    assert res.checks[1].status == qa.STATUS_ERROR and res.model_class == qa.MODEL_INIT_VIOLATION
+    assert run.calls[1][1]["timeout"] == qa.INIT_CHECK_TIMEOUT_SECONDS
+
+
+def test_real_init_check_clean_continues_and_is_off_by_default(tmp_path):
+    res = qa.analyse(
+        tmp_path / "s.qnt", QuintConfig(verify=False), invariants=["inv"], run=make_run(ok_script), init_check=True
+    )
+    assert [c.name for c in res.checks] == ["typecheck", "init", "invariants"]
+    plain = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), invariants=["inv"], run=make_run(ok_script))
+    assert [c.name for c in plain.checks] == ["typecheck", "invariants"]
