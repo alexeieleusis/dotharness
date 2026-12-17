@@ -32,30 +32,19 @@ from dotharness.pr_review.runners.common import (
     build_summary_prompt,
     build_test_layer_section,
     build_traceability_review_prompt,
-    check_conventions_review_comment_status,
-    check_design_review_comment_status,
-    check_regret_review_comment_status,
     check_review_summary_comment_status,
-    check_traceability_review_comment_status,
     get_change_request,
     get_changed_files,
-    get_conventions_review_flagged_locations,
-    get_design_review_flagged_locations,
     get_file_diff,
     get_pr_base_branch,
     get_pr_description,
     get_pr_head_sha,
-    get_traceability_review_flagged_locations,
     get_vibe_heal_context,
     git_clean_working_dir,
     git_detach_and_record,
     git_fetch_and_checkout,
     git_restore,
-    has_conventions_review_comment,
-    has_design_review_comment,
-    has_regret_review_comment,
     has_test_and_non_test_files,
-    has_traceability_review_comment,
     host_current_user,
     open_host,
     parse_test_layer_reply,
@@ -64,6 +53,15 @@ from dotharness.pr_review.runners.common import (
     repo_identity_check,
     resolve_linked_tickets,
     run_pr_level_pass,
+)
+from dotharness.pr_review.runners.common.pass_state import (
+    CONVENTIONS_PASS,
+    DESIGN_PASS,
+    REGRET_PASS,
+    TRACEABILITY_PASS,
+    check_pass_comment_status,
+    get_pass_flagged_locations,
+    has_pass_comment,
 )
 from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.runners.regret_review import (
@@ -125,7 +123,7 @@ async def _conventions_outstanding(
     """Cheap, checkout-free probe, so a repo with no convention doc does not keep every PR "outstanding"
     for the convention pass. An existing marker stays outstanding (the pass records it without a backend
     call); otherwise the base branch decides. A discovery failure leaves the pass pending."""
-    if await has_conventions_review_comment(host, repo, number, current_user):
+    if await has_pass_comment(host, repo, CONVENTIONS_PASS, number, current_user):
         return True
     try:
         base_branch = await get_pr_base_branch(host, repo, number)
@@ -334,7 +332,9 @@ async def build_design_pass_prompt(
     (self_review.py and review_requested.py): same diff, metadata and already-flagged
     locations, different instructions. Pure: no backend call."""
     diff_sections = await _build_diff_sections(ctx, wdir, env)
-    prior_flagged_locations = await get_design_review_flagged_locations(ctx["host"], ctx["repo"], number, current_user)
+    prior_flagged_locations = await get_pass_flagged_locations(
+        ctx["host"], ctx["repo"], DESIGN_PASS, number, current_user
+    )
     return build_design_review_prompt(
         instructions,
         extra_knowledge,
@@ -378,7 +378,7 @@ async def _run_design_review(
     explicit `pre_pass` step just before the design prompt is built (only when the design pass
     itself runs: it has no separate completion record) and its summary is injected into the
     design prompt."""
-    is_done = await has_design_review_comment(ctx["host"], ctx["repo"], number, current_user)
+    is_done = await has_pass_comment(ctx["host"], ctx["repo"], DESIGN_PASS, number, current_user)
     result = await run_pr_level_pass(
         number,
         backend,
@@ -404,7 +404,7 @@ async def _run_design_review(
             current_user,
             env,
         ),
-        has_comment_fn=lambda: check_design_review_comment_status(ctx["host"], ctx["repo"], number, current_user),
+        has_comment_fn=lambda: check_pass_comment_status(ctx["host"], ctx["repo"], DESIGN_PASS, number, current_user),
         label="design review",
     )
     if result:
@@ -430,7 +430,7 @@ async def _run_conventions_review(
     that is not a failure and logs at debug level only. An existing marker comment records the
     pass as done without a backend call. Otherwise exactly one backend call runs, and the PR is
     recorded only when the marker comment is confirmed afterwards."""
-    is_done = await has_conventions_review_comment(ctx["host"], ctx["repo"], number, current_user)
+    is_done = await has_pass_comment(ctx["host"], ctx["repo"], CONVENTIONS_PASS, number, current_user)
     convention_text = ""
 
     async def short_circuit() -> bool | None:
@@ -450,8 +450,8 @@ async def _run_conventions_review(
 
     async def build_prompt() -> str:
         diff_sections = await _build_diff_sections(ctx, wdir, env)
-        prior_flagged_locations = await get_conventions_review_flagged_locations(
-            ctx["host"], ctx["repo"], number, current_user
+        prior_flagged_locations = await get_pass_flagged_locations(
+            ctx["host"], ctx["repo"], CONVENTIONS_PASS, number, current_user
         )
         return build_conventions_review_prompt(
             conventions_instructions,
@@ -472,7 +472,9 @@ async def _run_conventions_review(
         wdir,
         is_done=is_done,
         build_prompt=build_prompt,
-        has_comment_fn=lambda: check_conventions_review_comment_status(ctx["host"], ctx["repo"], number, current_user),
+        has_comment_fn=lambda: check_pass_comment_status(
+            ctx["host"], ctx["repo"], CONVENTIONS_PASS, number, current_user
+        ),
         label="conventions review",
         short_circuit=short_circuit,
     )
@@ -493,8 +495,8 @@ async def _build_traceability_prompt(
     comment_cache: dict,
 ) -> str:
     diff_sections = await _build_diff_sections(ctx, wdir, env)
-    prior_flagged_locations = await get_traceability_review_flagged_locations(
-        ctx["host"], ctx["repo"], number, current_user
+    prior_flagged_locations = await get_pass_flagged_locations(
+        ctx["host"], ctx["repo"], TRACEABILITY_PASS, number, current_user
     )
     change_request = _change_request(ctx, number)
     early_comment_context = await build_early_comment_context(
@@ -538,7 +540,7 @@ async def _run_traceability_review(
     a resolved ticket list is stashed in `resolved` for build_prompt to pick up once
     short_circuit itself declines to handle the pass (returns None, meaning "a ticket was
     found, proceed normally")."""
-    is_done = await has_traceability_review_comment(ctx["host"], ctx["repo"], number, current_user)
+    is_done = await has_pass_comment(ctx["host"], ctx["repo"], TRACEABILITY_PASS, number, current_user)
     comment_cache: dict = {}
     resolved: dict = {}
 
@@ -572,7 +574,9 @@ async def _run_traceability_review(
             resolved["tickets"],
             comment_cache,
         ),
-        has_comment_fn=lambda: check_traceability_review_comment_status(ctx["host"], ctx["repo"], number, current_user),
+        has_comment_fn=lambda: check_pass_comment_status(
+            ctx["host"], ctx["repo"], TRACEABILITY_PASS, number, current_user
+        ),
         label="traceability review",
         short_circuit=short_circuit,
     )
@@ -618,7 +622,7 @@ async def _run_regret_review(
     "no linked ticket" outcome, that skip is not terminal: the PR is not marked
     regret-reviewed, so a later PR update that changes the blamed lines gets a fresh
     candidate search on the next run."""
-    is_done = await has_regret_review_comment(ctx["host"], ctx["repo"], number, current_user)
+    is_done = await has_pass_comment(ctx["host"], ctx["repo"], REGRET_PASS, number, current_user)
     candidates: list[RegretCandidate] = []
     reply: dict[str, str] = {}
 
@@ -672,7 +676,7 @@ async def _run_regret_review(
         if not await post_regret_comment(ctx["host"], ctx["repo"], number, build_regret_comment_body(findings)):
             logger.error("PR #%d: failed to post the regret comment — will retry next run", number)
             return False
-        return await check_regret_review_comment_status(ctx["host"], ctx["repo"], number, current_user)
+        return await check_pass_comment_status(ctx["host"], ctx["repo"], REGRET_PASS, number, current_user)
 
     result = await run_pr_level_pass(
         number,
