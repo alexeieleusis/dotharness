@@ -215,9 +215,10 @@ class WitnessOutcome:
 
     def __post_init__(self) -> None:
         if self.escalation is None:
-            self.escalation = (
-                ESCALATION_REACHED if self.reached else ESCALATION_UNKNOWN if self.error else ESCALATION_NOT_REACHED
-            )
+            if self.reached:
+                self.escalation = ESCALATION_REACHED
+            else:
+                self.escalation = ESCALATION_UNKNOWN if self.error else ESCALATION_NOT_REACHED
 
 
 @dataclass
