@@ -37,7 +37,7 @@ def load_refactor_input(path: Path, *, strict: bool) -> list[Any]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise OrchestratorError(f"unreadable refactor input {path}: {exc}") from exc
     problem = refactor_input_problem(data)
     if problem is not None:
