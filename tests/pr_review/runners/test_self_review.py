@@ -17,6 +17,7 @@ from dotharness.pr_review.runners.common.pass_state import (
     TRACEABILITY_PASS,
     PassSpec,
 )
+from dotharness.pr_review.runners.pr_context import PrContext
 from dotharness.pr_review.runners.regret_review import IntroducingHunk, RegretCandidate
 from tests.pr_review.runners.runner_support import REPO, make_change_request, make_scaffold
 
@@ -2000,3 +2001,18 @@ async def test_skip_pr_check_all_five_done_skips_without_processing(tmp_xdg, tmp
     ):
         await self_review._run_locked(cfg)
     mock_process.assert_not_called()
+
+
+def test_pr_context_rejects_unknown_field():
+    with pytest.raises(TypeError):
+        PrContext(
+            host=MagicMock(),
+            repo=MagicMock(),
+            change_request=None,
+            vibe_heal_context="",
+            pr_description="",
+            base_branch="main",
+            commit_sha="abc",
+            files=[],
+            diff_cach={},  # ty: ignore[unknown-argument]
+        )

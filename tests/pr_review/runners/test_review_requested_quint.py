@@ -3,6 +3,7 @@ Quint is inactive (G4, G5, FR-8.2..8.4, FR-12.2, NF3, NF5). run_quint_pass itsel
 
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -147,7 +148,7 @@ async def test_fatal_git_error_propagates_from_the_call_site(tmp_path):
         await review_requested._run_quint_pass(
             1,
             _cfg(tmp_path),
-            {"host": _comments(), "repo": REPO, "files": [], "base_branch": "main"},
+            SimpleNamespace(host=_comments(), repo=REPO, files=[], base_branch="main"),
             str(tmp_path),
             {},
             "bot",
@@ -201,7 +202,7 @@ async def test_unreadable_comments_give_no_count():
 
 async def test_call_passes_the_comment_count_as_prior_attempts(tmp_path):
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
-    ctx = {"host": _comments(f"x\n{QUINT_INCOMPLETE_MARKER}"), "repo": REPO, "files": [], "base_branch": "main"}
+    ctx = SimpleNamespace(host=_comments(f"x\n{QUINT_INCOMPLETE_MARKER}"), repo=REPO, files=[], base_branch="main")
     run = AsyncMock(return_value=QuintPassResult("reported", True))
     with (
         patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
@@ -213,7 +214,7 @@ async def test_call_passes_the_comment_count_as_prior_attempts(tmp_path):
 
 async def test_inconclusive_count_falls_back_to_the_state_count(tmp_xdg, tmp_path):
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
-    ctx = {"host": MagicMock(), "repo": REPO}
+    ctx = SimpleNamespace(host=MagicMock(), repo=REPO)
     cfg = _cfg(tmp_path)
     state.increment_quint_attempts(cfg.repo_slug, 1)
     seen = {}
@@ -234,7 +235,7 @@ async def test_inconclusive_count_falls_back_to_the_state_count(tmp_xdg, tmp_pat
 async def test_attempt_is_counted_in_state_when_the_non_final_comment_fails_to_post(tmp_xdg, tmp_path):
     """G2: a lost non-final comment (5xx on the POST) must not reset the count on the next cycle."""
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
-    ctx = {"host": _comments("nothing relevant"), "repo": REPO}
+    ctx = SimpleNamespace(host=_comments("nothing relevant"), repo=REPO)
     cfg = _cfg(tmp_path)
     seen = []
 
