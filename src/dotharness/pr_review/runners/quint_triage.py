@@ -29,6 +29,10 @@ _ERR_TRIAGE_FILE_ENTRY_HAS_NO_PATH = "triage file entry has no path"
 _ERR_TRIAGE_FILE_ENTRY_LACKS_CHANGE = "triage file entry lacks changed, why or behaviour"
 _ERR_TRIAGE_SELECTED_A_PATH_THAT_DO = "triage selected a path that does not exist at the PR head"
 _ERR_TRIAGE_CHANGED_DISAGREES_WITH_ = "triage 'changed' disagrees with the PR diff"
+_ERR_TRIAGE_DEPENDS_ON_NOT_PATHS = "triage depends_on is not a list of paths"
+_ERR_TRIAGE_DEPENDS_ON_UNKNOWN_PATH = "triage depends_on names a path that is not a selected file"
+_ERR_TRIAGE_DEPENDS_ON_SELF = "triage depends_on names the file itself"
+_ERR_TRIAGE_DEPENDS_ON_CYCLE = "triage depends_on has a cycle"
 
 
 class TriageError(Exception):
@@ -41,6 +45,7 @@ class SelectedFile:
     changed: bool
     why: str
     behaviour: str
+    depends_on: tuple[str, ...] = ()  # paths of other selected files this file builds on (R-3.1)
 
 
 @dataclass(frozen=True)
@@ -113,6 +118,10 @@ async def validate_reply(
 
     Q-1: a ``model`` reply with no files is invalid. Q-2: a reply without a non-empty ``reason`` is invalid (the skip
     comment needs it). Q-4: every entry is validated, then the first ``max_files`` are kept.
+
+    ``depends_on`` (R-3.1, R-3.5) is validated against every path in the reply, before the ``max_files`` truncation
+    (OD-15, provisional): an entry may name a file that truncation then drops, and a cycle is rejected wherever it is.
+    The kept files are those on a call chain from a changed file (R-3.6, :func:`select_call_chain`).
     """
     verdict = reply.get("verdict")
     if verdict not in (VERDICT_MODEL, VERDICT_SKIP):
@@ -132,11 +141,73 @@ async def validate_reply(
     selected: list[SelectedFile] = []
     for entry in entries:
         selected.append(await _validate_entry(entry, changed_set, path_exists))
-    kept = tuple(selected[: max(max_files, 0)])
+    _validate_dependencies(selected)
+    kept = tuple(select_call_chain(selected)[: max(max_files, 0)])
     if not kept:
         # max_files <= 0 would otherwise yield a "model" verdict that selects nothing (violates Q-1).
         raise TriageError(_ERR_TRIAGE_MODEL_REPLY_SELECTS_NO_)
     return TriageModel(reason, kept)
+
+
+def _validate_dependencies(files: Sequence[SelectedFile]) -> None:
+    known = {f.path for f in files}
+    for f in files:
+        for dep in f.depends_on:
+            if dep == f.path:
+                raise TriageError(_ERR_TRIAGE_DEPENDS_ON_SELF)
+            if dep not in known:
+                raise TriageError(_ERR_TRIAGE_DEPENDS_ON_UNKNOWN_PATH)
+    if len(dependency_ranks(files)) < len(known):
+        raise TriageError(_ERR_TRIAGE_DEPENDS_ON_CYCLE)
+
+
+def dependency_ranks(files: Sequence[SelectedFile]) -> dict[str, int]:
+    """Rank per path: 0 without dependencies, else 1 + the highest rank among its dependencies. Edges to paths not in
+    ``files`` are ignored. Paths on a cycle (or depending on one) are absent from the result."""
+    paths = {f.path for f in files}
+    deps = {f.path: {d for d in f.depends_on if d in paths and d != f.path} for f in files}
+    ranks: dict[str, int] = {}
+    while True:
+        ready = {
+            p: 1 + max((ranks[d] for d in ds), default=-1)
+            for p, ds in deps.items()
+            if p not in ranks and ds <= ranks.keys()
+        }
+        if not ready:
+            return ranks
+        ranks.update(ready)
+
+
+def dependency_order(files: Sequence[SelectedFile]) -> list[SelectedFile]:
+    """Topological order for spec generation (R-3.2): by rank, ties by the order of ``files`` (triage order).
+
+    Files without dependencies go first. Edges to paths not in ``files`` are ignored. A cyclic file (which
+    ``validate_reply`` rejects) is appended last in list order so no file is lost.
+    """
+    ranks = dependency_ranks(files)
+    ordered = sorted((f for f in files if f.path in ranks), key=lambda f: ranks[f.path])  # sorted() is stable
+    return ordered + [f for f in files if f.path not in ranks]
+
+
+def select_call_chain(files: Sequence[SelectedFile]) -> list[SelectedFile]:
+    """R-3.6 (provisional reading): keep a file only when it is linked to a changed file through ``depends_on``,
+    following edges in either direction (callees and direct callers). Triage order is kept. With no changed file there
+    is no anchor and every file is kept. Reads only the triage reply (R-4.1)."""
+    anchors = {f.path for f in files if f.changed}
+    if not anchors:
+        return list(files)
+    neighbours: dict[str, set[str]] = {f.path: set() for f in files}
+    for f in files:
+        for dep in f.depends_on:
+            if dep in neighbours:
+                neighbours[f.path].add(dep)
+                neighbours[dep].add(f.path)
+    seen, todo = set(anchors), list(anchors)
+    while todo:
+        for n in neighbours[todo.pop()] - seen:
+            seen.add(n)
+            todo.append(n)
+    return [f for f in files if f.path in seen]
 
 
 async def _validate_entry(entry: object, changed_set: set[str], path_exists: PathExists) -> SelectedFile:
@@ -160,4 +231,13 @@ async def _validate_entry(entry: object, changed_set: set[str], path_exists: Pat
         raise TriageError(_ERR_TRIAGE_SELECTED_A_PATH_THAT_DO)
     if changed != (path in changed_set):
         raise TriageError(_ERR_TRIAGE_CHANGED_DISAGREES_WITH_)
-    return SelectedFile(path, changed, why, behaviour)
+    return SelectedFile(path, changed, why, behaviour, _parse_depends_on(entry.get("depends_on")))
+
+
+def _parse_depends_on(value: object) -> tuple[str, ...]:
+    """Absent (or null) means no dependencies. Otherwise a list of non-empty path strings; duplicates are dropped."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise TriageError(_ERR_TRIAGE_DEPENDS_ON_NOT_PATHS)
+    return tuple(dict.fromkeys(value))

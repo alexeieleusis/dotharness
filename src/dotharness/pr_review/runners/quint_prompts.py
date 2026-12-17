@@ -66,17 +66,31 @@ def render_triage_prompt(knowledge_dir: Path, pr_section: str = "") -> str:
 
 
 def render_spec_prompt(
-    knowledge_dir: Path, selected: SelectedFile, *, spec: Path, clone_dir: str, skills_dir: Path, pr_section: str = ""
+    knowledge_dir: Path,
+    selected: SelectedFile,
+    *,
+    spec: Path,
+    clone_dir: str,
+    skills_dir: Path,
+    pr_section: str = "",
+    dependencies: Mapping[str, Path] | None = None,
 ) -> str:
-    """The template plus a Task section naming the file, its behaviour, the output path and the skills (FR-4.2)."""
+    """The template plus a Task section naming the file, its behaviour, the output path and the skills (FR-4.2).
+
+    ``dependencies`` maps the source path of each dependency to the absolute path of its finished ``.qnt`` (R-3.3);
+    they sit in the same temporary directory as ``spec`` so the typecheck of ``spec`` sees them.
+    """
     template = render_prompt((knowledge_dir / SPEC_TEMPLATE).read_text(encoding="utf-8"), {})
     skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
     changed = "changed by the PR" if selected.changed else "not changed by the PR (context)"
+    deps = "".join(f"  - `{src}`: {path}\n" for src, path in (dependencies or {}).items())
+    deps_line = f"- Dependency specs, finished and read-only, by absolute path:\n{deps}" if deps else ""
     return _with_pr(
         f"{template.rstrip()}\n\n## Task\n\n"
         f"- File to model: `{_one_line(selected.path)}` ({changed})\n"
         f"- Why it is part of the model: {_one_line(selected.why)}\n"
         f"- Behaviour to capture: {_one_line(selected.behaviour)}\n"
+        f"{deps_line}"
         f"- Repository checkout (read-only): {clone_dir}\n"
         f"- Write the spec to exactly this path: {spec}\n"
         f"- Skills, by absolute path:\n{skills}\n",

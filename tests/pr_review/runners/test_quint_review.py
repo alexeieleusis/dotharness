@@ -1,6 +1,7 @@
 """Tests for the Quint triage step and validator, with fake backends (no live Quint or backend)."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ from dotharness.pr_review.runners.quint_analysis import (
     TypecheckResult,
     WitnessOutcome,
 )
+from dotharness.pr_review.runners.quint_env import ApalacheServer
 
 KNOWLEDGE = Path(qr.__file__).parents[2] / "knowledge" / "pr-review"
 CHANGED = ["src/a.py", "src/b.py"]
@@ -696,6 +698,8 @@ class PassEnv:
         self.tmp = tmp_path
         self.comments: list[str] = []
         self.analysis_calls = 0
+        self.analyse_kwargs: list[dict[str, Any]] = []
+        self.servers: list[bool] = []
         self.analysis = analysis or good_analysis()
         self.tc = tc or FakeTC()
         self.report = report or ReportBackend()
@@ -712,8 +716,14 @@ class PassEnv:
         self.phases.append(step)
         return self.by_phase[step]
 
+    @contextlib.contextmanager
+    def apalache(self, cfg, *, java_available):
+        self.servers.append(java_available)
+        yield ApalacheServer(endpoint="localhost:1")
+
     def analyse(self, model, cfg, **kw):
         self.analysis_calls += 1
+        self.analyse_kwargs.append(kw)
         if isinstance(self.analysis, Exception):
             raise self.analysis
         return self.analysis
@@ -741,8 +751,13 @@ class PassEnv:
             "has_comment": self.has_comment,
             "host_variables": {"host-post-comment-cmd": "post-it"},
         }
-        hooks: dict[str, Any] = {"typecheck_fn": self.tc, "analyse_fn": self.analyse, "temp_base": self.tmp}
-        for key in ("binary", "typecheck_fn", "analyse_fn", "discover", "clock", "temp_base"):
+        hooks: dict[str, Any] = {
+            "typecheck_fn": self.tc,
+            "analyse_fn": self.analyse,
+            "temp_base": self.tmp,
+            "apalache": self.apalache,
+        }
+        for key in ("binary", "typecheck_fn", "analyse_fn", "discover", "clock", "temp_base", "apalache"):
             if key in kw:
                 hooks[key] = kw.pop(key)
         args.update(kw)
@@ -1212,3 +1227,198 @@ async def test_non_final_comment_is_posted_when_wait_for_cut_the_analysis(tmp_pa
     assert result.attempted and not result.marked
     (body,) = env.comments
     assert QUINT_INCOMPLETE_MARKER in body and "Checks that finished: none" in body
+
+
+# --- depends_on: ordered generation, dependency specs in the prompt, analyse before building on (R-3.2 to R-3.4) ---
+
+
+def dsel(path, *deps):
+    return qr.SelectedFile(path, True, "why-" + path, "behaviour-" + path, tuple(deps))
+
+
+def spec_prompts(env):
+    return [r[0] for r in env.backend.runs]
+
+
+async def test_specs_are_generated_in_dependency_order_with_names_by_triage_index(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([dsel("src/a.py", "src/b.py"), dsel("src/b.py", "src/c.py"), dsel("src/c.py"), dsel("src/d.py")])
+    assert [o.file.path for o in out] == ["src/c.py", "src/d.py", "src/b.py", "src/a.py"]
+    assert [o.spec.name for o in out if o.spec] == [
+        "03_src_c_py.qnt",
+        "04_src_d_py.qnt",
+        "02_src_b_py.qnt",
+        "01_src_a_py.qnt",
+    ]
+
+
+async def test_spec_prompt_lists_dependency_specs_by_absolute_path_in_the_same_directory(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([dsel("src/a.py", "src/b.py"), dsel("src/b.py")])
+    first, second = spec_prompts(env)
+    assert "Dependency specs" not in first.split("## Task")[1]
+    section = second.split("## Task")[1]
+    assert f"`src/b.py`: {out[0].spec}" in section and out[0].spec is not None
+    assert out[0].spec.is_absolute() and out[0].spec.parent == out[1].spec.parent == env.temp
+
+
+async def test_no_dependency_section_without_depends_on(tmp_path):
+    env = SpecEnv(tmp_path)
+    await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert all("Dependency specs" not in p.split("## Task")[1] for p in spec_prompts(env))
+
+
+async def test_edge_to_a_file_dropped_by_max_files_is_ignored(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([dsel("src/a.py", "src/b.py"), dsel("src/b.py")], QuintConfig(max_files=1))
+    assert [o.file.path for o in out] == ["src/a.py"]
+    assert "Dependency specs" not in spec_prompts(env)[0].split("## Task")[1]
+
+
+async def test_failed_dependency_is_left_out_and_the_caller_still_runs(tmp_path):
+    env = SpecEnv(tmp_path, backend=SpecBackend(fail={"src/b.py": 1}))
+    out = await env.go([dsel("src/a.py", "src/b.py"), dsel("src/b.py")])
+    assert [o.ok for o in out] == [False, True]
+    assert "Dependency specs" not in spec_prompts(env)[1].split("## Task")[1]
+
+
+async def _go_analysed(env, files, classes, contract_for=None):
+    analysed: list[Path] = []
+
+    def analyse_module(spec):
+        analysed.append(spec)
+        return good_analysis(model_class=classes[spec.name.split("_", 1)[1]])
+
+    out = await qr.write_specs(
+        QuintConfig(),
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        files=files,
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=lambda p: TypecheckResult(True),
+        repair_loop=env.repair,
+        analyse_module=analyse_module,
+        contract_for=contract_for,
+    )
+    return out, analysed
+
+
+async def test_only_modules_that_a_caller_builds_on_are_analysed_before_the_caller(tmp_path):
+    env = SpecEnv(tmp_path)
+    files = [dsel("src/a.py", "src/b.py"), dsel("src/b.py"), dsel("src/c.py")]
+    out, analysed = await _go_analysed(env, files, {"src_b_py.qnt": "checked"})
+    assert [p.name for p in analysed] == ["02_src_b_py.qnt"]
+    assert [(o.file.path, o.model_class) for o in out] == [
+        ("src/b.py", "checked"),
+        ("src/c.py", None),
+        ("src/a.py", None),
+    ]
+    assert len(env.backend.runs) == 3
+
+
+async def test_defective_dependency_uses_the_contract_seam_when_given(tmp_path):
+    env = SpecEnv(tmp_path)
+    contract = tmp_path / "contract.qnt"
+    seen: list[qr.SpecOutcome] = []
+
+    def contract_for(outcome):
+        seen.append(outcome)
+        return contract
+
+    files = [dsel("src/a.py", "src/b.py"), dsel("src/b.py")]
+    await _go_analysed(env, files, {"src_b_py.qnt": "deadlock"}, contract_for)
+    assert [o.file.path for o in seen] == ["src/b.py"] and seen[0].model_class == "deadlock"
+    assert f"`src/b.py`: {contract}" in spec_prompts(env)[1]
+
+
+async def test_checked_dependency_never_asks_for_a_contract(tmp_path):
+    env = SpecEnv(tmp_path)
+    out, _ = await _go_analysed(
+        env,
+        [dsel("src/a.py", "src/b.py"), dsel("src/b.py")],
+        {"src_b_py.qnt": "checked"},
+        lambda o: pytest.fail("contract requested for a checked module"),
+    )
+    assert f"`src/b.py`: {out[0].spec}" in spec_prompts(env)[1]
+
+
+async def test_defective_dependency_without_a_contract_provider_gets_the_full_spec(tmp_path):
+    # OD-13 (open): there is no default contract module, so the full spec is passed.
+    env = SpecEnv(tmp_path)
+    out, _ = await _go_analysed(
+        env, [dsel("src/a.py", "src/b.py"), dsel("src/b.py")], {"src_b_py.qnt": "init-violation"}
+    )
+    assert f"`src/b.py`: {out[0].spec}" in spec_prompts(env)[1]
+
+
+async def test_a_raising_analysis_does_not_stop_the_caller(tmp_path):
+    env = SpecEnv(tmp_path)
+
+    def boom(spec):
+        raise RuntimeError
+
+    out = await qr.write_specs(
+        QuintConfig(),
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        files=[dsel("src/a.py", "src/b.py"), dsel("src/b.py")],
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=lambda p: TypecheckResult(True),
+        repair_loop=env.repair,
+        analyse_module=boom,
+    )
+    assert [o.ok for o in out] == [True, True] and out[0].model_class is None
+
+
+def dep_triage_reply():
+    return model_reply(entry("src/a.py", depends_on=["src/b.py"]), entry("src/b.py"))
+
+
+async def test_pass_orders_specs_analyses_the_dependency_and_hands_the_server_to_analyse(tmp_path):
+    env = PassEnv(tmp_path, triage_reply=dep_triage_reply())
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    prompts = [r[0] for r in env.by_phase["quint_spec"].inner.runs]
+    assert "`src/b.py`" in prompts[1].split("## Task")[1] and "Dependency specs" not in prompts[0].split("## Task")[1]
+    # one analysis of the dependency, one of the consolidated model; both get the per-pass server
+    assert env.analysis_calls == 2
+    assert all(kw["server"] == ApalacheServer(endpoint="localhost:1") for kw in env.analyse_kwargs)
+    assert env.analyse_kwargs[0]["init_check"] is True and env.servers == [True]
+    assert env.leftovers() == []
+
+
+async def test_pass_without_dependencies_runs_no_extra_analysis(tmp_path):
+    env = PassEnv(tmp_path)
+    await env.go()
+    assert env.analysis_calls == 1
+
+
+async def test_server_is_not_started_for_a_skip_and_is_stopped_after_the_pass(tmp_path):
+    started: list[str] = []
+
+    @contextlib.contextmanager
+    def apalache(cfg, *, java_available):
+        started.append("start")
+        try:
+            yield ApalacheServer()
+        finally:
+            started.append("stop")
+
+    skip = PassEnv(tmp_path, triage_reply=json.dumps({"verdict": "skip", "reason": "r"}))
+    await skip.go(apalache=apalache)
+    assert started == []
+    env = PassEnv(tmp_path)
+    await env.go(apalache=apalache)
+    assert started == ["start", "stop"]
+
+
+def test_spec_template_documents_dependency_specs_and_triage_template_depends_on():
+    assert "Dependency specs" in (KNOWLEDGE / qr.SPEC_TEMPLATE).read_text()
+    triage_text = (KNOWLEDGE / qr.TRIAGE_TEMPLATE).read_text()
+    assert "depends_on" in triage_text and "cycle" in triage_text

@@ -72,10 +72,20 @@ To model:
           "path": "<repository-relative path>",
           "changed": <true if the PR changes this file, otherwise false>,
           "why": "<why this file is part of the model>",
-          "behaviour": "<the behaviour of this file the model must capture>"
+          "behaviour": "<the behaviour of this file the model must capture>",
+          "depends_on": ["<repository-relative path of another selected file>"]
         }
       ]
     }
+
+`depends_on` is optional; leave it out or use `[]` when the file builds on no other
+selected file. List only the files this file directly calls or builds on, and only
+paths that you also list in `files`. A file must not depend on itself. The
+dependencies must not form a cycle: when two files call each other, break the cycle by
+listing the dependency in one direction only (the one that matters for the changed
+behaviour). A reply with an unknown path, a self-reference or a cycle is rejected.
+The system generates the model of a dependency before the model of the file that
+builds on it.
 
 The `reason` is one line of plain text (at most 200 characters, no links,
 mentions or markdown) and speaks about the changed code. Do not mention

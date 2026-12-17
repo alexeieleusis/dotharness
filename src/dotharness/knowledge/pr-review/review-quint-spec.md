@@ -36,7 +36,8 @@ any credentials.
 You decide the scope, the level of abstraction, the invariants and the witnesses.
 
 - Model only the behaviour of the file that the Task section describes. Abstract everything else (callers, libraries,
-  services, the operating system) as environment actions or nondeterministic choices.
+  services, the operating system) as environment actions or nondeterministic choices. The exception is a dependency
+  that the Task section lists under "Dependency specs" (see the next section).
 - State properties as invariants. An invariant is a property that holds in every reachable state and that a bug in the
   changed code could plausibly break. Name every invariant `val inv<Name>` (for example `val invCounterNonNegative`).
   The harness finds invariants only by the `inv` prefix, so it never checks an invariant with any other name.
@@ -45,6 +46,15 @@ You decide the scope, the level of abstraction, the invariants and the witnesses
   the declaration is ever true. Name every witness `val observed<Name>`. Declare an observation definition for every
   witness.
 - Keep the model small enough to check quickly.
+
+## Dependency specs
+
+When the Task section lists dependency specs, each one is the finished spec of a file that the file you model builds on.
+It is already written and checked. It sits in the same temporary directory as your file, so import its module from your
+file (use the import syntax in the `quint-lang` skill) instead of modelling that dependency again. Read the dependency
+spec by its absolute path to learn its module name, its state and its actions. Never write to a dependency spec. State
+the interaction with the dependency through the imported definitions, and abstract everything not covered by a listed
+dependency spec as before. When the Task section lists no dependency specs, ignore this section.
 
 ## Do not ask questions
 

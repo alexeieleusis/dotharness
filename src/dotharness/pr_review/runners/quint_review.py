@@ -26,6 +26,7 @@ import re
 import subprocess
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -44,7 +45,12 @@ from dotharness.pr_review.runners.common import (
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.phase_backend import build_backend
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
-from dotharness.pr_review.runners.quint_env import QuintAvailability, check_quint_availability
+from dotharness.pr_review.runners.quint_env import (
+    ApalacheServer,
+    QuintAvailability,
+    apalache_server,
+    check_quint_availability,
+)
 from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-exported: tests and callers use these via this module)
     CONSOLIDATE_TEMPLATE,
     MAX_LISTED_FILES,
@@ -72,6 +78,7 @@ from dotharness.pr_review.runners.quint_triage import (  # noqa: F401  (re-expor
     TriageModel,
     TriageResult,
     TriageSkip,
+    dependency_order,
     is_eligible,
     parse_reply,
     skip_comment_body,
@@ -221,13 +228,15 @@ class SpecOutcome:
     """Result for one selected file. ``spec`` is the written ``.qnt`` or None when the call itself failed.
 
     ``failure`` is a fixed short reason (never backend output or Quint text) when the file produced no typechecking
-    spec; ``repair`` is the repair-loop result when it ran.
+    spec; ``repair`` is the repair-loop result when it ran. ``model_class`` is the class of the per-module analysis
+    (R-3.4), set only when a caller depends on this file and an analysis hook ran; None otherwise.
     """
 
     file: SelectedFile
     spec: Path | None
     repair: RepairResult | None
     failure: str | None
+    model_class: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -253,9 +262,16 @@ async def _spec_one(
     typecheck: Typecheck,
     repair_loop: RepairLoop,
     pr_section: str,
+    dependencies: Mapping[str, Path] | None = None,
 ) -> SpecOutcome:
     prompt = render_spec_prompt(
-        knowledge_dir, selected, spec=spec, clone_dir=clone_dir, skills_dir=skills_dir, pr_section=pr_section
+        knowledge_dir,
+        selected,
+        spec=spec,
+        clone_dir=clone_dir,
+        skills_dir=skills_dir,
+        pr_section=pr_section,
+        dependencies=dependencies,
     )
     try:
         completed = await backend.run(prompt, str(temp_dir), context=pr_context)
@@ -295,8 +311,21 @@ async def write_specs(
     repair_loop: RepairLoop = typecheck_with_repair,
     pr_section: str = "",
     file_timeout: Callable[[], float] | None = None,
+    analyse_module: AnalyseModule | None = None,
+    contract_for: ContractFor | None = None,
 ) -> list[SpecOutcome]:
     """Write one spec per selected file, up to ``quint.max_files``, then repair-loop each once (FR-4.1, FR-4.3).
+
+    Generation is in dependency order (R-3.2): a file after the files it ``depends_on``, ties by list order. The
+    finished spec of each dependency is named by absolute path in the prompt (R-3.3); it sits in ``temp_dir`` so the
+    typecheck sees it. Outcomes come back in generation order. A ``depends_on`` entry naming a file that the
+    ``max_files`` cut dropped is ignored (OD-15, provisional).
+
+    ``analyse_module`` (R-3.4) analyses a finished spec that a caller builds on; its model class goes on the outcome.
+    A dependency without a spec is left out of the caller's prompt and the caller still runs (OD-16, provisional).
+    When the dependency is defective (class other than ``checked``) and ``contract_for`` returns a path, the caller
+    gets that contract module instead of the full spec. The contract module is undecided (OD-13): no default exists,
+    so without ``contract_for`` the caller gets the full spec of the defective dependency.
 
     The backend comes only from ``backend_for("quint_spec")``. It runs with ``temp_dir`` as its working directory and
     is told the one path it may write; the clone is only named as a read-only source (NG4, O-5). A failed or timed-out
@@ -307,9 +336,13 @@ async def write_specs(
     take (default ``quint.step_timeout_minutes``), and a file that exceeds it is a failed outcome so the others still run.
     """
     selected = list(files)[: max(quint.max_files, 0)]
+    indexes = {item.path: i for i, item in enumerate(selected, start=1)}
+    dependents = {dep for item in selected for dep in item.depends_on if dep in indexes}
     backend = backend_for(SPEC_PHASE)
     outcomes: list[SpecOutcome] = []
-    for index, item in enumerate(selected, start=1):
+    done: dict[str, SpecOutcome] = {}
+    for item in dependency_order(selected):
+        index = indexes[item.path]
         limit = file_timeout() if file_timeout is not None else quint.step_timeout_minutes * 60
         if limit <= 0:
             outcomes.append(SpecOutcome(item, None, None, _ERR_SPEC_CALL_TIMED_OUT))
@@ -328,13 +361,45 @@ async def write_specs(
                     typecheck=typecheck,
                     repair_loop=repair_loop,
                     pr_section=pr_section,
+                    dependencies=_dependency_specs(item, done, contract_for),
                 ),
                 timeout=limit,
             )
         except TimeoutError:
             outcome = SpecOutcome(item, None, None, _ERR_SPEC_CALL_TIMED_OUT)
+        if outcome.ok and outcome.spec is not None and item.path in dependents and analyse_module is not None:
+            outcome = replace(outcome, model_class=await _classify(analyse_module, outcome.spec))
         outcomes.append(outcome)
+        done[item.path] = outcome
     return outcomes
+
+
+AnalyseModule = Callable[[Path], AnalysisResult]
+ContractFor = Callable[[SpecOutcome], Path | None]
+
+
+async def _classify(analyse_module: AnalyseModule, spec: Path) -> str | None:
+    """The model class of a finished dependency spec, or None when the analysis could not run (never raises)."""
+    try:
+        return (await asyncio.to_thread(analyse_module, spec)).model_class
+    except Exception:
+        logger.warning("quint: dependency analysis failed; the caller builds on the full spec")
+        return None
+
+
+def _dependency_specs(
+    item: SelectedFile, done: Mapping[str, SpecOutcome], contract_for: ContractFor | None
+) -> dict[str, Path]:
+    """Source path -> absolute spec path for each dependency of ``item`` that has a spec (R-3.3, R-3.4)."""
+    specs: dict[str, Path] = {}
+    for dep in item.depends_on:
+        outcome = done.get(dep)
+        if outcome is None or not outcome.ok or outcome.spec is None:
+            continue  # OD-16 (provisional): no spec to build on, the caller runs without it
+        defective = outcome.model_class not in (None, quint_analysis.MODEL_CHECKED)
+        contract = contract_for(outcome) if defective and contract_for is not None else None
+        specs[dep] = contract or outcome.spec
+    return specs
 
 
 # --- consolidate step (FR-5.1, FR-5.2) ---
@@ -605,6 +670,9 @@ class _QuintPass:
         self.pilot = _Pilot()
         self.backends: dict[str, Backend] = {}
         self.analysis: AnalysisResult | None = None
+        self.server: ApalacheServer | None = None
+        self.stack: ExitStack | None = None  # closes the per-pass Apalache server when the pass ends
+        self.apalache: Callable[..., AbstractContextManager[ApalacheServer]] = apalache_server
 
     def backend_for(self, phase: str) -> Backend:
         self.backends[phase] = self._backend_for(phase)
@@ -625,6 +693,20 @@ class _QuintPass:
 
     def typecheck(self, path: Path) -> TypecheckResult:
         return self.typecheck_fn(path, self.limited(), binary=self.binary)
+
+    def analyse_module(self, spec: Path) -> AnalysisResult:
+        """One module's analysis (R-3.4); runs in a worker thread, bounded by what is left of the pass budget."""
+        invariants, witnesses = self.discover(spec)
+        return self.analyse_fn(
+            spec,
+            self.limited(),
+            invariants=invariants,
+            witnesses=witnesses,
+            java_available=self.args.java_available,
+            binary=self.binary,
+            init_check=True,
+            server=self.server,
+        )
 
     def _text(self, step: str, cause: str) -> str:
         backend = self.backends.get(f"quint_{step}")
@@ -707,6 +789,7 @@ class QuintHooks:
     discover: Callable[[Path], tuple[list[str], list[str]]] = discover_names
     clock: Callable[[], float] = time.monotonic
     temp_base: Path | None = None
+    apalache: Callable[..., AbstractContextManager[ApalacheServer]] = apalache_server  # one server per pass (R-6.1)
 
 
 async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
@@ -733,6 +816,8 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
         pilot.triage_verdict, pilot.triage_reason = VERDICT_SKIP, triaged.reason
         return QuintPassResult(OUTCOME_NOT_MODELLED, True)
     pilot.triage_verdict, pilot.triage_reason = VERDICT_MODEL, triaged.reason
+    if p.stack is not None:  # started only for a modelled PR, once per pass, stopped with the pass (R-6.1)
+        p.server = p.stack.enter_context(p.apalache(p.quint, java_available=a.java_available))
 
     files = triaged.files
     model = await _spec_and_consolidate(p, files, temp_dir)
@@ -787,6 +872,7 @@ async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], te
             pr_section=a.pr_section,
             # The step timeout applies per file; the pass budget still caps each file.
             file_timeout=lambda: min(p.quint.step_timeout_minutes * 60, p.remaining()),
+            analyse_module=p.analyse_module,
         )
     finally:
         pilot.durations["spec"] = p.clock() - begin
@@ -837,6 +923,7 @@ async def _analyse(p: _QuintPass, model: Path) -> AnalysisResult:
             witnesses=witnesses,
             java_available=p.args.java_available,
             binary=p.binary,
+            server=p.server,
         ),
     )
     p.pilot.durations.update({f"analyse:{k}": v for k, v in analysis.durations.items()})
@@ -884,7 +971,11 @@ async def run_quint_pass(
         hooks.discover,
     )
     try:
-        with quint_analysis.analysis_dir(quint.keep, base=hooks.temp_base) as temp_dir:
+        with (
+            quint_analysis.analysis_dir(quint.keep, base=hooks.temp_base) as temp_dir,
+            ExitStack() as stack,
+        ):
+            state.stack, state.apalache = stack, hooks.apalache
             result = await _steps(state, temp_dir)
     except _Stop as stop:
         result = stop.result
