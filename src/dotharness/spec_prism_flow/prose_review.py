@@ -17,6 +17,7 @@ from dotharness.backends.opencode import OpencodeOptions
 from dotharness.backends.phases import PhaseResolution, format_phase, with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.git_utils import git_toplevel
+from dotharness.language import DEFAULT_LANGUAGE
 from dotharness.spec_prism_flow.config import ProseReviewConfig
 
 # Not either backend's own 1800-second full-build-cycle default: a prose review is a
@@ -75,11 +76,13 @@ def _phase_label(cfg: ProseReviewConfig) -> str:
 async def review_document(
     cfg: ProseReviewConfig,
     target_path: Path,
+    target_language: str = DEFAULT_LANGUAGE,
 ) -> None:
     """Review `target_path` in place using the asd-ste100 Strict-mode skill, via the `cfg.backend` CLI harness.
 
     No-op when `cfg.enabled` is False. Never raises: any failure is logged as a warning and swallowed. The backend
-    runs in the target's git toplevel; no retry, no cleanup."""
+    runs in the target's git toplevel; no retry, no cleanup.
+    A non-English `target_language` does not skip the review; it is best effort for those languages."""
     if not cfg.enabled:
         return
 
@@ -104,6 +107,7 @@ async def review_document(
             timeout=DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS,
             max_retries=0,
             backend_options=options,
+            target_language=target_language,
         )
         if result.timed_out:
             logger.warning(

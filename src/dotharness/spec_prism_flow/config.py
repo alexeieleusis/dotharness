@@ -6,6 +6,7 @@ from pathlib import Path
 from dotharness import backends
 from dotharness.backends.phases import resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
+from dotharness.language import DEFAULT_LANGUAGE, resolve_target_language
 from dotharness.paths import default_knowledge_dir
 
 DEFAULT_AGENT_BACKEND = "claude"
@@ -57,6 +58,7 @@ class SpecPrismFlowConfig:
     plan: PlanConfig
     harness: HarnessSection
     prose_review: ProseReviewConfig = field(default_factory=ProseReviewConfig)
+    target_language: str = DEFAULT_LANGUAGE
 
 
 def _expand_optional(raw: str | None) -> Path | None:
@@ -108,6 +110,10 @@ def _parse_prose_review(data: dict) -> ProseReviewConfig:
     )
 
 
+def _parse_target_language(data: dict) -> str:
+    return resolve_target_language(data.get("target_language"), "target_language")
+
+
 def load_config(path: Path) -> SpecPrismFlowConfig:
     """Load the config. Unknown keys and tables (e.g. legacy ``[build]``, ``[review]``, ``[vibe_heal]``) are ignored."""
     if not path.exists():
@@ -123,4 +129,5 @@ def load_config(path: Path) -> SpecPrismFlowConfig:
         plan=_parse_plan(data),
         harness=_parse_harness(data),
         prose_review=_parse_prose_review(data),
+        target_language=_parse_target_language(data),
     )

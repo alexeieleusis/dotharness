@@ -142,9 +142,9 @@ def test_factory_resolves_each_phase(tmp_path: Path, captured: list[Any]) -> Non
     for phase in ("plan", "build", "refactor"):
         factory(phase)
     assert captured == [
-        ("claude", {"timeout_minutes": 180, "phase": "plan", "model": "opus"}),
-        ("opencode", {"timeout_minutes": 180, "phase": "build", "model": None}),
-        ("pi", {"timeout_minutes": 180, "phase": "refactor", "model": None}),
+        ("claude", {"timeout_minutes": 180, "phase": "plan", "model": "opus", "target_language": "en"}),
+        ("opencode", {"timeout_minutes": 180, "phase": "build", "model": None, "target_language": "en"}),
+        ("pi", {"timeout_minutes": 180, "phase": "refactor", "model": None, "target_language": "en"}),
     ]
 
 
@@ -250,3 +250,16 @@ def _failing_launcher(result: RunResult) -> Any:
         return result
 
     return launch
+
+
+@pytest.mark.parametrize(("kwargs", "expected"), [({}, "en"), ({"target_language": "es"}, "es")])
+async def test_agent_runner_forwards_target_language(tmp_path: Path, kwargs: dict[str, Any], expected: str) -> None:
+    seen: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    async def fake_run(*args: Any, **kw: Any) -> RunResult:
+        seen.append((args, kw))
+        return _result()
+
+    await make_agent_runner("claude", tmp_path, fake_run, timeout_minutes=1, **kwargs)("do it")
+    assert seen[0][1]["target_language"] == expected
+    assert seen[0][0] == ("claude", "do it")  # the runner never edits the prompt itself (launch adds the directive)

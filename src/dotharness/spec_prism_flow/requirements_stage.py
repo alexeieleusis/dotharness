@@ -83,13 +83,14 @@ async def run_draft_requirements(cfg: SpecPrismFlowConfig) -> Path:
             prompt_text,
             cfg.plan.workspace_dir,
             stage_name=_STAGE_NAME,
+            target_language=cfg.target_language,
             output_filename=REQUIREMENTS_FILENAME,
         )
     except handoff.HandoffError as e:
         raise RequirementsError(str(e)) from e
 
     requirements_path = cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
-    await prose_review.review_document(cfg.prose_review, requirements_path)
+    await prose_review.review_document(cfg.prose_review, requirements_path, target_language=cfg.target_language)
 
     # review_document is best-effort and never raises (a failure is logged and swallowed so a
     # prose review can't block the pipeline) — but a backend that *succeeds* can still blank or

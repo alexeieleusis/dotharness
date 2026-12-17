@@ -105,6 +105,7 @@ async def _build_backend(config, host: CodeHost, repo: RepositoryRef, env: dict)
         {**config.harness.env, **credentials},
         identity_check=repo_identity_check(config, host, repo),
         model=resolution.model,
+        target_language=config.target_language,
     )
 
 

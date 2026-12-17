@@ -29,6 +29,8 @@ def _env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         "DOTHARNESS_CODE_HOST",
         "DOTHARNESS_CODE_HOST_OPTIONS",
         "DOTHARNESS_VIBE_HEAL_DISCLAIMER",
+        "DOTHARNESS_TARGET_LANGUAGE",
+        "TARGET_LANGUAGE",
         "CODE_HOST",
         "CODE_HOST_OPTIONS",
     ):
@@ -250,3 +252,41 @@ class TestHandlers:
         source = Path(cli.__file__).read_text()
         assert "NoOpenPrError" not in source
         assert "GitHubReviewClient" not in source
+
+
+class TestTargetLanguageSetting:
+    def test_default_is_en(self) -> None:
+        assert VibeHealConfig().target_language == "en"
+
+    def test_env_value(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DOTHARNESS_TARGET_LANGUAGE", "es")
+        assert VibeHealConfig().target_language == "es"
+
+    def test_value_is_normalized(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("DOTHARNESS_TARGET_LANGUAGE", " ES ")
+        assert VibeHealConfig().target_language == "es"
+
+    def test_invalid_value_falls_back_with_one_warning(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setenv("DOTHARNESS_TARGET_LANGUAGE", "fr")
+        with caplog.at_level("WARNING"):
+            config = VibeHealConfig()
+        assert config.target_language == "en"
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert warnings == [
+            "Invalid DOTHARNESS_TARGET_LANGUAGE 'fr': must be one of 'en' or 'es'; falling back to 'en'"
+        ]
+
+    def test_read_from_env_file(self, tmp_path: Path) -> None:
+        env_file = tmp_path / "custom.env"
+        env_file.write_text("DOTHARNESS_TARGET_LANGUAGE=es\n")
+        assert VibeHealConfig(env_file=str(env_file)).target_language == "es"
+
+    def test_read_from_default_dotenv(self, tmp_path: Path) -> None:
+        (tmp_path / ".env.vibeheal").write_text("DOTHARNESS_TARGET_LANGUAGE=es\n")
+        assert VibeHealConfig().target_language == "es"
+
+    def test_bare_name_is_ignored(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("TARGET_LANGUAGE", "es")
+        assert VibeHealConfig().target_language == "en"

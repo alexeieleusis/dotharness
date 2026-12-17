@@ -67,7 +67,7 @@ def test_run_generator_parses_leaf_marker(tmp_path, monkeypatch):
     cfg = _make_cfg(tmp_path)
     _write_template(cfg)
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         assert stage_name == "decompose_A-1"
         return "LEAF\nThe full mini requirements doc.\nSecond line."
 
@@ -88,7 +88,7 @@ def test_run_generator_parses_split_marker_into_child_chunks(tmp_path, monkeypat
         {"name": "logout", "file_scope_estimate": ["src/logout.py"], "requirements_slice": "logout slice"},
     ])
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         return f"SPLIT\n{children_json}"
 
     monkeypatch.setattr(generator.handoff, "run_handoff", _fake_run_handoff)
@@ -107,7 +107,7 @@ def test_run_generator_uses_forced_stage_name_when_forced_split(tmp_path, monkey
     cfg = _make_cfg(tmp_path)
     _write_template(cfg)
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         assert stage_name == "decompose_A-1_forced"
         assert "split is required regardless" in prompt_text
         return "LEAF\ndoc"

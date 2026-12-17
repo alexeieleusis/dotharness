@@ -10,6 +10,7 @@ from typing import Any
 from dotharness import backends
 from dotharness.backends.phases import PhaseResolution, resolve_phase
 from dotharness.fileio import TOMLDecodeError, load_toml
+from dotharness.language import resolve_target_language
 from dotharness.lock import working_dir_lock_key
 from dotharness.paths import default_knowledge_dir, fallback_repo_slug, repo_slug_from_name
 
@@ -186,6 +187,7 @@ class HarnessConfig:
     ci_fix: CiFixConfig = field(default_factory=CiFixConfig)
     merge: MergeConfig = field(default_factory=MergeConfig)
     vibe_types_repo: Path = field(default_factory=default_vibe_types_repo)
+    target_language: str = "en"
 
     @property
     def repo_slug(self) -> str:
@@ -483,6 +485,11 @@ def _parse_focused_review(fr: dict) -> FocusedReviewConfig:
     )
 
 
+def _parse_target_language(data: dict) -> str:
+    """Top-level ``target_language`` (``en`` or ``es``); absent is ``en``, invalid warns and falls back to ``en``."""
+    return resolve_target_language(data.get("target_language"), "target_language")
+
+
 def _parse_vibe_types_repo(data: dict) -> Path:
     """Top-level ``vibe_types_repo``; the deprecated ``[focused_review] vibe_types_repo`` is the fallback."""
     raw = data.get("vibe_types_repo", data.get("focused_review", {}).get("vibe_types_repo"))
@@ -559,4 +566,5 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         ci_fix=ci_fix,
         merge=merge,
         vibe_types_repo=_parse_vibe_types_repo(data),
+        target_language=_parse_target_language(data),
     )

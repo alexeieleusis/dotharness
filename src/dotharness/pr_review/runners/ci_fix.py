@@ -601,6 +601,7 @@ async def _new_backend(
         dict(await host.session.agent_environment(config.harness.env)),
         identity_check=repo_identity_check(config, host, repo),
         model=resolution.model,
+        target_language=config.target_language,
     )
 
 

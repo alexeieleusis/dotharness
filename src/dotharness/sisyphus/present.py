@@ -247,13 +247,14 @@ async def present_stops(
     launcher: Launcher,
     timeout_minutes: float,
     model: str | None = None,
+    target_language: str = "en",
 ) -> PresentResult:
     """One backend call for all ``records``; per-item texts that passed the guard, or a failure cause. Never raises.
 
     ``model`` is applied to the backend options with ``with_model``. A failed call prints one line on stderr that
     names the ``presentation`` phase and the backend.
     """
-    result = await _present(records, backend, launcher, timeout_minutes, model)
+    result = await _present(records, backend, launcher, timeout_minutes, model, target_language)
     if result.failure is not None:
         typer.echo(failure_line(backend, result.failure), err=True)
     return result
@@ -265,6 +266,7 @@ async def _present(
     launcher: Launcher,
     timeout_minutes: float,
     model: str | None,
+    target_language: str = "en",
 ) -> PresentResult:
     if not records:
         return PresentResult()
@@ -279,6 +281,7 @@ async def _present(
             cwd=workdir,
             timeout=timeout_minutes * 60,
             backend_options=options,
+            target_language=target_language,
         )
         cause = _exit_failure(result, backend, timeout_minutes)
         if cause is not None:

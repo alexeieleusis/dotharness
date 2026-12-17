@@ -71,7 +71,7 @@ def test_run_draft_overview_writes_output_and_reports_open_questions(tmp_path, m
     cfg = _make_cfg(tmp_path)
     init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         assert stage_name == "draft_overview"
         assert output_filename == OVERVIEW_FILENAME
         (workspace_dir / OVERVIEW_FILENAME).write_text("overview")
@@ -91,7 +91,7 @@ def test_run_draft_overview_open_questions_absent_is_not_an_error(tmp_path, monk
     cfg = _make_cfg(tmp_path)
     init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).write_text("overview")
 
     monkeypatch.setattr(overview_stage.handoff, "run_handoff", _fake_run_handoff)
@@ -109,7 +109,7 @@ def test_run_draft_overview_raises_when_output_is_stale(tmp_path, monkeypatch):
     init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
     (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("stale overview")
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).unlink()
 
     monkeypatch.setattr(overview_stage.handoff, "run_handoff", _fake_run_handoff)
@@ -149,7 +149,7 @@ def test_cli_draft_overview_writes_overview_and_prints_next_step(tmp_path, monke
     brief.write_text("brief content")
     init_workspace(tmp_path / "workspace", brief, None, None, [])
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).write_text("overview")
 
     monkeypatch.setattr(overview_stage.handoff, "run_handoff", _fake_run_handoff)
@@ -199,7 +199,7 @@ def test_cli_draft_overview_prompts_before_overwriting_existing_overview(tmp_pat
     init_workspace(tmp_path / "workspace", brief, None, None, [])
     (tmp_path / "workspace" / OVERVIEW_FILENAME).write_text("existing overview")
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).write_text("new overview")
 
     monkeypatch.setattr(overview_stage.handoff, "run_handoff", _fake_run_handoff)
@@ -218,7 +218,7 @@ def test_cli_draft_overview_yes_skips_confirmation(tmp_path, monkeypatch, runner
     init_workspace(tmp_path / "workspace", brief, None, None, [])
     (tmp_path / "workspace" / OVERVIEW_FILENAME).write_text("existing overview")
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).write_text("new overview")
 
     monkeypatch.setattr(overview_stage.handoff, "run_handoff", _fake_run_handoff)

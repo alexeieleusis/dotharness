@@ -251,6 +251,7 @@ def _make_backend(config: HarnessConfig, max_retries: int = 1, *, identity_check
         identity_check=identity_check,
         max_retries=max_retries,
         model=resolution.model,
+        target_language=config.target_language,
     )
 
 

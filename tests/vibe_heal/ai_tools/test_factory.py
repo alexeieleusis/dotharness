@@ -76,3 +76,19 @@ class TestAIToolFactory:
         assert tool1 is not tool2
         assert isinstance(tool1, BackendTool)
         assert isinstance(tool2, BackendTool)
+
+
+class TestFactoryTargetLanguage:
+    """The factory hands the configured language to the tool."""
+
+    @pytest.mark.parametrize("language", ["en", "es"])
+    def test_create_with_config_uses_its_language(self, mocker: MockerFixture, language: str) -> None:
+        config = mocker.Mock(target_language=language)
+        tool = AIToolFactory.create(BackendName.CLAUDE, config)
+        assert isinstance(tool, BackendTool)
+        assert tool.target_language == language
+
+    def test_create_without_config_defaults_to_en(self) -> None:
+        tool = AIToolFactory.create(BackendName.CLAUDE)
+        assert isinstance(tool, BackendTool)
+        assert tool.target_language == "en"

@@ -114,6 +114,7 @@ async def _run_locked(config: HarnessConfig, pr_url: str | None) -> list[int]:
         await backend_env(config, host, env),
         identity_check=repo_identity_check(config, host, repo),
         model=resolution.model,
+        target_language=config.target_language,
     )
     wdir = str(config.repo.working_dir)
 

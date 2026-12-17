@@ -10,11 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from dotharness import ai_backend, opencode_guards, subprocess_runner
+from dotharness import ai_backend, backends, opencode_guards, subprocess_runner
 from dotharness.ai_backend import launch, select_backend
 from dotharness.backends.claude import ClaudeBackend, ClaudeOptions, build_claude_command
 from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
 from dotharness.code_host.reference import identity_check
+from dotharness.language import language_directive
 from dotharness.opencode_guards import BackendCwdDivergedError, OpencodePluginError
 from dotharness.repo_guard import RepoIdentityError
 
@@ -529,3 +530,61 @@ def test_claude_accept_edits_can_read_prompt_outside_cwd(tmp_path):
     finally:
         prompt.unlink(missing_ok=True)
     assert "PINEAPPLE-7" in result.stdout
+
+
+# --- target language ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backend", backends.names())
+@pytest.mark.parametrize("code", ["en", "es"])
+async def test_launch_inline_language(bin_dir: Path, work: Path, tmp_path: Path, backend: str, code: str) -> None:
+    log = tmp_path / "argv.log"
+    recorder(bin_dir, backend, log)
+    await launch(backend, "inline-text", cwd=work, timeout=10, prompt_via_file=False, target_language=code)
+    argv = log.read_text()
+    if code == "en":
+        assert "inline-text" in argv.splitlines()
+        assert language_directive("es") not in argv
+    else:
+        assert "inline-text" in argv
+        assert language_directive("es") in argv
+
+
+@pytest.mark.parametrize("backend", backends.names())
+@pytest.mark.parametrize("code", ["en", "es"])
+async def test_launch_file_language(bin_dir: Path, work: Path, tmp_path: Path, backend: str, code: str) -> None:
+    seen = tmp_path / "seen"
+    # The prompt reference is "Read <path> and follow ..." (claude, opencode) or "@<path>" (pi).
+    make_exe(
+        bin_dir,
+        backend,
+        f"""
+        for a in "$@"; do last="$a"; done
+        case "$last" in @*) p=${{last#@}} ;; *) p=${{last#Read }}; p=${{p% and follow*}} ;; esac
+        cat "$p" > {seen}
+        """,
+    )
+    await launch(backend, "file-text", cwd=work, timeout=10, target_language=code)
+    expected = "file-text" if code == "en" else "file-text\n\n" + language_directive("es")
+    assert seen.read_text() == expected
+
+
+async def test_launch_language_on_every_retry(bin_dir: Path, work: Path, tmp_path: Path) -> None:
+    seen = tmp_path / "seen"
+    counter = tmp_path / "count"
+    _prompt_probe(bin_dir, "claude", seen, f'cat "$p" >> {tmp_path}/all\necho x >> {counter}\nexit 1')
+    await launch("claude", "p", cwd=work, timeout=10, max_retries=2, retry_on_nonzero=True, target_language="es")
+    assert len(counter.read_text().splitlines()) == 3
+    assert (tmp_path / "all").read_text() == ("p\n\n" + language_directive("es")) * 3
+
+
+async def test_launch_unsupported_language_falls_back(
+    bin_dir: Path, work: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen = tmp_path / "seen"
+    _prompt_probe(bin_dir, "claude", seen, "exit 0")
+    with caplog.at_level(logging.WARNING, logger="dotharness.language"):
+        await launch("claude", "p", cwd=work, timeout=10, target_language="fr")
+    assert seen.read_text() == "p"
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "target_language" in r.getMessage()]
+    assert len(warnings) == 1

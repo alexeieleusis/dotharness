@@ -115,7 +115,7 @@ async def test_run_draft_requirements_writes_output_using_full_prompt(tmp_path, 
 
     captured = {}
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         captured["prompt_text"] = prompt_text
         assert stage_name == "draft_requirements"
         assert output_filename == REQUIREMENTS_FILENAME
@@ -161,7 +161,7 @@ async def test_run_draft_requirements_warns_when_prose_review_blanks_the_documen
     _write_template(cfg)
     cfg.prose_review.enabled = True
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / REQUIREMENTS_FILENAME).write_text("requirements body")
 
     async def _blanking_review(review_cfg, target_path, **kwargs):
@@ -188,7 +188,7 @@ async def test_run_draft_requirements_logs_no_warning_when_review_preserves_docu
     _write_template(cfg)
     cfg.prose_review.enabled = True
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / REQUIREMENTS_FILENAME).write_text("requirements body")
 
     async def _preserving_review(review_cfg, target_path, **kwargs):
@@ -224,7 +224,7 @@ def test_cli_draft_requirements_writes_requirements_and_prints_next_step(tmp_pat
     (tmp_path / "knowledge" / "spec-prism-flow").mkdir(parents=True)
     (tmp_path / "knowledge" / "spec-prism-flow" / TEMPLATE_FILENAME).write_text(TEMPLATE_TEXT)
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / REQUIREMENTS_FILENAME).write_text("requirements")
 
     monkeypatch.setattr(requirements_stage.handoff, "run_handoff", _fake_run_handoff)
@@ -282,7 +282,7 @@ def test_cli_draft_requirements_prompts_before_overwriting_existing_requirements
     (tmp_path / "knowledge" / "spec-prism-flow" / TEMPLATE_FILENAME).write_text(TEMPLATE_TEXT)
     (tmp_path / "workspace" / REQUIREMENTS_FILENAME).write_text("existing requirements")
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / REQUIREMENTS_FILENAME).write_text("new requirements")
 
     monkeypatch.setattr(requirements_stage.handoff, "run_handoff", _fake_run_handoff)
@@ -304,7 +304,7 @@ def test_cli_draft_requirements_yes_skips_confirmation(tmp_path, monkeypatch, ru
     (tmp_path / "knowledge" / "spec-prism-flow" / TEMPLATE_FILENAME).write_text(TEMPLATE_TEXT)
     (tmp_path / "workspace" / REQUIREMENTS_FILENAME).write_text("existing requirements")
 
-    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None):
+    def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / REQUIREMENTS_FILENAME).write_text("new requirements")
 
     monkeypatch.setattr(requirements_stage.handoff, "run_handoff", _fake_run_handoff)

@@ -38,7 +38,7 @@ from dotharness.sisyphus import cli
 from dotharness.sisyphus.agent import AgentError, make_agent_runner
 from dotharness.sisyphus.cleanup import PrInfo
 from dotharness.sisyphus.cli import Services, app
-from dotharness.sisyphus.config import ConfigError, SisyphusConfig, WorkItemSource, load_config
+from dotharness.sisyphus.config import ConfigError, ProjectConfig, SisyphusConfig, WorkItemSource, load_config
 from dotharness.sisyphus.hostticket import host_ticket_path, make_ticket_fetcher
 from dotharness.sisyphus.intake import IntakeResult, OpenDecision
 from dotharness.sisyphus.lock import LockHeld, clone_lock
@@ -1849,3 +1849,39 @@ def test_invalid_host_ref_fails_cleanly(tmp_path: Path) -> None:
     result = env.invoke("intake", "ENG-1", "--config", str(env.config))
     assert result.exit_code == 1
     assert "invalid work item reference" in result.output
+
+
+# ------------------------------------------------------------ target_language wiring
+
+
+def _lang_config(language: str | None) -> SisyphusConfig:
+    from dotharness.sisyphus.config import AgentConfig
+
+    agent = AgentConfig(backend="claude")
+    if language is None:
+        return SisyphusConfig(project=ProjectConfig(), agent=agent)
+    return SisyphusConfig(project=ProjectConfig(), agent=agent, target_language=language)
+
+
+@pytest.mark.parametrize(("language", "expected"), [(None, "en"), ("en", "en"), ("es", "es")])
+def test_make_runner_and_factory_forward_target_language(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, language: str | None, expected: str
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def fake_make(backend: str, cwd: Path, **kw: Any) -> Any:
+        seen.append(kw)
+        return lambda prompt: None
+
+    monkeypatch.setattr(cli, "make_agent_runner", fake_make)
+    config = _lang_config(language)
+    cli._make_runner(config, tmp_path)
+    cli._make_runner_factory(config, tmp_path)("plan")
+    assert [kw["target_language"] for kw in seen] == [expected, expected]
+
+
+def test_make_runner_factory_without_backend_still_errors(tmp_path: Path) -> None:
+    config = SisyphusConfig(project=ProjectConfig(), target_language="es")
+    runner = cli._make_runner_factory(config, tmp_path)("plan")
+    with pytest.raises(ConfigError, match="backend is not set"):
+        asyncio.run(cast(Any, runner("x")))

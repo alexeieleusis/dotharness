@@ -305,3 +305,32 @@ async def test_empty_records_print_nothing_and_do_not_call(capsys: pytest.Captur
     assert out.failure is None
     assert fake.calls == []
     assert capsys.readouterr().err == ""
+
+
+# ---------------------------------------------------------------- target_language
+
+
+async def test_present_forwards_target_language_es() -> None:
+    fake = Fake(_ok(_good([R1, R2])))
+    await present_stops([R1, R2], backend="claude", launcher=fake, timeout_minutes=5, target_language="es")
+    assert fake.calls[0][1]["target_language"] == "es"
+
+
+async def test_present_default_target_language_is_en_and_prompt_unchanged() -> None:
+    fake = Fake(_ok(_good([R1, R2])))
+    await _run(fake)
+    args, kw = fake.calls[0]
+    assert kw["target_language"] == "en"
+    assert args[1] == build_prompt([R1, R2], skill_body())
+
+
+def test_spanish_presentation_prompt_keeps_json_keys() -> None:
+    from dotharness.language import with_language_directive
+
+    base = build_prompt([R1, R2], skill_body())
+    prompt = with_language_directive(base, "es")
+    assert prompt.startswith(base)
+    for key in (R1.item, R2.item):
+        assert json.dumps(key) in prompt
+    directive = prompt[len(base) :]
+    assert 0 < len(directive) < 600
