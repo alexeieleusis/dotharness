@@ -1063,6 +1063,7 @@ async def test_only_triage_backend_gets_the_repo_identity_check():
         patch("dotharness.pr_review.runners.quint_review.build_backend") as build,
     ):
         cycle = await qr.prepare_quint_cycle(cfg, MagicMock(), MagicMock(), load_inputs)
+        assert cycle is not None
         for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
             cycle.backend_for(phase)
     checks = {c.args[1]: c.kwargs["identity_check"] for c in build.call_args_list}
