@@ -266,7 +266,7 @@ def analyse(
     _run_invariants(quint, spec, invariants, cfg, timed, result, deadline)
     _run_witnesses(quint, spec, witnesses, cfg, timed, result, deadline, java_available)
 
-    if cfg.verify and not deadline.remaining() <= 0:
+    if cfg.verify and deadline.remaining() > 0:
         if not invariants:
             result.verify = VERIFY_SKIPPED_NO_INVARIANTS  # nothing to check: never claim a vacuous "ok"
         elif not java_available:
