@@ -110,13 +110,14 @@ def _resolve(selection: HostSelection, name: str) -> object:
     return _resolve_entry_point(selection, name)
 
 
-def create_code_host(selection: HostSelection) -> CodeHost:
-    """Build the ``CodeHost`` for ``selection``. Synchronous; runs no command and does no network I/O."""
+def _host_name(selection: HostSelection) -> str:
     configured = (selection.name or "").strip() or None  # blank (e.g. ``DOTHARNESS_CODE_HOST=``) means unset
     if configured is None and selection.options:
         raise _fail(selection, f"options are set but {selection.setting} has no host name") from None
-    name = REFERENCE_NAME if configured is None else configured
-    registration = _resolve(selection, name)
+    return REFERENCE_NAME if configured is None else configured
+
+
+def _check_registration(selection: HostSelection, registration: object) -> HostRegistration:
     if not isinstance(registration, HostRegistration):
         raise _fail(selection, "object is not a HostRegistration") from None
     version = registration.interface_version
@@ -127,6 +128,10 @@ def create_code_host(selection: HostSelection) -> CodeHost:
             selection,
             f"implementation targets interface version {version}, this dotharness provides {CODE_HOST_INTERFACE_VERSION}",
         ) from None
+    return registration
+
+
+def _build(selection: HostSelection, registration: HostRegistration) -> CodeHost:
     try:
         validated = registration.options_model(**selection.options)
     except Exception:
@@ -139,3 +144,10 @@ def create_code_host(selection: HostSelection) -> CodeHost:
         return registration.factory(validated, selection.token_cmd, selection.working_directory, disclaimer=False)
     except Exception:
         raise _fail(selection, "host cannot be created") from None
+
+
+def create_code_host(selection: HostSelection) -> CodeHost:
+    """Build the ``CodeHost`` for ``selection``. Synchronous; runs no command and does no network I/O."""
+    name = _host_name(selection)
+    registration = _check_registration(selection, _resolve(selection, name))
+    return _build(selection, registration)
