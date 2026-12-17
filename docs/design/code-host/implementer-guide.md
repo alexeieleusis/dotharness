@@ -30,6 +30,22 @@ Pointers: "Interfaces" and "Declarations", subsection "Capabilities".
 Pointers: "Declarations" (subsections "Capabilities", "Limits" and "Anchor and anchor rules") and "Reference implementation
 values", which shows what the reference implementation declares.
 
+## 2a. Work item write operations
+
+`WorkItems.update_body(repo, number, body)` and `WorkItems.post_comment(repo, number, body)` are optional operations, like
+`WorkItems.remove_label`. Each has its own key in `unsupported_operations`, its own timeout entry in
+`limits.timeouts.per_operation` and its own conformance tests (B-WI-6 and B-WI-7).
+
+1. Implement both methods. The facet must have them even when the host cannot do the work.
+2. A host that cannot do one declares its key (`"WorkItems.update_body"`, `"WorkItems.post_comment"`) in
+   `unsupported_operations` and makes the method raise `UnsupportedCapabilityError(capability="WorkItems")`. A consumer
+   checks `supports_operation` and does not probe by calling.
+3. Declare `limits.max_work_item_body_chars` (Unicode code points). `update_body` rejects a longer body with a plain
+   `CodeHostError` before any call, never truncates, and adds no disclaimer. A missing work item raises `CodeHostError`.
+4. `post_comment` appends the disclaimer itself when it is enabled (section 3b); callers never do. The comment must show in
+   `Discussion.comments` for the same number. `Discussion.post_comment` is a different operation for change requests.
+5. Declare a per-operation timeout for each (the reference host uses 10 seconds). A timeout is a write timeout.
+
 ## 3. Mapping errors
 
 1. Map every host failure onto the design page's error types, including the three error distinctions and the
@@ -179,9 +195,10 @@ Pointers: "Conformance suite and in-memory fake", subsections "Module, packaging
 
 ## 7. Stating the targeted interface version
 
-1. State the interface version the host targets in its registration value. It is 4 for this dotharness release (the value of
-   `CODE_HOST_INTERFACE_VERSION`). A host registered for version 2 does not provide `comments_script()`, and a host registered
-   for version 3 does not provide `Repository.origin_matches`. Both fail the exact-match version check.
+1. State the interface version the host targets in its registration value. It is 5 for this dotharness release (the value of
+   `CODE_HOST_INTERFACE_VERSION`). A host registered for version 2 does not provide `comments_script()`, a host registered
+   for version 3 does not provide `Repository.origin_matches`, and a host registered for version 4 does not provide
+   `WorkItems.update_body` and `WorkItems.post_comment`. All fail the exact-match version check.
 2. When dotharness changes the version, re-run the suite and update the statement.
 
 Pointer: "Factory and selection", subsection "Version and stability contract".

@@ -208,3 +208,39 @@ def test_token_absent_from_ticket_file(tmp_path: Path) -> None:
     host.add_comment(ref, 147, author="a", body="hello")
     path = write_host_ticket(cfg(str(tmp_path)), "#147", fetch(host))
     assert TOKEN not in path.read_text()
+
+
+def test_render_ticket_exact_bytes_regression() -> None:
+    """FR-2: the rendering moved to ``code_host.ticket`` unchanged; these bytes must never change."""
+    from datetime import UTC, datetime
+
+    from dotharness.code_host import Comment, RepositoryRef, User, WorkItem, WorkItemState
+    from dotharness.code_host import ticket as moved
+
+    when = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    item = WorkItem(
+        repository=RepositoryRef("o/r"),
+        number=7,
+        title="A title\nwith a break",
+        body="Body line\n\n",
+        state=WorkItemState.OPEN,
+        labels=("bug", "x"),
+        assignees=(User("me"),),
+        created_at=when,
+    )
+    comments = [
+        Comment("1", User("alice"), "first\n", when, None),
+        Comment("2", User("robot", is_bot=True), "second", when, None),
+        Comment("3", None, "third", when, None, is_hidden=True),
+    ]
+    expected = (
+        "---\nnumber: 7\ntitle: A title with a break\nstate: open\nlabels: bug, x\nassignees: me\n---\n\n"
+        "Body line\n\n## Comments\n\n"
+        "### alice 2026-01-02T03:04:05+00:00\n\nfirst\n\n"
+        "### robot 2026-01-02T03:04:05+00:00 [bot]\n\nsecond\n\n"
+        "### (unknown) 2026-01-02T03:04:05+00:00 [hidden]\n\nthird\n"
+    )
+    assert render_ticket(item, comments).encode() == expected.encode()
+    assert render_ticket is moved.render_ticket
+    assert HostTicketError is moved.HostTicketError
+    assert HostRepository is moved.HostRepository

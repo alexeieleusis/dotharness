@@ -241,6 +241,24 @@ class WorkItems(Protocol):
 
     async def remove_label(self, repo: RepositoryRef, number: int, label: str) -> None: ...
 
+    async def update_body(self, repo: RepositoryRef, number: int, body: str) -> None:
+        """Replace the description of work item `number` with `body`. Optional operation (`WorkItems.update_body`).
+
+        A host that does not implement it declares it in `unsupported_operations`; the call then raises
+        UnsupportedCapabilityError. A `body` longer than `limits.max_work_item_body_chars` (Unicode code points, Python
+        `len`) raises a plain CodeHostError and changes nothing; the body is never truncated. The host appends no
+        disclaimer. A missing work item raises CodeHostError.
+        """
+        ...
+
+    async def post_comment(self, repo: RepositoryRef, number: int, body: str) -> Comment:
+        """Post a comment on work item `number` (`WorkItems.post_comment`, separate from `Discussion.post_comment`).
+
+        The comment appears in `Discussion.comments` for that number. The host appends the disclaimer when it is
+        enabled; the caller must not. A host that does not implement it declares it in `unsupported_operations`.
+        """
+        ...
+
     async def closing_change_requests(self, repo: RepositoryRef, number: int) -> Sequence[ChangeRequest]:
         """Change requests the host records as closing the work item."""
         ...
