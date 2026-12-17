@@ -333,7 +333,7 @@ The quint review runs once per PR and is not re-run when new commits are pushed.
 | `paths` | list of strings | `[]` (empty) | Globs that select eligible PRs. A PR is eligible when a changed file matches one of them. An empty list makes every PR eligible. When no changed file matches, the pass makes no backend call and posts no comment. |
 | `max_files` | integer | `50` | Most changed files the spec step writes a model for. |
 | `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
-| `max_samples` | integer | `50` | Samples per invariant for `quint run`. |
+| `max_samples` | integer | `3000` | Samples per invariant for `quint run`. |
 | `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. |
 | `verify_max_steps` | integer | `15` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
@@ -366,7 +366,7 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 # paths = ["src/**/*.py"]
 # max_files = 50
 # quint_path = "/usr/local/bin/quint"
-# max_samples = 50
+# max_samples = 3000
 # verify = true
 # verify_max_steps = 15
 # keep = false
@@ -542,7 +542,7 @@ enabled = false
 # enabled = false
 # paths = []
 # max_files = 50
-# max_samples = 50
+# max_samples = 3000
 # verify = true
 # verify_max_steps = 15
 # keep = false
