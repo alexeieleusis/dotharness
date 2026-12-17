@@ -835,7 +835,10 @@ async def prepare_quint_cycle(
     identity_check = repo_identity_check(config, host, repo)
 
     def backend_for(phase: str) -> Backend:
-        return build_backend(config, phase, {**config.harness.env, **credentials}, identity_check=identity_check)
+        # Only triage runs inside the repository clone. The spec, consolidate, repair and report phases run in a
+        # scratch temp dir that is not a git repo, so the identity check would always fail there.
+        check = identity_check if phase == TRIAGE_PHASE else None
+        return build_backend(config, phase, {**config.harness.env, **credentials}, identity_check=check)
 
     return QuintCycle(availability, backend_for, variables)
 

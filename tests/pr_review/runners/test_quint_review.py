@@ -1046,3 +1046,29 @@ async def test_spec_timeout_is_per_file_so_other_files_still_run(tmp_path):
     q = QuintConfig(step_timeout_minutes=0.01)
     out = await h.go([sel("a.py"), sel("b.py")], quint=q)
     assert [o.ok for o in out] == [False, True]
+
+
+async def test_only_triage_backend_gets_the_repo_identity_check():
+    """Spec, consolidate and report run in a scratch temp dir that is not a git repo, so only triage may carry the
+    repo-identity check (it would raise RepoIdentityError for the others)."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    cfg = MagicMock()
+    cfg.quint.enabled = True
+    availability = MagicMock(active=True)
+    load_inputs = AsyncMock(return_value=({}, {}))
+    with (
+        patch("dotharness.pr_review.runners.quint_review.check_quint_availability", return_value=availability),
+        patch("dotharness.pr_review.runners.quint_review.repo_identity_check", return_value="CHECK"),
+        patch("dotharness.pr_review.runners.quint_review.build_backend") as build,
+    ):
+        cycle = await qr.prepare_quint_cycle(cfg, MagicMock(), MagicMock(), load_inputs)
+        for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
+            cycle.backend_for(phase)
+    checks = {c.args[1]: c.kwargs["identity_check"] for c in build.call_args_list}
+    assert checks == {
+        "quint_triage": "CHECK",
+        "quint_spec": None,
+        "quint_consolidate": None,
+        "quint_report": None,
+    }
