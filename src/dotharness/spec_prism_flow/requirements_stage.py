@@ -40,8 +40,9 @@ def build_requirements_prompt(
     overview_text: str,
     open_questions_text: str | None,
     conventions_text: str | None,
+    overview_heading: str = "Approved overview",
 ) -> str:
-    sections = [template_text, "\n\n## Approved overview\n\n" + overview_text]
+    sections = [template_text, f"\n\n## {overview_heading}\n\n" + overview_text]
     if open_questions_text:
         sections.append("\n\n## Open questions\n\n" + open_questions_text)
     if conventions_text:

@@ -313,3 +313,11 @@ def test_cli_draft_requirements_yes_skips_confirmation(tmp_path, monkeypatch, ru
 
     assert result.exit_code == 0, result.output
     assert (tmp_path / "workspace" / REQUIREMENTS_FILENAME).read_text() == "new requirements"
+
+
+def test_build_requirements_prompt_overview_heading_parameter():
+    default = requirements_stage.build_requirements_prompt("T", "O", None, None)
+    custom = requirements_stage.build_requirements_prompt("T", "O", None, None, overview_heading="Work item")
+
+    assert default == "T\n\n## Approved overview\n\nO"
+    assert custom == "T\n\n## Work item\n\nO"
