@@ -577,7 +577,7 @@ def analyse_modules(
         )
     if not records:
         return AnalysisResult(typecheck=TypecheckResult(True))
-    combined = replace(records[-1].result, modules=records)
+    combined: AnalysisResult = replace(records[-1].result, modules=records)
     combined.timed_out = any(r.result.timed_out for r in records)
     return combined
 
