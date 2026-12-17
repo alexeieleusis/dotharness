@@ -33,21 +33,15 @@ from dotharness.pr_review.runners.common import (
     failure_summary,
     get_change_request,
     get_changed_files,
-    get_conventions_review_flagged_locations,
     get_pr_base_branch,
     get_pr_description,
     get_pr_head_sha,
-    get_traceability_review_flagged_locations,
     get_vibe_heal_context,
     git_detach_and_record,
     git_fetch_and_checkout,
     git_restore,
-    has_conventions_review_comment,
-    has_design_review_comment,
     has_inline_review_comments,
-    has_regret_review_comment,
     has_review_summary_comment,
-    has_traceability_review_comment,
     host_current_user,
     open_host,
     post_no_linked_ticket_comment,
@@ -58,6 +52,14 @@ from dotharness.pr_review.runners.common import (
     resolve_linked_tickets,
     run_pr_level_pass,
     skipped_prs_message,
+)
+from dotharness.pr_review.runners.common.pass_state import (
+    CONVENTIONS_PASS,
+    DESIGN_PASS,
+    REGRET_PASS,
+    TRACEABILITY_PASS,
+    get_pass_flagged_locations,
+    has_pass_comment,
 )
 from dotharness.pr_review.runners.phase_backend import start_phase
 from dotharness.pr_review.runners.regret_review import (
@@ -237,13 +239,15 @@ async def _passes_done(
     """Whether the files/summary pass is done, and which PR-level passes already posted their marker."""
     pr_number = pr.number
     files_summary_done = await _should_skip_pr(pr, host, repo, current_user)
-    design_done = await has_design_review_comment(host, repo, pr_number, current_user)
-    traceability_done = await has_traceability_review_comment(host, repo, pr_number, current_user)
+    design_done = await has_pass_comment(host, repo, DESIGN_PASS, pr_number, current_user)
+    traceability_done = await has_pass_comment(host, repo, TRACEABILITY_PASS, pr_number, current_user)
     # The regret pass is the only config-gated PR-level pass here (off by default);
     # when disabled, regret_done is True so the gate and the call in _process_pr are
     # both unchanged, and no extra marker check runs.
     regret_done = (
-        await has_regret_review_comment(host, repo, pr_number, current_user) if config.regret_review.enabled else True
+        await has_pass_comment(host, repo, REGRET_PASS, pr_number, current_user)
+        if config.regret_review.enabled
+        else True
     )
     # The convention pass is config-gated like regret (on by default). Disabled: True, no marker check.
     # Otherwise the marker comment is the only idempotency signal; when it is absent, a cheap
@@ -261,7 +265,7 @@ async def _conventions_done(
     pr: ChangeRequest, config: HarnessConfig, host: CodeHost, repo: RepositoryRef, current_user: str
 ) -> bool:
     pr_number = pr.number
-    if await has_conventions_review_comment(host, repo, pr_number, current_user):
+    if await has_pass_comment(host, repo, CONVENTIONS_PASS, pr_number, current_user):
         return True
     try:
         base_branch = await get_pr_base_branch(host, repo, pr_number)
@@ -526,7 +530,7 @@ async def _run_design_review(
     design_done: bool,
     ctx: dict,
 ) -> bool:
-    """No persisted state exists for this runner, so has_design_review_comment (checked
+    """No persisted state exists for this runner, so has_pass_comment with DESIGN_PASS (checked
     once by the caller and passed in as design_done) is the *only* idempotency signal
     (unlike self_review.py, which treats the equivalent check as defense-in-depth on top
     of its own persisted design_reviewed_prs state). If a marked comment from a previous
@@ -538,7 +542,7 @@ async def _run_design_review(
 
     design_done only tells us the pass never fully completed; it can't tell a from-scratch
     retry apart from a retry after a crash that already posted some inline findings. That's
-    why get_design_review_flagged_locations is fetched below on every invocation (not
+    why get_pass_flagged_locations (DESIGN_PASS) is fetched below on every invocation (not
     gated by design_done) and fed into the prompt — see design-review-requirements.md
     §7.1 for the partial-failure duplicate-inline-comment gap this closes.
 
@@ -588,7 +592,7 @@ async def _run_design_review(
             is_done=design_done,
             pre_pass=test_layer_pre_pass if test_layer_enabled else None,
             build_prompt=build_prompt,
-            has_comment_fn=lambda: has_design_review_comment(ctx["host"], ctx["repo"], pr_number, current_user),
+            has_comment_fn=lambda: has_pass_comment(ctx["host"], ctx["repo"], DESIGN_PASS, pr_number, current_user),
             label="design review",
         )
     )
@@ -607,7 +611,7 @@ async def _run_traceability_review(
     ctx: dict,
 ) -> bool:
     """Mirrors _run_design_review exactly (requirement-traceability-requirements.md §7.5):
-    no persisted state exists in this runner, so has_traceability_review_comment (checked
+    no persisted state exists in this runner, so has_pass_comment with TRACEABILITY_PASS (checked
     once by the caller and passed in as traceability_done) is the only idempotency signal.
 
     One difference from the design pass: when resolve_linked_tickets finds no ticket via
@@ -642,8 +646,8 @@ async def _run_traceability_review(
             await ctx["host"].discussion.prompt_variables(),
         )
         diff_sections = await _build_diff_sections(ctx, wdir, env)
-        prior_flagged_locations = await get_traceability_review_flagged_locations(
-            ctx["host"], ctx["repo"], pr_number, current_user
+        prior_flagged_locations = await get_pass_flagged_locations(
+            ctx["host"], ctx["repo"], TRACEABILITY_PASS, pr_number, current_user
         )
         change_request = _change_request(ctx, pr_number)
         early_comment_context = await build_early_comment_context(
@@ -671,7 +675,9 @@ async def _run_traceability_review(
             wdir,
             is_done=traceability_done,
             build_prompt=build_prompt,
-            has_comment_fn=lambda: has_traceability_review_comment(ctx["host"], ctx["repo"], pr_number, current_user),
+            has_comment_fn=lambda: has_pass_comment(
+                ctx["host"], ctx["repo"], TRACEABILITY_PASS, pr_number, current_user
+            ),
             label="traceability review",
             short_circuit=short_circuit,
         )
@@ -690,7 +696,7 @@ async def _run_regret_review(
     regret_done: bool,
     ctx: dict,
 ) -> bool:
-    """No persisted state exists for this runner, so has_regret_review_comment (checked
+    """No persisted state exists for this runner, so has_pass_comment with REGRET_PASS (checked
     once by the caller and passed in as regret_done) is the *only* idempotency signal
     (unlike self_review.py, which treats the equivalent check as defense-in-depth on top
     of its own persisted regret_reviewed_prs state). If a marked comment from a previous
@@ -705,8 +711,8 @@ async def _run_regret_review(
     backend object is therefore wrapped in regret_review.RecordingBackend, since
     common.run_pr_level_pass — whose orchestration (noop check → build prompt → run
     backend → re-verify) is reused unchanged — keeps no copy of the reply. The
-    re-verification after a post uses the plain-bool has_regret_review_comment rather
-    than self_review.py's tri-state check_regret_review_comment_status: with no
+    re-verification after a post uses the plain-bool has_pass_comment (REGRET_PASS) rather
+    than the tri-state check_pass_comment_status that self_review.py uses: with no
     persisted state there is nothing to protect from an inconclusive check.
 
     The candidate-finding pipeline (find_introducing_prs → find_regret_candidates) runs as
@@ -771,7 +777,7 @@ async def _run_regret_review(
         if not await post_regret_comment(ctx["host"], ctx["repo"], pr_number, build_regret_comment_body(findings)):
             logger.error("PR #%d: failed to post the regret comment — will retry next run", pr_number)
             return False
-        return await has_regret_review_comment(ctx["host"], ctx["repo"], pr_number, current_user)
+        return await has_pass_comment(ctx["host"], ctx["repo"], REGRET_PASS, pr_number, current_user)
 
     return bool(
         await run_pr_level_pass(
@@ -830,8 +836,8 @@ async def _run_conventions_review(
             (knowledge_dir / "review-conventions.md").read_text(encoding="utf-8"), variables
         )
         diff_sections = await _build_diff_sections(ctx, wdir, env)
-        prior_flagged_locations = await get_conventions_review_flagged_locations(
-            ctx["host"], ctx["repo"], pr_number, current_user
+        prior_flagged_locations = await get_pass_flagged_locations(
+            ctx["host"], ctx["repo"], CONVENTIONS_PASS, pr_number, current_user
         )
         return build_conventions_review_prompt(
             conventions_instructions,
@@ -853,7 +859,9 @@ async def _run_conventions_review(
             wdir,
             is_done=conventions_done,
             build_prompt=build_prompt,
-            has_comment_fn=lambda: has_conventions_review_comment(ctx["host"], ctx["repo"], pr_number, current_user),
+            has_comment_fn=lambda: has_pass_comment(
+                ctx["host"], ctx["repo"], CONVENTIONS_PASS, pr_number, current_user
+            ),
             label="conventions review",
             short_circuit=short_circuit,
         )
