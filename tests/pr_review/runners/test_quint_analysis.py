@@ -8,6 +8,7 @@ import pytest
 
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis as qa
+from dotharness.pr_review.runners import quint_prompts as qp
 
 FIX = Path(__file__).parent / "fixtures" / "quint"
 VIOLATION = (FIX / "run_violation.txt").read_text()
@@ -401,3 +402,123 @@ def test_no_log_line_contains_argv(tmp_path, caplog):
         msg = rec.getMessage()
         assert str(tmp_path) not in msg and "--seed" not in msg and RUN_OK not in msg
     assert len(res.checks) >= 3
+
+
+# --- model class and escalation state (phase 02) ---
+# OD-4: the deadlock / init-violation / refusal outputs below are made-up placeholders, not recorded quint output.
+
+DEADLOCK_OUT = "error: Deadlock reached after 3 steps"
+INIT_OUT = "error: initial state is not valid"
+REFUSAL_OUT = "error: unsupported construct in Apalache"
+
+
+def _analyse(tmp_path, script, *, witnesses=(), invariants=(), cfg=None, **kw):
+    def run_script(argv):
+        return (0, "") if "typecheck" in argv else script(argv)
+
+    return qa.analyse(
+        tmp_path / "s.qnt",
+        cfg or QuintConfig(),
+        witnesses=witnesses,
+        invariants=invariants,
+        run=make_run(run_script),
+        **kw,
+    )
+
+
+def _prompt_lines(res):
+    return qp._describe_witnesses(res), qp.describe_analysis([], [], res, Path("m.qnt"))
+
+
+def test_class_checked(tmp_path):
+    res = _analyse(tmp_path, lambda a: (0, RUN_OK), invariants=["inv"])
+    assert res.model_class == qa.MODEL_CHECKED and res.model_defects == []
+
+
+def test_class_init_violation(tmp_path):
+    res = _analyse(tmp_path, lambda a: (1, INIT_OUT), invariants=["inv"])
+    assert res.model_class == qa.MODEL_INIT_VIOLATION
+
+
+def test_class_deadlock(tmp_path):
+    res = _analyse(tmp_path, lambda a: (1, DEADLOCK_OUT), invariants=["inv"])
+    assert res.model_class == qa.MODEL_DEADLOCK
+
+
+def test_class_dead_observation(tmp_path):
+    def script(argv):
+        return (1, NOT_OBSERVED) if "--observation=dead" in argv else (0, VERIFY_OK)
+
+    res = _analyse(tmp_path, script, witnesses=["dead"])
+    assert res.model_class == qa.MODEL_DEAD_OBSERVATION
+    assert res.witnesses[0].escalation == qa.ESCALATION_NOT_REACHED
+
+
+def test_class_solver_refusal(tmp_path):
+    res = _analyse(tmp_path, lambda a: (1, REFUSAL_OUT) if "verify" in a else (0, RUN_OK), invariants=["inv"])
+    assert res.verify == qa.VERIFY_ERROR
+    assert res.model_class == qa.MODEL_SOLVER_REFUSAL
+
+
+def test_one_class_when_several_defects_apply(tmp_path):
+    def script(argv):
+        if "--observation=dead" in argv:
+            return 1, NOT_OBSERVED
+        if "verify" in argv and "--invariant=not(dead)" in argv:
+            return 0, VERIFY_OK
+        return (1, REFUSAL_OUT) if "verify" in argv else (0, RUN_OK)
+
+    res = _analyse(tmp_path, script, witnesses=["dead"], invariants=["inv"])
+    assert set(res.model_defects) == {qa.MODEL_DEAD_OBSERVATION, qa.MODEL_SOLVER_REFUSAL}
+    assert res.model_class == qa.pick_model_class(res.model_defects) == qa.MODEL_SOLVER_REFUSAL
+    assert qa.pick_model_class([]) == qa.MODEL_CHECKED
+
+
+def test_failed_simulation_not_observed_is_not_a_defect_without_clean_escalation(tmp_path):
+    res = _analyse(tmp_path, lambda a: (1, NOT_OBSERVED), witnesses=["w"], cfg=QuintConfig(verify=False))
+    assert res.model_class == qa.MODEL_CHECKED
+
+
+@pytest.mark.parametrize("cause", ["refused", "timed_out", "java_missing", "verify_off"])
+def test_unknown_state_for_each_cause(tmp_path, cause):
+    def script(argv):
+        if "--observation=w" in argv:
+            return 1, NOT_OBSERVED
+        if cause == "refused":
+            return 1, REFUSAL_OUT
+        if cause == "timed_out":
+            raise subprocess.TimeoutExpired(argv, 1)
+        return 0, ""
+
+    cfg = QuintConfig(verify=cause != "verify_off")
+    res = _analyse(tmp_path, script, witnesses=["w"], cfg=cfg, java_available=cause != "java_missing")
+    (w,) = res.witnesses
+    assert w.escalation == qa.ESCALATION_UNKNOWN and not w.reached
+    assert qa.MODEL_DEAD_OBSERVATION not in res.model_defects
+    lines, text = _prompt_lines(res)
+    assert lines == [f"- w: {qp.WITNESS_UNKNOWN_WORDING}"]
+    assert "NOT reached" not in text
+
+
+def test_reached_and_not_reached_wording_unchanged(tmp_path):
+    res = _analyse(
+        tmp_path,
+        lambda a: (0, OBSERVED) if "--observation=hit" in a else (1, NOT_OBSERVED),
+        witnesses=["hit", "miss"],
+        cfg=QuintConfig(verify=True),
+    )
+    # miss: simulation not observed, escalation errored (exit 1, no violation marker) -> unknown, never NOT reached
+    assert [w.escalation for w in res.witnesses] == [qa.ESCALATION_REACHED, qa.ESCALATION_UNKNOWN]
+    clean = qa.WitnessOutcome("c", False, escalation=qa.ESCALATION_NOT_REACHED)
+    assert qp._witness_state(clean) == "NOT reached"
+    assert qp._witness_state(qa.WitnessOutcome("r", True)) == "reached"
+    assert qp._witness_state(qa.WitnessOutcome("e", False, error=True)) == "could not be checked"
+
+
+def test_model_class_in_report_text(tmp_path):
+    res = _analyse(tmp_path, lambda a: (1, DEADLOCK_OUT), invariants=["inv"])
+    _, text = _prompt_lines(res)
+    assert "Model class: deadlock" in text and "limit of the model" in text
+    res = _analyse(tmp_path, lambda a: (1, INIT_OUT), invariants=["inv"])
+    _, text = _prompt_lines(res)
+    assert "Model class: init-violation" in text and "limit of the model" not in text

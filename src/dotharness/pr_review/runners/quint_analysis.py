@@ -69,6 +69,33 @@ CheckStatus = Literal["done", "refused", "error", "did_not_finish"]
 # supplies recorded output.
 REFUSAL_MARKERS = ("unsupported", "not supported", "unimplemented", "not implemented")
 
+# Model classes (R-1.6). The first is the clean one; the rest are model defects.
+MODEL_CHECKED = "checked"
+MODEL_INIT_VIOLATION = "init-violation"
+MODEL_DEADLOCK = "deadlock"
+MODEL_DEAD_OBSERVATION = "dead-observation"
+MODEL_SOLVER_REFUSAL = "solver-refusal"
+ModelClass = Literal["checked", "init-violation", "deadlock", "dead-observation", "solver-refusal"]
+
+# OD-6 (OPEN): precedence when several defects apply, most important first. Provisional; this tuple is the only place.
+MODEL_DEFECT_PRECEDENCE: tuple[ModelClass, ...] = (
+    MODEL_INIT_VIOLATION,
+    MODEL_SOLVER_REFUSAL,
+    MODEL_DEADLOCK,
+    MODEL_DEAD_OBSERVATION,
+)
+
+# OD-4 (OPEN): output that identifies an initial-state failure and a deadlock. PLACEHOLDERS, matched case-insensitively
+# on a nonzero exit; replace once recorded quint 0.35.0 output exists.
+INIT_VIOLATION_MARKERS = ("initial state is not valid", "initialization failed")
+DEADLOCK_MARKERS = ("deadlock",)
+
+# Escalation states of an observation (R-1.7).
+ESCALATION_REACHED = "reached"
+ESCALATION_NOT_REACHED = "not reached"
+ESCALATION_UNKNOWN = "unknown"
+EscalationState = Literal["reached", "not reached", "unknown"]
+
 
 def build_typecheck_argv(quint: str, spec: Path) -> list[str]:
     return [quint, "typecheck", str(spec)]
@@ -132,6 +159,23 @@ def witness_not_reached(returncode: int, output: str) -> bool:
     return returncode != 0 and NOT_OBSERVED_MARKER in output
 
 
+def is_init_violation(returncode: int, output: str) -> bool:
+    """Whether a check's output reports a failed initial state (OD-4: placeholder markers)."""
+    lowered = output.lower()
+    return returncode != 0 and any(marker in lowered for marker in INIT_VIOLATION_MARKERS)
+
+
+def is_deadlock(returncode: int, output: str) -> bool:
+    """Whether a check's output reports that no action is enabled (OD-4: placeholder markers)."""
+    lowered = output.lower()
+    return returncode != 0 and any(marker in lowered for marker in DEADLOCK_MARKERS)
+
+
+def pick_model_class(defects: Sequence[ModelClass]) -> ModelClass:
+    """The one class for a module: the first of MODEL_DEFECT_PRECEDENCE present in ``defects``, else checked."""
+    return next((d for d in MODEL_DEFECT_PRECEDENCE if d in defects), MODEL_CHECKED)
+
+
 # --- results ---
 
 
@@ -155,6 +199,14 @@ class WitnessOutcome:
     observation: str
     reached: bool  # not reached is flagged by reached == False
     error: bool = False
+    # Exactly one state (R-1.7); derived from reached/error when not given. unknown must never read "not reached".
+    escalation: EscalationState | None = None
+
+    def __post_init__(self) -> None:
+        if self.escalation is None:
+            self.escalation = (
+                ESCALATION_REACHED if self.reached else ESCALATION_UNKNOWN if self.error else ESCALATION_NOT_REACHED
+            )
 
 
 @dataclass
@@ -178,6 +230,8 @@ class AnalysisResult:
     timed_out: bool = False
     durations: dict[str, float] = field(default_factory=dict)
     checks: list[CheckRecord] = field(default_factory=list)
+    model_class: ModelClass = MODEL_CHECKED  # one per module (R-1.6); stays checked when typecheck fails
+    model_defects: list[ModelClass] = field(default_factory=list)  # every defect seen, before precedence
 
     @property
     def verify_completed(self) -> bool:
@@ -289,19 +343,22 @@ def analyse(
     cwd = spec.parent
     durations: dict[str, float] = {}
     checks: list[CheckRecord] = []
+    defects: list[ModelClass] = []
 
     def timed(name: str, argv: list[str], cap: float | None = None, seed: int | None = None) -> _Run:
         start = clock()
         res = _run(argv, deadline, cwd, run, cap=cap)
         duration = clock() - start
         durations[name] = duration
-        checks.append(CheckRecord(name, list(argv), seed, duration, classify_ending(res)))
+        status = classify_ending(res)
+        checks.append(CheckRecord(name, list(argv), seed, duration, status))
+        _note_defects(name, res, status, defects)
         logger.info("quint: %s: %.1fs", name, duration)  # no argv, env or output in logs (NF-4)
         return res
 
     tc = timed("typecheck", build_typecheck_argv(quint, spec))
     tc_result = _typecheck_result(tc)
-    result = AnalysisResult(typecheck=tc_result, durations=durations, checks=checks)
+    result = AnalysisResult(typecheck=tc_result, durations=durations, checks=checks, model_defects=defects)
     if not tc_result.passed:
         result.timed_out = tc.timed_out
         return result
@@ -320,7 +377,21 @@ def analyse(
             result.verify = _verify(quint, spec, invariants, cfg, timed, result)
     if deadline.remaining() <= 0:
         result.timed_out = True
+    result.model_class = pick_model_class(defects)
     return result
+
+
+def _note_defects(name: str, res: _Run, status: CheckStatus, defects: list[ModelClass]) -> None:
+    """Record the model defect a finished check shows, if any (each class once)."""
+    found: list[ModelClass] = []
+    if not res.timed_out:
+        if is_init_violation(res.returncode, res.output):
+            found.append(MODEL_INIT_VIOLATION)
+        if is_deadlock(res.returncode, res.output):
+            found.append(MODEL_DEADLOCK)
+    if status == STATUS_REFUSED and (name == "verify" or name.startswith("reach:")):
+        found.append(MODEL_SOLVER_REFUSAL)
+    defects += [d for d in found if d not in defects]
 
 
 def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult, deadline) -> None:
@@ -377,6 +448,7 @@ def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, d
             cfg.seed,
         )
         reached = witness_reached(res.returncode, res.output)
+        escalation: EscalationState = ESCALATION_REACHED if reached else ESCALATION_UNKNOWN
         if not reached and not res.timed_out and java_available and cfg.verify and deadline.remaining() > 0:
             # Simulation may have under-sampled: the model checker settles whether the observation is reachable.
             chk = timed(
@@ -385,11 +457,22 @@ def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, d
                 cfg.verify_timeout_seconds,
             )
             reached = parse_violation(chk.returncode, chk.output)
+            if reached:
+                escalation = ESCALATION_REACHED
+            elif chk.returncode == 0 and not chk.timed_out:
+                escalation = ESCALATION_NOT_REACHED  # clean escalation: the observation is dead
+                if (
+                    witness_not_reached(res.returncode, res.output)
+                    and MODEL_DEAD_OBSERVATION not in result.model_defects
+                ):
+                    result.model_defects.append(MODEL_DEAD_OBSERVATION)
+            # else: refused, timed out or errored -> stays unknown
         result.witnesses.append(
             WitnessOutcome(
                 obs,
                 reached,
                 error=not reached and (res.timed_out or not witness_not_reached(res.returncode, res.output)),
+                escalation=escalation,
             )
         )
 

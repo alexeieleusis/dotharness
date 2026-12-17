@@ -141,10 +141,30 @@ def _describe_invariants(result: AnalysisResult) -> list[str]:
     return lines or ["- (none checked)"]
 
 
+# OD-8 (OPEN): provisional wording for an unreached observation that the exhaustive check did not settle.
+WITNESS_UNKNOWN_WORDING = "unknown (not seen in simulation; the exhaustive check could not settle it)"
+
+# OD-4/OD-7 (OPEN): provisional report wording per model class. Init-violation is not a limit of the model.
+MODEL_CLASS_WORDING = {
+    quint_analysis.MODEL_INIT_VIOLATION: "the model's initial state is not valid; the results below say nothing about the code",
+    quint_analysis.MODEL_DEADLOCK: "limit of the model: it reaches a state where no action is enabled",
+    quint_analysis.MODEL_DEAD_OBSERVATION: "limit of the model: a scenario can never happen in it",
+    quint_analysis.MODEL_SOLVER_REFUSAL: "limit of the model: the exhaustive checker refuses a construct in it",
+}
+
+
 def _witness_state(wit: quint_analysis.WitnessOutcome) -> str:
     if wit.error:
         return "could not be checked"
+    if wit.escalation == quint_analysis.ESCALATION_UNKNOWN:
+        return WITNESS_UNKNOWN_WORDING  # never "NOT reached": an unsettled scenario is not a finding
     return "reached" if wit.reached else "NOT reached"
+
+
+def _describe_model_class(result: AnalysisResult) -> list[str]:
+    classes = [result.model_class, *(d for d in result.model_defects if d != result.model_class)]
+    lines = [f"- {MODEL_CLASS_WORDING[c]} ({c})" for c in classes if c in MODEL_CLASS_WORDING]
+    return lines or ["- checked: no model defect found"]
 
 
 def _describe_witnesses(result: AnalysisResult) -> list[str]:
@@ -162,6 +182,7 @@ def describe_analysis(
     out += [f"- {_one_line(a)}" for a in assumptions] or ["- (none recorded)"]
     out += ["", "Invariants (checked by random simulation):"]
     out += _describe_invariants(result)
+    out += ["", f"Model class: {result.model_class}", *_describe_model_class(result)]
     out += ["", "Witnesses (is the scenario reachable?):"]
     out += _describe_witnesses(result)
     verify = result.verify or "not run"
