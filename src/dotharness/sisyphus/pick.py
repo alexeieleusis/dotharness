@@ -360,6 +360,31 @@ query($state: String!, $assignee: NullableUserFilter!) {
 """
 
 
+def _linear_candidates(data: object) -> list[Candidate]:
+    """Candidates from a decoded Linear response, in Linear priority order (pure; raises :class:`PickError`)."""
+    if not isinstance(data, dict):
+        raise PickError(f"Linear returned an unexpected response: {data!r}")
+    if data.get("errors"):
+        raise PickError(f"Linear returned errors: {data['errors']}")
+    try:
+        nodes = data["data"]["issues"]["nodes"]
+    except (KeyError, TypeError) as exc:
+        raise PickError(f"Linear response has no issues: {data!r}") from exc
+    if not isinstance(nodes, list):
+        raise PickError(f"Linear response has no issues: {data!r}")
+    nodes.sort(key=lambda n: ((n.get("priority") or 5), n.get("sortOrder") or 0.0))
+    return [
+        Candidate(
+            ref=n["identifier"],
+            title=n.get("title", ""),
+            created_at=n.get("createdAt", ""),
+            assignees=tuple(v for v in (n.get("assignee") or {}).values() if v),
+            state=(n.get("state") or {}).get("name", ""),
+        )
+        for n in nodes
+    ]
+
+
 class LinearTracker:
     """Issues in ``pick_state`` assigned to ``assignee``, ordered by Linear priority.
 
@@ -384,27 +409,7 @@ class LinearTracker:
             data = json.loads(raw)
         except (OSError, ValueError) as exc:
             raise PickError(f"Linear request failed: {exc}") from exc
-        if not isinstance(data, dict):
-            raise PickError(f"Linear returned an unexpected response: {data!r}")
-        if data.get("errors"):
-            raise PickError(f"Linear returned errors: {data['errors']}")
-        try:
-            nodes = data["data"]["issues"]["nodes"]
-        except (KeyError, TypeError) as exc:
-            raise PickError(f"Linear response has no issues: {data!r}") from exc
-        if not isinstance(nodes, list):
-            raise PickError(f"Linear response has no issues: {data!r}")
-        nodes.sort(key=lambda n: ((n.get("priority") or 5), n.get("sortOrder") or 0.0))
-        return [
-            Candidate(
-                ref=n["identifier"],
-                title=n.get("title", ""),
-                created_at=n.get("createdAt", ""),
-                assignees=tuple(v for v in (n.get("assignee") or {}).values() if v),
-                state=(n.get("state") or {}).get("name", ""),
-            )
-            for n in nodes
-        ]
+        return _linear_candidates(data)
 
 
 def _parse_priority(raw: str | None) -> int:
