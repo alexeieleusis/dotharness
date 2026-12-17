@@ -45,6 +45,31 @@ def find_violations(source: str) -> list[str]:
     return violations
 
 
+def _imported_modules(source: str) -> list[str]:
+    modules: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            modules.extend(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            modules.append(node.module or "")
+    return modules
+
+
+def _imports_sisyphus(source: str) -> bool:
+    return any(m == "dotharness.sisyphus" or m.startswith("dotharness.sisyphus.") for m in _imported_modules(source))
+
+
+def test_package_does_not_import_sisyphus():
+    offenders = [p.name for p in _package_sources() if _imports_sisyphus(p.read_text(encoding="utf-8"))]
+    assert offenders == []
+
+
+def test_sisyphus_checker_flags_imports():
+    assert _imports_sisyphus("import dotharness.sisyphus.cli")
+    assert _imports_sisyphus("from dotharness.sisyphus import x")
+    assert not _imports_sisyphus("from dotharness.code_host.factory import HostSelection")
+
+
 def test_package_sources_are_found():
     assert any(p.name == "decompose.py" for p in _package_sources())
 
