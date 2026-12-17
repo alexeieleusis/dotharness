@@ -334,7 +334,7 @@ The quint review runs at most twice per PR: a first run that does not complete p
 | `max_files` | integer | `50` | Most changed files the spec step writes a model for. |
 | `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
 | `max_samples` | integer | `3000` | Samples per invariant for `quint run`. |
-| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. |
+| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. When it runs, the pass starts one `apalache-mc server` on a free local port and passes it to every `quint verify` with `--server-endpoint`; the server is stopped when the pass ends. If the server cannot be started (for example `apalache-mc` is missing or the port is taken), verify is recorded as `error` and the pass continues without a retry. |
 | `verify_max_steps` | integer | `8` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
 | `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |

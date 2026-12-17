@@ -1,5 +1,6 @@
 """Tests for quint_analysis using recorded CLI fixtures (no live Quint)."""
 
+import contextlib
 import logging
 import subprocess
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis as qa
 from dotharness.pr_review.runners import quint_prompts as qp
+from dotharness.pr_review.runners.quint_env import ApalacheServer
 
 FIX = Path(__file__).parent / "fixtures" / "quint"
 VIOLATION = (FIX / "run_violation.txt").read_text()
@@ -713,12 +715,17 @@ def test_real_init_check_clean_continues_and_is_off_by_default(tmp_path):
 # --- offline entry (R-1.11) ---
 
 
+@contextlib.contextmanager
+def _no_server(cfg, *, java_available):
+    yield ApalacheServer()
+
+
 def test_analyse_directory_runs_every_qnt_file_sorted_without_repair(tmp_path):
     for name in ("b.qnt", "a.qnt", "notes.txt"):
         (tmp_path / name).write_text("module m {}")
     calls = []
     analyse_fn = _fake_analyse(lambda name, n: _module_result(invariants=[name]), calls)
-    res = qa.analyse_directory(tmp_path, QuintConfig(), analyse_fn=analyse_fn, discover=_discover)
+    res = qa.analyse_directory(tmp_path, QuintConfig(), analyse_fn=analyse_fn, discover=_discover, apalache=_no_server)
     assert [c[0] for c in calls] == ["a.qnt", "b.qnt"]
     assert [m.spec.name for m in res.modules] == ["a.qnt", "b.qnt"]
     assert not any(m.integration for m in res.modules)
@@ -742,3 +749,132 @@ def test_analyse_directory_uses_seed_and_max_steps_and_records_them(tmp_path):
     sim = [a for a in argvs if a[1] == "run" and any(x.startswith("--invariant") for x in a)]
     assert sim and all("--seed=7" in a and "--max-steps=11" in a for a in sim)
     assert {c.seed for c in res.checks if c.name == "invariants"} == {7}
+
+
+# --- per-pass Apalache server (R-6.1) ---
+
+
+def _recording_run(argvs, returncode=0, output=""):
+    def run(argv, **kw):
+        argvs.append(list(argv))
+        return subprocess.CompletedProcess(argv, returncode, stdout=output, stderr="")
+
+    return run
+
+
+def test_build_verify_argv_adds_endpoint_only_when_given(tmp_path):
+    spec = tmp_path / "a.qnt"
+    assert not any("server-endpoint" in a for a in qa.build_verify_argv("quint", spec, "inv", 8))
+    argv = qa.build_verify_argv("quint", spec, "inv", 8, "localhost:4242")
+    assert "--server-endpoint=localhost:4242" in argv and argv[-1] == str(spec)
+
+
+def test_analyse_passes_endpoint_to_verify_and_reach_escalation(tmp_path):
+    spec = tmp_path / "a.qnt"
+    spec.write_text("module a {}")
+    argvs: list[list[str]] = []
+
+    def run(argv, **kw):
+        argvs.append(list(argv))
+        out = "[not observed]" if "--observation" in " ".join(argv) else ""
+        code = 1 if out else 0
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr="")
+
+    res = qa.analyse(
+        spec, QuintConfig(), invariants=["inv"], witnesses=["obs"], run=run, server=ApalacheServer("localhost:4242")
+    )
+    verifies = [a for a in argvs if a[1] == "verify"]
+    assert len(verifies) == 2
+    assert all("--server-endpoint=localhost:4242" in a for a in verifies)
+    assert res.verify == qa.VERIFY_OK
+
+
+def test_analyse_without_server_adds_no_endpoint(tmp_path):
+    spec = tmp_path / "a.qnt"
+    spec.write_text("module a {}")
+    argvs: list[list[str]] = []
+    qa.analyse(spec, QuintConfig(), invariants=["inv"], run=_recording_run(argvs))
+    assert not any("--server-endpoint" in " ".join(a) for a in argvs)
+
+
+def _obs_run(argvs):
+    def run(argv, **kw):
+        argvs.append(list(argv))
+        if "--observation" in " ".join(argv):
+            return subprocess.CompletedProcess(argv, 1, stdout="[not observed]", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    return run
+
+
+def test_analyse_failed_server_records_verify_error_and_runs_no_verify(tmp_path):
+    spec = tmp_path / "a.qnt"
+    spec.write_text("module a {}")
+    argvs: list[list[str]] = []
+    res = qa.analyse(
+        spec,
+        QuintConfig(),
+        invariants=["inv"],
+        witnesses=["obs"],
+        run=_obs_run(argvs),
+        server=ApalacheServer(failed=True),
+    )
+    assert not any(a[1] == "verify" for a in argvs)
+    assert res.verify == qa.VERIFY_ERROR
+    rec = next(c for c in res.checks if c.name == "verify")
+    assert rec.status == qa.STATUS_ERROR
+    assert not any(c.name.startswith("reach:") for c in res.checks)
+    assert res.witnesses[0].escalation == qa.ESCALATION_UNKNOWN
+
+
+def test_analyse_directory_starts_one_server_per_call_and_stops_it(tmp_path):
+    for name in ("a.qnt", "b.qnt"):
+        (tmp_path / name).write_text("module m {}")
+    events: list[str] = []
+
+    @contextlib.contextmanager
+    def apalache(cfg, *, java_available):
+        events.append(f"start java={java_available}")
+        try:
+            yield ApalacheServer("localhost:5")
+        finally:
+            events.append("stop")
+
+    calls: list = []
+    analyse_fn = _fake_analyse(lambda name, n: _module_result(invariants=[name]), calls)
+    qa.analyse_directory(tmp_path, QuintConfig(), analyse_fn=analyse_fn, discover=_discover, apalache=apalache)
+    assert events == ["start java=True", "stop"]
+    assert [c[1]["server"].endpoint for c in calls] == ["localhost:5", "localhost:5"]
+
+
+def test_analyse_directory_stops_server_after_module_failure(tmp_path):
+    (tmp_path / "a.qnt").write_text("module m {}")
+    events: list[str] = []
+
+    @contextlib.contextmanager
+    def apalache(cfg, *, java_available):
+        try:
+            yield ApalacheServer("localhost:5")
+        finally:
+            events.append("stop")
+
+    def discover(spec):
+        raise RuntimeError("boom")
+
+    qa.analyse_directory(tmp_path, QuintConfig(), discover=discover, apalache=apalache)
+    assert events == ["stop"]  # a module failure is contained; the server is still stopped
+
+
+def test_analyse_directory_with_given_server_starts_none(tmp_path):
+    (tmp_path / "a.qnt").write_text("module m {}")
+
+    def apalache(cfg, *, java_available):
+        raise AssertionError("must not start a server")  # noqa: TRY003
+
+    calls: list = []
+    analyse_fn = _fake_analyse(lambda name, n: _module_result(invariants=[name]), calls)
+    given = ApalacheServer("localhost:9")
+    qa.analyse_directory(
+        tmp_path, QuintConfig(), analyse_fn=analyse_fn, discover=_discover, apalache=apalache, server=given
+    )
+    assert calls[0][1]["server"] is given

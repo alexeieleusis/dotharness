@@ -18,12 +18,13 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
 from dotharness.pr_review.config import QuintConfig
+from dotharness.pr_review.runners.quint_env import ApalacheServer, apalache_server
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ MAX_STEPS_FLAG = "--max-steps"
 INVARIANTS_FLAG = "--invariants"  # `run`: space-separated names, all checked together
 INVARIANT_FLAG = "--invariant"  # `run`: one name/expression; `verify`: comma-separated names
 OBSERVATION_FLAG = "--observation"
+SERVER_ENDPOINT_FLAG = "--server-endpoint"  # `verify` only: the per-pass Apalache server (R-6.1)
 VERIFY_MAX_STEPS_FLAG = "--max-steps"  # `verify` only; never passed to `run` (FR-6.3)
 # `quint run` and `quint verify` print this on a violated invariant (exit code 1).
 VIOLATION_MARKER = "[violation]"
@@ -139,9 +141,12 @@ def build_witness_argv(
     ]
 
 
-def build_verify_argv(quint: str, spec: Path, invariant: str, max_steps: int) -> list[str]:
+def build_verify_argv(quint: str, spec: Path, invariant: str, max_steps: int, endpoint: str | None = None) -> list[str]:
     """``invariant`` is a comma-separated list of names or one expression."""
-    return [quint, "verify", f"{VERIFY_MAX_STEPS_FLAG}={max_steps}", f"{INVARIANT_FLAG}={invariant}", str(spec)]
+    argv = [quint, "verify", f"{VERIFY_MAX_STEPS_FLAG}={max_steps}", f"{INVARIANT_FLAG}={invariant}"]
+    if endpoint:
+        argv.append(f"{SERVER_ENDPOINT_FLAG}={endpoint}")
+    return [*argv, str(spec)]
 
 
 def violated_names(output: str, candidates: Sequence[str]) -> list[str]:
@@ -358,11 +363,16 @@ def analyse(
     run=subprocess.run,
     clock=time.monotonic,
     init_check: bool = False,
+    server: ApalacheServer | None = None,
 ) -> AnalysisResult:
     """Run the full deterministic analysis on ``spec`` (one step, one deadline).
 
     ``init_check`` adds the P2 initial-state check; when it shows an init-violation the later checks are skipped.
+    ``server`` is the per-pass Apalache server: its endpoint goes to every ``quint verify`` (also the ``reach:``
+    escalations); when it failed to start, verify is recorded as an error and escalations stay unknown.
     """
+    endpoint = server.endpoint if server else None
+    server_failed = bool(server and server.failed)
     quint = binary or quint_binary(cfg)
     deadline = _Deadline(cfg.step_timeout_minutes * 60, clock)
     cwd = spec.parent
@@ -398,15 +408,19 @@ def analyse(
     # Cheap checks (simulation) first, then Apalache. A check that times out is recorded and the rest still run;
     # only the shared deadline ends the analysis.
     _run_invariants(quint, spec, invariants, cfg, timed, result, deadline)
-    _run_witnesses(quint, spec, witnesses, cfg, timed, result, deadline, java_available)
+    _run_witnesses(quint, spec, witnesses, cfg, timed, result, deadline, java_available and not server_failed, endpoint)
 
     if cfg.verify and deadline.remaining() > 0:
         if not invariants:
             result.verify = VERIFY_SKIPPED_NO_INVARIANTS  # nothing to check: never claim a vacuous "ok"
         elif not java_available:
             result.verify = VERIFY_SKIPPED_NO_JAVA
+        elif server_failed:
+            checks.append(CheckRecord("verify", [], None, 0.0, STATUS_ERROR))
+            durations["verify"] = 0.0
+            result.verify = VERIFY_ERROR
         else:
-            result.verify = _verify(quint, spec, invariants, cfg, timed, result)
+            result.verify = _verify(quint, spec, invariants, cfg, timed, result, endpoint)
     if deadline.remaining() <= 0:
         result.timed_out = True
     result.model_class = pick_model_class(defects)
@@ -468,7 +482,9 @@ def _run_invariants(quint, spec, invariants, cfg, timed, result: AnalysisResult,
         )
 
 
-def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, deadline, java_available) -> None:
+def _run_witnesses(
+    quint, spec, witnesses, cfg, timed, result: AnalysisResult, deadline, java_available, endpoint=None
+) -> None:
     for obs in witnesses:
         if deadline.remaining() <= 0:
             result.witnesses.append(WitnessOutcome(obs, False, error=True))
@@ -485,7 +501,7 @@ def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, d
             # Simulation may have under-sampled: the model checker settles whether the observation is reachable.
             chk = timed(
                 f"reach:{obs}",
-                build_verify_argv(quint, spec, f"not({obs})", cfg.verify_max_steps + 4),
+                build_verify_argv(quint, spec, f"not({obs})", cfg.verify_max_steps + 4, endpoint),
                 cfg.verify_timeout_seconds,
             )
             reached = parse_violation(chk.returncode, chk.output)
@@ -509,11 +525,11 @@ def _run_witnesses(quint, spec, witnesses, cfg, timed, result: AnalysisResult, d
         )
 
 
-def _verify(quint, spec, invariants, cfg, timed, result: AnalysisResult) -> str:
+def _verify(quint, spec, invariants, cfg, timed, result: AnalysisResult, endpoint=None) -> str:
     """One Apalache run for all invariants (the checker binds one port, so runs are sequential anyway)."""
     res = timed(
         "verify",
-        build_verify_argv(quint, spec, ",".join(invariants), cfg.verify_max_steps),
+        build_verify_argv(quint, spec, ",".join(invariants), cfg.verify_max_steps, endpoint),
         cfg.verify_timeout_seconds,
     )
     if res.timed_out:
@@ -605,6 +621,7 @@ def analyse_directory(
     cfg: QuintConfig,
     *,
     discover: Callable[[Path], tuple[list[str], list[str]]] | None = None,
+    apalache: Callable[..., AbstractContextManager[ApalacheServer]] = apalache_server,
     **kwargs,
 ) -> AnalysisResult:
     """Re-analyse a directory of ``.qnt`` files offline: no backend call, no PR access.
@@ -614,13 +631,18 @@ def analyse_directory(
     than one file there is no integration model: the result's top-level fields come from the last file. There is no
     repair round (``repair_init`` is not passed). ``discover`` defaults to the review's own name discovery. Extra
     keyword arguments go to ``analyse_modules`` (``analyse_fn``, ``clock``, ``binary``, ``java_available``, ...).
+    One Apalache server runs for the whole call (``apalache``, injectable; skipped when a ``server`` is passed in,
+    when ``cfg.verify`` is off or Java is missing, or when there is nothing to analyse).
     """
     if discover is None:
         from dotharness.pr_review.runners.quint_review import discover_names
 
         discover = discover_names
     specs = sorted(directory.glob("*.qnt"))
-    return analyse_modules(specs, None, cfg, discover=discover, **kwargs)
+    if not specs or "server" in kwargs:
+        return analyse_modules(specs, None, cfg, discover=discover, **kwargs)
+    with apalache(cfg, java_available=kwargs.get("java_available", True)) as server:
+        return analyse_modules(specs, None, cfg, discover=discover, server=server, **kwargs)
 
 
 # --- pilot logging (FR-11.1) ---
