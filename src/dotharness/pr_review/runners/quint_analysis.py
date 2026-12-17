@@ -21,7 +21,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners.quint_env import ApalacheServer, apalache_server
@@ -582,7 +582,7 @@ def analyse_modules(
         )
     if not records:
         return AnalysisResult(typecheck=TypecheckResult(True))
-    combined = cast(AnalysisResult, replace(records[-1].result, modules=records))
+    combined = replace(records[-1].result, modules=records)
     combined.timed_out = any(r.result.timed_out for r in records)
     return combined
 
