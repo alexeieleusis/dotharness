@@ -36,7 +36,8 @@ VERIFY_OK = "ok"
 VERIFY_VIOLATION = "violation"
 VERIFY_ERROR = "error"
 
-OUTCOMES = ("reported", "not modelled", "failed", "skipped-unavailable", "unfinished")
+# `unfinished` is internal: the pass converts it to `incomplete` before it returns.
+OUTCOMES = ("reported", "not modelled", "failed", "skipped-unavailable", "unfinished", "incomplete")
 
 # --- O-2 (settled against Quint 0.35.0 / Apalache 0.62.4): CLI flags and output
 # markers live here only. All flags take the ``--flag=value`` form. ---

@@ -560,8 +560,12 @@ def test_conventions_marker_is_pr_level_and_not_a_summary_comment():
 def test_quint_marker_is_pr_level_and_not_a_summary_comment():
     assert QUINT_REVIEW_MARKER == "<!-- dotharness-review-quint -->"
     assert QUINT_REVIEW_MARKER in common._PR_LEVEL_PASS_MARKERS
-    assert len(common._PR_LEVEL_PASS_MARKERS) == 6
+    assert len(common._PR_LEVEL_PASS_MARKERS) == 7
     assert not is_review_summary_comment(f"Quint result.\n{QUINT_REVIEW_MARKER}")
+    incomplete = common.markers.QUINT_INCOMPLETE_MARKER
+    assert incomplete in common._PR_LEVEL_PASS_MARKERS
+    assert QUINT_REVIEW_MARKER not in incomplete  # the done signal matches by substring
+    assert not is_review_summary_comment(f"Quint did not complete.\n{incomplete}")
     assert is_review_summary_comment("dotharness-review")
 
 

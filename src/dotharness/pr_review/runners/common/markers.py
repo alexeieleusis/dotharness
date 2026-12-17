@@ -5,6 +5,9 @@ TRACEABILITY_REVIEW_MARKER = "<!-- dotharness-review-traceability -->"
 REGRET_REVIEW_MARKER = "<!-- dotharness-review-regret -->"
 CONVENTIONS_REVIEW_MARKER = "<!-- dotharness-review-conventions -->"
 QUINT_REVIEW_MARKER = "<!-- dotharness-review-quint -->"
+# Carried by the non-final "did not complete" comment only, so review_requested can count attempts. It must not
+# contain QUINT_REVIEW_MARKER as a substring (the done signal matches by substring).
+QUINT_INCOMPLETE_MARKER = "<!-- dotharness-review-quint-incomplete -->"
 
 # Every PR-level pass marker shares the `dotharness-review` prefix that
 # is_review_summary_comment's substring check looks for, so a comment carrying one of
@@ -18,6 +21,7 @@ _PR_LEVEL_PASS_MARKERS = (
     REGRET_REVIEW_MARKER,
     CONVENTIONS_REVIEW_MARKER,
     QUINT_REVIEW_MARKER,
+    QUINT_INCOMPLETE_MARKER,
 )
 
 

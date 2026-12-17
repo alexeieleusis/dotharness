@@ -12,9 +12,10 @@ validation or a failed run raises :class:`TriageError`; whether that is a failed
 The spec step writes one ``.qnt`` per selected file under the ``quint_spec`` phase key, then runs the shared repair
 loop once on each. One file failing never stops the others.
 
-``run_quint_pass`` runs triage, spec, consolidate, analyse and report in order (FR-9.1 to FR-9.3). Only a D-15
-failure (repair rounds exhausted) posts the harness failure comment and marks the PR; every other failure leaves it
-unmarked so the next cycle retries.
+``run_quint_pass`` runs triage, spec, consolidate, analyse and report in order (FR-9.1 to FR-9.3). A D-15 failure
+(repair rounds exhausted) posts the harness failure comment and marks the PR. Every other failure or unfinished
+ending posts a harness comment too: a non-final one (``QUINT_INCOMPLETE_MARKER``, PR left unmarked, retried) until
+``MAX_ATTEMPTS`` runs have been made, then the final one (``QUINT_REVIEW_MARKER``, PR marked).
 """
 
 from __future__ import annotations
@@ -34,11 +35,13 @@ from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis
 from dotharness.pr_review.runners.common import (
     QUINT_REVIEW_MARKER,
+    _matching_comments,
     check_pr_level_pass_comment_status,
     repo_identity_check,
     run_cmd,
     run_pr_level_pass,
 )
+from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.phase_backend import build_backend
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
 from dotharness.pr_review.runners.quint_env import QuintAvailability, check_quint_availability
@@ -441,7 +444,16 @@ OUTCOME_REPORTED = "reported"
 OUTCOME_NOT_MODELLED = "not modelled"
 OUTCOME_FAILED = "failed"
 OUTCOME_SKIPPED_UNAVAILABLE = "skipped-unavailable"
-OUTCOME_UNFINISHED = "unfinished"
+OUTCOME_UNFINISHED = "unfinished"  # internal: converted to OUTCOME_INCOMPLETE before the pass returns
+OUTCOME_INCOMPLETE = "incomplete"
+
+# D-C1: runs of the pass per PR, counting the first. The last failed run posts the final marked comment.
+MAX_ATTEMPTS = 2
+# Seconds of budget_minutes held back so the incomplete comment can still be posted (OD-6); at most a tenth of it.
+POST_RESERVE_SECONDS = 60.0
+_DISCLOSURE = (
+    "These findings come from an agent-written model of the change, not from the code itself or from running it."
+)
 
 # O-A33-1: the D-15 failure comment is a fixed constant. It names no step, backend or Quint text (FR-7.4, NG8).
 FAILURE_COMMENT = (
@@ -472,6 +484,52 @@ def _fill_post_placeholders(variables: Mapping[str, str], pr_number: int, repo_n
     return out
 
 
+def _format_elapsed(seconds: float) -> str:
+    whole = max(int(seconds), 0)
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}h {minutes}m {secs}s"
+    return f"{minutes}m {secs}s" if minutes else f"{secs}s"
+
+
+def incomplete_comment_body(
+    checks: Sequence[quint_analysis.CheckRecord], elapsed_seconds: float, *, attempt: int, final: bool
+) -> str:
+    """The harness-posted comment for a model triage that ended without a report (R-2.1, R-2.4, R-2.7).
+
+    Only the check names the harness itself chose appear (no Quint output). The non-final comment carries
+    QUINT_INCOMPLETE_MARKER, the final one QUINT_REVIEW_MARKER, so only the final one ends the pass.
+    """
+    finished = [c.name for c in checks if c.status == quint_analysis.STATUS_DONE]
+    unfinished = [c.name for c in checks if c.status != quint_analysis.STATUS_DONE]
+    if final:
+        head = f"Quint review could not complete after {attempt} attempts. No further attempt will be made."
+    else:
+        head = f"Quint review did not complete (attempt {attempt} of {MAX_ATTEMPTS}). It will be tried again."
+    lines = [
+        head,
+        "",
+        f"Checks that finished: {', '.join(finished) if finished else 'none'}",
+        f"Checks that did not finish: {', '.join(unfinished) if unfinished else 'none'}",
+        f"Elapsed time: {_format_elapsed(elapsed_seconds)}",
+        "",
+        _DISCLOSURE,
+        "",
+        QUINT_REVIEW_MARKER if final else QUINT_INCOMPLETE_MARKER,
+    ]
+    return "\n".join(lines)
+
+
+async def count_incomplete_comments(host: Any, repo: Any, pr_number: int, current_user: str) -> int | None:
+    """Attempts already made, for runners that keep no state: the current user's non-final comments on this PR.
+    None when the host read was inconclusive."""
+    matches = await _matching_comments(
+        host, repo, pr_number, current_user, lambda body: QUINT_INCOMPLETE_MARKER in body
+    )
+    return None if matches is None else len(matches)
+
+
 def failure_comment_body() -> str:
     """The harness-posted D-15 failure comment: fixed text plus the shared marker, no Quint text."""
     return f"{FAILURE_COMMENT}\n\n{QUINT_REVIEW_MARKER}"
@@ -486,6 +544,8 @@ class QuintPassResult:
     outcome: str
     marked: bool
     failure: str | None = None
+    # True when this run failed and the non-final comment was posted: the runner counts it as one attempt.
+    attempted: bool = False
 
 
 def discover_names(model: Path) -> tuple[list[str], list[str]]:
@@ -544,13 +604,18 @@ class _QuintPass:
         self.started = clock()
         self.pilot = _Pilot()
         self.backends: dict[str, Backend] = {}
+        self.analysis: AnalysisResult | None = None
 
     def backend_for(self, phase: str) -> Backend:
         self.backends[phase] = self._backend_for(phase)
         return self.backends[phase]
 
-    def remaining(self) -> float:
+    def budget_left(self) -> float:
         return self.quint.budget_minutes * 60 - (self.clock() - self.started)
+
+    def remaining(self) -> float:
+        """Budget left for the steps: what is left of the pass budget minus the reserve for the incomplete comment."""
+        return self.budget_left() - min(POST_RESERVE_SECONDS, self.quint.budget_minutes * 6)
 
     def limited(self) -> QuintConfig:
         """Config whose step timeout is capped by what is left of the pass budget (so Quint children get killed)."""
@@ -595,6 +660,23 @@ class _QuintPass:
             self.pilot.durations[step] = self.clock() - begin
 
 
+async def _end_attempt(p: _QuintPass, result: QuintPassResult) -> QuintPassResult:
+    """A failed or unfinished model run ends in a marked comment within the budget (G1, G2). The run that makes
+    ``MAX_ATTEMPTS`` posts the final comment (marker, ends the pass); an earlier one posts the non-final comment and
+    asks the runner to count it. An unfinished result becomes ``incomplete``."""
+    attempt = p.args.prior_attempts + 1
+    final = attempt >= MAX_ATTEMPTS
+    outcome = OUTCOME_INCOMPLETE if result.outcome == OUTCOME_UNFINISHED else result.outcome
+    elapsed = p.clock() - p.started
+    body = incomplete_comment_body(p.analysis.checks if p.analysis else (), elapsed, attempt=attempt, final=final)
+    try:
+        await asyncio.wait_for(p.args.post_comment(body), timeout=max(p.budget_left(), 1.0))
+    except Exception:
+        logger.exception("PR #%d: could not post the quint incomplete comment", p.args.pr_number)
+        return QuintPassResult(outcome, False, result.failure, attempted=not final)
+    return QuintPassResult(outcome, final, result.failure, attempted=not final)
+
+
 @dataclass(frozen=True)
 class PassArgs:
     knowledge_dir: Path
@@ -612,6 +694,7 @@ class PassArgs:
     base_branch: str = ""
     repo_name: str = ""
     pr_section: str = ""
+    prior_attempts: int = 0  # failed runs of this PR already counted by the runner
 
 
 @dataclass(frozen=True)
@@ -758,6 +841,7 @@ async def _analyse(p: _QuintPass, model: Path) -> AnalysisResult:
     )
     p.pilot.durations.update({f"analyse:{k}": v for k, v in analysis.durations.items()})
     p.pilot.verify_completed = analysis.verify_completed
+    p.analysis = analysis
     if not analysis.typecheck.passed and not analysis.timed_out:
         raise p.failed("analyse", _FAIL_ANALYSIS_TYPECHECK)
     # O-A33-3: only the analyse step defines a partial result; with nothing finished there is nothing to report.
@@ -775,7 +859,8 @@ async def run_quint_pass(
     """Run triage, spec, consolidate, analyse and report in order, with one pilot log record (FR-11.1).
 
     Backends come only from ``backend_for(step)``; none falls back to another (FR-9.2). Any failure other than D-15
-    returns ``marked=False`` so the pass retries next cycle (FR-9.1). D-15 (a repair loop that ran out of rounds)
+    ends in a harness comment (see :func:`_end_attempt`): non-final with ``marked=False`` so the pass retries next
+    cycle (FR-9.1), or final with ``marked=True`` once ``args.prior_attempts + 1`` reaches ``MAX_ATTEMPTS``. D-15 (a repair loop that ran out of rounds)
     posts :data:`FAILURE_COMMENT` with the marker via ``post_comment`` and ends the pass with ``marked=True``. Each
     step is limited to ``step_timeout_minutes`` and the pass to ``budget_minutes`` (FR-9.3): a backend step is
     cancelled, which kills its process, and the analysis helper kills its own Quint child. Partial results are
@@ -806,6 +891,8 @@ async def run_quint_pass(
     except Exception:
         logger.exception("PR #%d: quint pass crashed", pr_number)
         result = QuintPassResult(OUTCOME_FAILED, False, f"quint pass failed: {_FAIL_UNEXPECTED}")
+    if not result.marked and result.outcome in (OUTCOME_FAILED, OUTCOME_UNFINISHED):
+        result = await _end_attempt(state, result)
     if result.failure:
         logger.error("PR #%d: %s", pr_number, result.failure)
     pilot = state.pilot
@@ -877,15 +964,21 @@ async def run_for_pr(
     current_user: str,
     title: str,
     *,
+    prior_attempts: Callable[[], Awaitable[int | None]] | None = None,
     reraise: tuple[type[BaseException], ...] = (),
 ) -> QuintPassResult | None:
     """The single entry point for the PR runners: run the pass for one PR inside the shared error boundary.
 
-    ``reraise`` types propagate; any other exception is logged and returns None, so the pass retries next cycle and
+    ``prior_attempts`` supplies the count of earlier incomplete attempts (each runner tracks it its own way); None from it
+    means it could not be determined, so the pass is skipped this cycle without counting. ``reraise`` types propagate; any other exception is logged and returns None, so the pass retries next cycle and
     never reaches other passes. Each runner keeps only its own done-tracking (state vs. the marker comment)."""
     try:
+        prior = 0 if prior_attempts is None else await prior_attempts()
+        if prior is None:
+            logger.warning("PR #%d: could not count earlier quint attempts; skipping the pass this cycle", number)
+            return QuintPassResult(OUTCOME_FAILED, False)
         return await _run_pass_for_pr(
-            config.quint, str(config.harness.knowledge_dir), cycle, ctx, number, wdir, env, current_user, title
+            config.quint, str(config.harness.knowledge_dir), cycle, ctx, number, wdir, env, current_user, title, prior
         )
     except reraise:
         raise
@@ -904,6 +997,7 @@ async def _run_pass_for_pr(
     env: dict,
     current_user: str,
     pr_title: str,
+    prior_attempts: int = 0,
 ) -> QuintPassResult:
     """Build the :class:`PassArgs` shared by the PR runners from a gathered PR context and run the pass."""
     host, repo = ctx["host"], ctx["repo"]
@@ -931,6 +1025,7 @@ async def _run_pass_for_pr(
             pr_title=pr_title,
             base_branch=ctx["base_branch"],
             repo_name=ctx["repo"].value,
+            prior_attempts=prior_attempts,
         ),
         QuintHooks(binary=cycle.availability.binary),
     )

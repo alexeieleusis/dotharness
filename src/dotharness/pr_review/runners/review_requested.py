@@ -487,7 +487,9 @@ async def _run_isolated_passes(
 async def _run_quint_pass(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
 ) -> None:
-    """Own error boundary: FatalGitError propagates, anything else is logged and the pass retries next cycle."""
+    """Own error boundary: FatalGitError propagates, anything else is logged and the pass retries next cycle. Done-ness
+    is the marker comment; no state is written: the attempt count is the number of the PR's own non-final comments."""
+    host, repo = ctx["host"], ctx["repo"]
     await quint_review.run_for_pr(
         config,
         quint,
@@ -497,6 +499,7 @@ async def _run_quint_pass(
         env,
         current_user,
         _change_request(ctx, number).title,
+        prior_attempts=lambda: quint_review.count_incomplete_comments(host, repo, number, current_user),
         reraise=(FatalGitError,),
     )
 

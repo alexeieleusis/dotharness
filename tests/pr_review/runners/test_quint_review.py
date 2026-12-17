@@ -15,8 +15,10 @@ from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_review as qr
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER
+from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.quint_analysis import (
     AnalysisResult,
+    CheckRecord,
     InvariantOutcome,
     TypecheckResult,
     WitnessOutcome,
@@ -752,6 +754,12 @@ class PassEnv:
         return [p for p in self.tmp.iterdir() if p.name.startswith("harness-pr-quint-")]
 
 
+def assert_non_final(env):
+    """Exactly one harness comment: the non-final one, with no done marker."""
+    (body,) = env.comments
+    assert QUINT_INCOMPLETE_MARKER in body and QUINT_REVIEW_MARKER not in body
+
+
 def pilot_lines(caplog):
     return [r.getMessage() for r in caplog.records if r.getMessage().startswith("quint pilot:")]
 
@@ -784,7 +792,7 @@ async def test_every_step_prompt_carries_the_pr_section(tmp_path):
     await env.go(pr_title="Fix the retry", base_branch="main")
     for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
         prompt, _, ctx = env.by_phase[phase].inner.runs[0]
-        assert "## Pull request" in prompt and "#7" in prompt and "Title: Fix the retry" in prompt
+        assert "## Pull request" in prompt and "#7" in prompt and "Fix the retry" in prompt
         assert "- src/a.py" in prompt and "- src/b.py" in prompt and "git diff main...HEAD" in prompt
         assert "Fix the retry" not in (ctx or "")
 
@@ -853,7 +861,8 @@ async def test_triage_failure_is_unmarked_and_names_step_and_backend(tmp_path, c
     caplog.set_level(logging.INFO)
     env = PassEnv(tmp_path, quint_triage=FakeBackend(returncode=1, stdout="secret backend output"))
     result = await env.go()
-    assert result.outcome == "failed" and not result.marked and env.comments == []
+    assert result.outcome == "failed" and not result.marked and result.attempted
+    assert_non_final(env)
     assert "triage" in result.failure and "fakebackend" in result.failure and "secret" not in result.failure
     (line,) = pilot_lines(caplog)
     assert "outcome=failed" in line
@@ -862,7 +871,8 @@ async def test_triage_failure_is_unmarked_and_names_step_and_backend(tmp_path, c
 async def test_invalid_triage_reply_is_unmarked(tmp_path):
     env = PassEnv(tmp_path, triage_reply="not json")
     result = await env.go()
-    assert not result.marked and result.outcome == "failed" and env.comments == []
+    assert not result.marked and result.outcome == "failed"
+    assert_non_final(env)
 
 
 async def test_no_backend_fallback_only_phase_keys_are_requested(tmp_path):
@@ -878,7 +888,8 @@ async def test_no_backend_fallback_only_phase_keys_are_requested(tmp_path):
 async def test_all_specs_failing_without_exhaustion_is_unmarked(tmp_path):
     env = PassEnv(tmp_path, quint_spec=SpecBackend(write=False))
     result = await env.go()
-    assert result.outcome == "failed" and not result.marked and env.comments == []
+    assert result.outcome == "failed" and not result.marked
+    assert_non_final(env)
 
 
 async def test_d15_spec_repair_exhausted_posts_fixed_comment_and_marks(tmp_path, caplog):
@@ -915,7 +926,8 @@ async def test_failure_comment_post_error_leaves_pr_unmarked(tmp_path):
 async def test_consolidate_call_failure_is_unmarked_without_comment(tmp_path):
     env = PassEnv(tmp_path, quint_consolidate=ConsolidateBackend(code=1))
     result = await env.go()
-    assert not result.marked and env.comments == [] and "consolidate" in result.failure
+    assert not result.marked and "consolidate" in result.failure
+    assert_non_final(env)
 
 
 @pytest.mark.parametrize("status", [False, None])
@@ -932,7 +944,8 @@ async def test_report_comment_not_confirmed_is_unmarked(tmp_path, status):
 async def test_report_backend_failure_is_unmarked(tmp_path):
     env = PassEnv(tmp_path, report=ReportBackend(code=1))
     result = await env.go()
-    assert not result.marked and result.outcome == "failed" and env.comments == []
+    assert not result.marked and result.outcome == "failed"
+    assert_non_final(env)
 
 
 async def test_step_timeout_kills_backend_and_leaves_unmarked(tmp_path, caplog):
@@ -940,17 +953,19 @@ async def test_step_timeout_kills_backend_and_leaves_unmarked(tmp_path, caplog):
     hang = ReportBackend(hang=True)
     env = PassEnv(tmp_path, report=hang)
     result = await env.go(replace(QuintConfig(), step_timeout_minutes=cast("int", 0.002)))
-    assert result.outcome == "unfinished" and not result.marked
+    assert result.outcome == "incomplete" and not result.marked
+    assert_non_final(env)
     assert hang.cancelled and "report" in result.failure and env.leftovers() == []
     (line,) = pilot_lines(caplog)
-    assert "outcome=unfinished" in line and "report:" in line
+    assert "outcome=incomplete" in line and "report:" in line
 
 
 async def test_pass_budget_exhausted_is_unfinished(tmp_path):
     ticks = iter(range(0, 10_000, 100))
     env = PassEnv(tmp_path)
     result = await env.go(QuintConfig(budget_minutes=1), clock=lambda: float(next(ticks)))
-    assert result.outcome == "unfinished" and not result.marked and env.phases == []
+    assert result.outcome == "incomplete" and not result.marked and env.phases == []
+    assert_non_final(env)
 
 
 async def test_budget_caps_the_quint_step_timeout(tmp_path):
@@ -980,14 +995,15 @@ async def test_analysis_timeout_with_no_result_is_unfinished(tmp_path):
     empty = AnalysisResult(typecheck=TypecheckResult(True), timed_out=True)
     env = PassEnv(tmp_path, analysis=empty)
     result = await env.go()
-    assert result.outcome == "unfinished" and not result.marked and env.report.runs == []
+    assert result.outcome == "incomplete" and not result.marked and env.report.runs == []
+    assert_non_final(env)
 
 
 async def test_analysis_typecheck_failure_is_unmarked(tmp_path):
     env = PassEnv(tmp_path, analysis=AnalysisResult(typecheck=TypecheckResult(False, QUINT_ERR)))
     result = await env.go()
     assert result.outcome == "failed" and not result.marked and QUINT_ERR not in result.failure
-    assert env.comments == []
+    assert_non_final(env)
 
 
 async def test_unexpected_error_is_unmarked_and_cleans_up(tmp_path, caplog):
@@ -1028,6 +1044,7 @@ def test_log_skipped_unavailable_uses_the_fixed_vocabulary(caplog):
         qr.OUTCOME_FAILED,
         qr.OUTCOME_SKIPPED_UNAVAILABLE,
         qr.OUTCOME_UNFINISHED,
+        qr.OUTCOME_INCOMPLETE,
     }
 
 
@@ -1081,3 +1098,108 @@ def test_fill_post_placeholders_gives_report_agent_the_repo_and_number():
     )
     assert filled["host-post-comment-cmd"] == "gh pr comment 366 --repo o/r --body"
     assert "- Repository: o/r" in qr.describe_pr(366, "", "", ["a"], "o/r")
+
+
+# --- bounded outcome and attempts (#371 A-2) ---
+
+
+def _check(name, status):
+    return CheckRecord(name=name, argv=["quint", "x"], seed=None, duration=1.0, status=status)
+
+
+def test_non_final_marker_is_distinct_from_the_done_marker():
+    assert QUINT_REVIEW_MARKER not in QUINT_INCOMPLETE_MARKER
+    assert QUINT_INCOMPLETE_MARKER not in QUINT_REVIEW_MARKER
+
+
+def test_incomplete_comment_lists_finished_and_unfinished_checks_and_elapsed():
+    checks = [_check("typecheck", "done"), _check("verify", "did_not_finish"), _check("reach:w", "refused")]
+    body = qr.incomplete_comment_body(checks, 125.0, attempt=1, final=False)
+    assert "Checks that finished: typecheck" in body
+    assert "Checks that did not finish: verify, reach:w" in body
+    assert "Elapsed time: 2m 5s" in body and DISCLOSURE in body
+    assert body.endswith(QUINT_INCOMPLETE_MARKER) and QUINT_REVIEW_MARKER not in body
+    assert "quint" not in body.replace("Quint review", "").lower().replace(QUINT_INCOMPLETE_MARKER, "")
+
+
+def test_final_comment_carries_only_the_done_marker():
+    body = qr.incomplete_comment_body([], 3.0, attempt=2, final=True)
+    assert body.endswith(QUINT_REVIEW_MARKER) and QUINT_INCOMPLETE_MARKER not in body
+    assert "could not complete after 2 attempts" in body
+    assert "Checks that finished: none" in body and "Elapsed time: 3s" in body
+
+
+async def test_first_unfinished_run_posts_non_final_comment_and_asks_to_be_counted(tmp_path):
+    empty = AnalysisResult(
+        typecheck=TypecheckResult(True),
+        timed_out=True,
+        checks=[_check("typecheck", "done"), _check("verify", "did_not_finish")],
+    )
+    env = PassEnv(tmp_path, analysis=empty)
+    result = await env.go()
+    assert result == qr.QuintPassResult("incomplete", False, result.failure, attempted=True)
+    assert_non_final(env)
+    assert "Checks that finished: typecheck" in env.comments[0]
+    assert "Checks that did not finish: verify" in env.comments[0]
+
+
+async def test_second_failed_run_posts_final_comment_and_marks(tmp_path):
+    env = PassEnv(tmp_path, quint_triage=FakeBackend(returncode=1))
+    result = await env.go(prior_attempts=1)
+    assert result.outcome == "failed" and result.marked and not result.attempted
+    (body,) = env.comments
+    assert body.endswith(QUINT_REVIEW_MARKER) and QUINT_INCOMPLETE_MARKER not in body
+
+
+async def test_unfinished_second_run_is_incomplete_and_marked(tmp_path):
+    env = PassEnv(tmp_path, analysis=AnalysisResult(typecheck=TypecheckResult(True), timed_out=True))
+    result = await env.go(prior_attempts=1)
+    assert result.outcome == "incomplete" and result.marked
+    assert env.comments[0].endswith(QUINT_REVIEW_MARKER)
+
+
+async def test_comment_post_failure_on_final_attempt_leaves_pr_for_a_retry(tmp_path):
+    env = PassEnv(tmp_path, quint_triage=FakeBackend(returncode=1))
+
+    async def boom(body):
+        raise ApiDown
+
+    result = await env.go(prior_attempts=1, post_comment=boom)
+    assert not result.marked and not result.attempted
+
+
+async def test_reported_and_skipped_runs_are_never_counted_or_given_the_incomplete_comment(tmp_path):
+    env = PassEnv(tmp_path)
+    result = await env.go(prior_attempts=1)
+    assert result == qr.QuintPassResult("reported", True) and env.comments == []
+
+
+async def test_d15_exhaustion_is_unchanged_by_attempts(tmp_path):
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"))
+    result = await env.go()
+    assert result.marked and not result.attempted and env.comments == [qr.failure_comment_body()]
+
+
+async def test_pass_reserves_budget_for_the_incomplete_comment(tmp_path):
+    """Steps stop POST_RESERVE_SECONDS before budget_minutes, so the comment is posted inside the budget."""
+    now = [0.0]
+    stamps: list[float] = []
+    env = PassEnv(tmp_path)
+
+    async def post(body):
+        stamps.append(now[0])
+        env.comments.append(body)
+
+    triage = env.by_phase["quint_triage"]
+    orig_run = triage.run
+
+    async def slow_triage(*a, **k):
+        done = await orig_run(*a, **k)
+        now[0] = 545.0  # 55 s of a 600 s budget left, less than the 60 s reserve
+        return done
+
+    triage.run = slow_triage  # type: ignore[method-assign]
+    result = await env.go(QuintConfig(budget_minutes=10), clock=lambda: now[0], post_comment=post)
+    assert result.outcome == "incomplete" and not result.marked
+    assert env.phases == ["quint_triage"] and stamps == [545.0] and stamps[0] <= 600.0
+    assert_non_final(env)

@@ -9,6 +9,7 @@ import pytest
 
 from dotharness.pr_review.runners import quint_review, review_requested
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, FatalGitError
+from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.quint_env import QuintAvailability
 from dotharness.pr_review.runners.quint_review import QuintPassResult
 from tests.pr_review.runners.runner_support import REPO
@@ -75,8 +76,7 @@ async def test_disabled_passes_done_has_no_quint_lookup(tmp_path):
     assert cfg.quint.enabled is False
     with (
         patch(f"{_RR}.has_pr_level_pass_comment") as lookup,
-        patch(f"{_RR}.has_design_review_comment", return_value=True),
-        patch(f"{_RR}.has_traceability_review_comment", return_value=True),
+        patch(f"{_RR}.has_pass_comment", return_value=True),
         patch(f"{_RR}._should_skip_pr", return_value=True),
     ):
         _, done = await review_requested._passes_done(_pr(1), cfg, MagicMock(), REPO, "bot")
@@ -139,10 +139,19 @@ async def test_exception_is_logged_and_next_pr_still_runs(tmp_xdg, tmp_path, cap
 async def test_fatal_git_error_propagates_from_the_call_site(tmp_path):
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
     with (
-        patch(f"{_RR}._quint_call", AsyncMock(side_effect=FatalGitError("boom"))),
+        patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
+        patch.object(quint_review, "_run_pass_for_pr", AsyncMock(side_effect=FatalGitError("boom"))),
         pytest.raises(FatalGitError),
     ):
-        await review_requested._run_quint_pass(1, _cfg(tmp_path), {}, str(tmp_path), {}, "bot", cycle)
+        await review_requested._run_quint_pass(
+            1,
+            _cfg(tmp_path),
+            {"host": _comments(), "repo": REPO, "files": [], "base_branch": "main"},
+            str(tmp_path),
+            {},
+            "bot",
+            cycle,
+        )
 
 
 async def test_quint_failure_does_not_affect_earlier_passes(tmp_xdg, tmp_path):
@@ -162,3 +171,57 @@ async def test_quint_failure_does_not_affect_earlier_passes(tmp_xdg, tmp_path):
         await review_requested._run_locked(cfg, pr_url=None)
     design.assert_awaited_once()
     mocks.restore.assert_called_once()
+
+
+def _comments(*bodies, author="bot"):
+    host = MagicMock()
+    host.discussion.comments = AsyncMock(
+        return_value=[MagicMock(body=b, author=MagicMock(login=author)) for b in bodies]
+    )
+    return host
+
+
+async def test_attempts_are_the_users_non_final_comments_and_nothing_is_stored(tmp_xdg):
+    repo = REPO
+    mixed = _comments("hello", f"x\n{QUINT_INCOMPLETE_MARKER}", f"done\n{QUINT_REVIEW_MARKER}")
+    assert await quint_review.count_incomplete_comments(mixed, repo, 1, "bot") == 1
+    assert await quint_review.count_incomplete_comments(_comments("a"), repo, 1, "bot") == 0
+    other = _comments(f"x\n{QUINT_INCOMPLETE_MARKER}", author="someone-else")
+    assert await quint_review.count_incomplete_comments(other, repo, 1, "bot") == 0
+
+
+async def test_unreadable_comments_give_no_count():
+    host = MagicMock()
+    from dotharness.code_host import CodeHostError
+
+    host.discussion.comments = AsyncMock(side_effect=CodeHostError("down"))
+    assert await quint_review.count_incomplete_comments(host, REPO, 1, "bot") is None
+
+
+async def test_call_passes_the_comment_count_as_prior_attempts(tmp_path):
+    cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
+    ctx = {"host": _comments(f"x\n{QUINT_INCOMPLETE_MARKER}"), "repo": REPO, "files": [], "base_branch": "main"}
+    run = AsyncMock(return_value=QuintPassResult("reported", True))
+    with (
+        patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
+        patch.object(quint_review, "_run_pass_for_pr", run),
+    ):
+        await review_requested._run_quint_pass(1, _cfg(tmp_path), ctx, str(tmp_path), {}, "bot", cycle)
+    assert run.call_args.args[-1] == 1
+
+
+async def test_inconclusive_count_skips_the_pass_this_cycle(tmp_path):
+    cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
+    ctx = {"host": MagicMock(), "repo": REPO}
+    with (
+        patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
+        patch.object(quint_review, "count_incomplete_comments", AsyncMock(return_value=None)),
+        patch.object(quint_review, "_run_pass_for_pr", AsyncMock()) as run,
+    ):
+        await review_requested._run_quint_pass(1, _cfg(tmp_path), ctx, str(tmp_path), {}, "bot", cycle)
+    run.assert_not_called()
+
+
+async def test_non_final_comment_does_not_count_as_done(tmp_xdg, tmp_path):
+    """The done lookup matches QUINT_REVIEW_MARKER by substring, which the non-final marker must not contain."""
+    assert QUINT_REVIEW_MARKER not in f"x\n{QUINT_INCOMPLETE_MARKER}"

@@ -714,3 +714,39 @@ def test_quint_key_is_lazy_so_inactive_state_bytes_are_unchanged(tmp_xdg):
     assert "quint_reviewed_prs" not in state_file.read_text()
     state.add_quint_reviewed_pr("acme-frontend", 1)
     assert state.get_quint_reviewed_prs("acme-frontend") == {1}
+
+
+def test_quint_attempts_key_is_lazy_and_counts_per_pr(tmp_xdg):
+    state_file = tmp_xdg / "state" / "acme-frontend" / "self_review.json"
+    assert state.get_quint_attempts("acme-frontend", 5) == 0
+    assert "quint_attempts" not in state.read_self_review_state("acme-frontend")
+    state.write_self_review_state("acme-frontend", [5])
+    assert "quint_attempts" not in state_file.read_text()
+    assert state.increment_quint_attempts("acme-frontend", 5) == 1
+    assert state.increment_quint_attempts("acme-frontend", 5) == 2
+    assert state.increment_quint_attempts("acme-frontend", 6) == 1
+    assert state.read_self_review_state("acme-frontend")["quint_attempts"] == {"5": 2, "6": 1}
+    assert state.get_quint_attempts("acme-frontend", 5) == 2
+    assert state.get_quint_attempts("acme-frontend", 9) == 0
+
+
+def test_quint_attempts_ignores_a_wrong_shaped_value(tmp_xdg):
+    state_file = tmp_xdg / "state" / "acme-frontend" / "self_review.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text('{"version": 1, "quint_attempts": [1, 2]}')
+    assert state.get_quint_attempts("acme-frontend", 1) == 0
+    assert state.prune_self_review_state("acme-frontend", {1})["quint_attempts"] == [1, 2]
+    assert state.increment_quint_attempts("acme-frontend", 1) == 1
+
+
+def test_prune_self_review_state_drops_quint_attempts_of_closed_prs(tmp_xdg):
+    state.increment_quint_attempts("acme-frontend", 7)
+    state.increment_quint_attempts("acme-frontend", 9)
+    result = state.prune_self_review_state("acme-frontend", {9})
+    assert result["quint_attempts"] == {"9": 1}
+    assert state.get_quint_attempts("acme-frontend", 7) == 0
+
+
+def test_attempts_key_stays_absent_when_pruning_a_file_without_it(tmp_xdg):
+    state.write_self_review_state("acme-frontend", [1])
+    assert "quint_attempts" not in state.prune_self_review_state("acme-frontend", {1})

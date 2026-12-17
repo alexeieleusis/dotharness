@@ -195,3 +195,34 @@ async def test_active_cycle_writes_key_only_for_marked_pr(tmp_xdg, tmp_path):
     assert "quint_reviewed_prs" not in path.read_text()
     await _cycle(tmp_path, 90)
     assert json.loads(path.read_text())["quint_reviewed_prs"] == [90]
+
+
+async def test_first_failed_run_is_counted_and_not_marked(tmp_xdg, tmp_path):
+    path = _done_state(91)
+    c = await _cycle(tmp_path, 91, result=QuintPassResult("incomplete", False, "slow", attempted=True))
+    assert c.run_pass.call_args.args[2].prior_attempts == 0
+    assert json.loads(path.read_text())["quint_attempts"] == {"91": 1}
+    assert 91 not in state.get_quint_reviewed_prs(_SLUG)
+
+
+async def test_second_run_gets_the_count_and_the_final_result_marks(tmp_xdg, tmp_path):
+    _done_state(92, quint_attempts={"92": 1})
+    c = await _cycle(tmp_path, 92, result=QuintPassResult("failed", True, "x"))
+    assert c.run_pass.call_args.args[2].prior_attempts == 1
+    assert state.get_quint_reviewed_prs(_SLUG) == {92}
+    assert state.get_quint_attempts(_SLUG, 92) == 1  # a marked run is not counted again
+
+
+async def test_unmarked_uncounted_failure_writes_no_attempts(tmp_xdg, tmp_path):
+    path = _done_state(93)
+    await _cycle(tmp_path, 93, result=QuintPassResult("failed", False, "x"))
+    assert "quint_attempts" not in path.read_text()
+
+
+async def test_inactive_never_reads_or_writes_attempts(tmp_xdg, tmp_path):
+    path = _done_state(94, reviewed_prs=[])
+    with patch.object(state, "get_quint_attempts") as get, patch.object(state, "increment_quint_attempts") as inc:
+        await _cycle(tmp_path, 94, enabled=False)
+    get.assert_not_called()
+    inc.assert_not_called()
+    assert "quint_attempts" not in path.read_text()
