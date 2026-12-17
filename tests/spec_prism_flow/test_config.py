@@ -371,6 +371,7 @@ def test_work_items_non_string_label_raises(tmp_path):
 
 def test_work_items_checkout_path_expanded(tmp_path):
     cfg = load_config(_write(tmp_path, WORK_ITEMS_TOML + 'checkout_path = "~/clone"\n'))
+    assert cfg.work_items is not None
     assert cfg.work_items.checkout_path == Path("~/clone").expanduser()
     assert cfg.work_items.host.working_directory == cfg.work_items.checkout_path
 
@@ -380,7 +381,7 @@ def test_work_items_host_selection_parsed(tmp_path):
         WORK_ITEMS_TOML
         + '[work_items.host]\nname = "mod:attr"\ntoken_cmd = "echo secret"\n[work_items.host.options]\nk = "v"\n'
     )
-    host = load_config(_write(tmp_path, body)).work_items.host
+    host = load_config(_write(tmp_path, body)).work_items.host  # ty: ignore[missing-union-attribute]
     assert host.name == "mod:attr"
     assert dict(host.options) == {"k": "v"}
     assert host.token_cmd == "echo secret"  # noqa: S105

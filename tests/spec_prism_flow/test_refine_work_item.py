@@ -24,7 +24,7 @@ def _doc(skip=(), title11="Open decisions log"):
 
 
 def _item(**kw):
-    return rwi.WorkItem(**({"title": "T-title", "body": "B-body", "comments": ("c1", "c2")} | kw))
+    return rwi.WorkItem(**({"title": "T-title", "body": "B-body", "comments": ("c1", "c2")} | kw))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.fixture

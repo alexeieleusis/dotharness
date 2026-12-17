@@ -38,11 +38,11 @@ def agent(monkeypatch):
 
     async def fake(backend, prompt, *, checkout_path, target_language="en", model=None, timeout=0):
         calls.append(prompt)
-        return fake.output
+        return fake.output  # ty: ignore[missing-attribute]
 
-    fake.output = _doc()
+    fake.output = _doc()  # ty: ignore[missing-attribute]
     monkeypatch.setattr(rwi, "run_refine_agent", fake)
-    fake.calls = calls
+    fake.calls = calls  # ty: ignore[missing-attribute]
     return fake
 
 

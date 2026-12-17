@@ -52,11 +52,11 @@ class _AbsentPlanConfig(PlanConfig):
         self.conventions_path = None
 
     @property  # type: ignore[override]
-    def workspace_dir(self) -> Path:
+    def workspace_dir(self) -> Path:  # ty: ignore[incompatible-property-override]
         raise ConfigError("plan.workspace_dir is required")  # noqa: TRY003
 
     @property  # type: ignore[override]
-    def phase_dir(self) -> Path:
+    def phase_dir(self) -> Path:  # ty: ignore[incompatible-property-override]
         raise ConfigError("plan.phase_dir is required")  # noqa: TRY003
 
 
