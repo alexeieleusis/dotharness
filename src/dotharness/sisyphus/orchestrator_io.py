@@ -69,7 +69,10 @@ def read_spf_config(path: Path) -> dict[str, Any] | None:
 def read_build_commands(path: Path) -> list[str] | None:
     """``build.commands`` from the file, or ``None`` when the file, the key or any command is absent."""
     data = read_spf_config(path)
-    cmds = data.get("build", {}).get("commands") if data else None
+    build = data.get("build") if data else None
+    if build is not None and not isinstance(build, dict):
+        raise OrchestratorError(f"{path}: build must be a table")
+    cmds = build.get("commands") if build else None
     if cmds is None:
         return None
     if not isinstance(cmds, list) or not all(isinstance(c, str) and c.strip() for c in cmds):
