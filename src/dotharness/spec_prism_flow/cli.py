@@ -1,11 +1,24 @@
 import asyncio
+import logging
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from dotharness.cli_common import fail
-from dotharness.spec_prism_flow import decompose, draft_phases, overview_stage, requirements_stage, review, workspace
+from dotharness.code_host import CodeHostError
+from dotharness.code_host.factory import create_code_host
+from dotharness.lock import LockHeld, clone_lock
+from dotharness.paths import DATA_DIR_TILDE
+from dotharness.spec_prism_flow import (
+    decompose,
+    draft_phases,
+    overview_stage,
+    refine_work_item,
+    requirements_stage,
+    review,
+    workspace,
+)
 from dotharness.spec_prism_flow.config import ConfigError, SpecPrismFlowConfig, load_config, resolve_config_path
 from dotharness.spec_prism_flow.decompose_journal import JOURNAL_FILENAME
 
@@ -63,6 +76,87 @@ def _load_cfg_or_raise(config_path: Path | None) -> SpecPrismFlowConfig:
         return load_config(resolve_config_path(str(config_path) if config_path else None).resolve())
     except ConfigError as e:
         fail(str(e))
+
+
+REFINE_EXIT_FAILED = 2
+REFINE_LOCK_DIR = f"{DATA_DIR_TILDE}/spec_prism_flow/locks"
+_REFINE_KNOWLEDGE_SUBDIR = "spec-prism-flow"
+
+
+def _refine_lock_subject(repository: str, label: str) -> Path:
+    """A path-shaped lock key that needs no clone: one lock per repository and selection label."""
+    return Path("/spec-prism-flow/refine-work-item") / repository.strip("/") / label
+
+
+async def _refine_run(cfg: SpecPrismFlowConfig, number: int | None, dry_run: bool) -> list[refine_work_item.ItemResult]:
+    wi = cfg.require_work_items()
+    template_path = cfg.harness.knowledge_dir / _REFINE_KNOWLEDGE_SUBDIR / requirements_stage.TEMPLATE_FILENAME
+    if not template_path.is_file():
+        fail(f"Requirements drafting template not found: {template_path}")
+    host = create_code_host(wi.host)
+    if not dry_run and (missing := refine_work_item.unsupported_operations(host)):
+        fail(f"the code host does not support: {', '.join(missing)}")
+    repo = await host.repository.resolve(wi.repository)
+    numbers = [number] if number is not None else await refine_work_item.select_items(host, repo, wi.label)
+    return await refine_work_item.refine_items(
+        host,
+        repo,
+        numbers,
+        template_text=template_path.read_text(),
+        label=wi.label,
+        backend=cfg.agent.backend,
+        checkout_path=wi.checkout_path,
+        target_language=cfg.target_language,
+        dry_run=dry_run,
+    )
+
+
+@plan_app.command("refine-work-item")
+def plan_refine_work_item(
+    number: Annotated[
+        int | None,
+        typer.Argument(min=1, help="Work item number. Omit to refine every open item carrying the selection label."),
+    ] = None,
+    config: ConfigOption = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Fetch, run the agent and validate, but write nothing to the host (no comment, body or label change).",
+        ),
+    ] = False,
+) -> None:
+    """Rewrite work item bodies into requirements documents, unattended (never prompts).
+
+    Per item: fetch, run the agent, validate, post a backup comment with the original body, replace the body
+    (ending in a processed marker), remove the selection label. Items whose body has the processed marker, or that
+    have a failure-marker comment, are skipped. A failed item gets a failure-marker comment (delete it to retry).
+    Selection mode is bounded by the host list limit; later runs pick up the rest.
+
+    Exit codes: 0 all items refined or skipped (also when another run holds the lock); 1 configuration or usage
+    error; 2 at least one item failed.
+    """
+    cfg = _load_cfg_or_raise(config)
+    try:
+        wi = cfg.require_work_items()
+        lock = clone_lock(_refine_lock_subject(wi.repository, wi.label), REFINE_LOCK_DIR)
+        with lock:
+            results = asyncio.run(_refine_run(cfg, number, dry_run))
+    except ConfigError as e:
+        fail(str(e))
+    except LockHeld:
+        logging.getLogger(__name__).info("refine work item: lock held, exiting")
+        return
+    except CodeHostError as e:
+        typer.echo(f"Error: host error ({type(e).__name__})", err=True)
+        raise typer.Exit(REFINE_EXIT_FAILED) from None
+
+    for result in results:
+        typer.echo(result.line())
+    if not results:
+        typer.echo("No work items selected.")
+    if any(r.outcome is refine_work_item.Outcome.FAILED for r in results):
+        raise typer.Exit(REFINE_EXIT_FAILED)
 
 
 @plan_app.command("init")
