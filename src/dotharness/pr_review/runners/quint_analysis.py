@@ -53,7 +53,8 @@ VIOLATION_MARKER = "[violation]"
 OBSERVED_MARKER = "[observed]"
 NOT_OBSERVED_MARKER = "[not observed]"
 
-# P2 limit (not user-settable, DEC-5). Applied to the one check that had no cap: `quint typecheck` inside `analyse`.
+# P2 limit (not user-settable, DEC-5). Reserved for the initial-state check added by a later phase;
+# deliberately not applied to `quint typecheck`, which stays bounded only by the shared deadline.
 INIT_CHECK_TIMEOUT_SECONDS = 10
 
 # Check statuses (R-1.3).
@@ -63,8 +64,9 @@ STATUS_ERROR = "error"
 STATUS_DID_NOT_FINISH = "did_not_finish"
 CheckStatus = Literal["done", "refused", "error", "did_not_finish"]
 
-# OD-4 (open): which output separates "the solver or Apalache refuses a construct" from a plain error.
-# No recorded refusal output exists in the repository, so these markers are provisional guesses.
+# OD-4: which output separates "the solver or Apalache refuses a construct" from a plain error.
+# These markers are PLACEHOLDERS: no recorded quint output exists yet. Replace them once the maintainer
+# supplies recorded output.
 REFUSAL_MARKERS = ("unsupported", "not supported", "unimplemented", "not implemented")
 
 
@@ -205,12 +207,10 @@ def classify_ending(res: _Run) -> CheckStatus:
     lowered = res.output.lower()
     if res.returncode != 0 and any(marker in lowered for marker in REFUSAL_MARKERS):
         return STATUS_REFUSED
-    if res.returncode == 0:
-        return STATUS_DONE
-    # A verdict ("violation", "not observed") means the process finished; judging it is model classification.
-    if any(m in res.output for m in (VIOLATION_MARKER, NOT_OBSERVED_MARKER)):
-        return STATUS_DONE
-    return STATUS_ERROR
+    # Only exit 0 is "done". `quint run` exits 1 on a violated invariant ("error: Invariant violated"), so a
+    # nonzero exit with a [violation] / [not observed] marker is still "error": the exit code alone cannot
+    # separate a violation from another failure, and judging the verdict is model classification.
+    return STATUS_DONE if res.returncode == 0 else STATUS_ERROR
 
 
 def _typecheck_result(res: _Run) -> TypecheckResult:
@@ -299,7 +299,7 @@ def analyse(
         logger.info("quint: %s: %.1fs", name, duration)  # no argv, env or output in logs (NF-4)
         return res
 
-    tc = timed("typecheck", build_typecheck_argv(quint, spec), INIT_CHECK_TIMEOUT_SECONDS)
+    tc = timed("typecheck", build_typecheck_argv(quint, spec))
     tc_result = _typecheck_result(tc)
     result = AnalysisResult(typecheck=tc_result, durations=durations, checks=checks)
     if not tc_result.passed:

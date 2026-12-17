@@ -194,11 +194,7 @@ def test_deadline_shared_across_steps(tmp_path):
         run=run,
         clock=lambda: t[0],
     )
-    assert seen == [
-        qa.INIT_CHECK_TIMEOUT_SECONDS,
-        800,
-        400,
-    ]  # typecheck (capped), invariants, w1; then the deadline is gone
+    assert seen == [1200, 800, 400]  # typecheck, invariants, w1; then the deadline is gone
     assert res.timed_out and [w.error for w in res.witnesses] == [True, True, True]
 
 
@@ -319,6 +315,8 @@ def test_status_done_refused_error_and_cap(tmp_path):
         ((0, RUN_OK), "done"),
         ((1, "error: construct is unsupported by the solver"), "refused"),
         ((1, "error: crashed"), "error"),
+        ((1, VIOLATION), "error"),
+        ((1, NOT_OBSERVED), "error"),
     ]
     for (rc, out), want in cases:
         res = qa.analyse(
@@ -385,11 +383,12 @@ def test_errored_check_does_not_stop_later_checks(tmp_path):
     assert _statuses(res)["invariants"] == "error"
 
 
-def test_typecheck_and_witness_caps(tmp_path):
+def test_init_check_timeout_constant_and_witness_cap(tmp_path):
     run = make_run(ok_script)
     cfg = QuintConfig(verify=False)
     qa.analyse(tmp_path / "s.qnt", cfg, witnesses=["w"], run=run)
-    assert run.calls[0][1]["timeout"] == qa.INIT_CHECK_TIMEOUT_SECONDS == 10
+    assert qa.INIT_CHECK_TIMEOUT_SECONDS == 10  # reserved for a later phase; not applied to the typecheck
+    assert run.calls[0][1]["timeout"] > qa.INIT_CHECK_TIMEOUT_SECONDS
     assert run.calls[1][1]["timeout"] == cfg.simulate_timeout_seconds
 
 
