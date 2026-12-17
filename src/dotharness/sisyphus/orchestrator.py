@@ -26,7 +26,7 @@ from typing import Any, NoReturn
 from dotharness.backends.phases import format_phase
 from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.limits import with_disclaimer
-from dotharness.fileio import TOMLDecodeError, atomic_write_json
+from dotharness.fileio import atomic_write_json
 from dotharness.sisyphus import prbody
 from dotharness.sisyphus.build_complete_rules import missing_handoff_clause
 from dotharness.sisyphus.cleanup import DELETED, KEPT, cleanup_branch
@@ -40,7 +40,7 @@ from dotharness.sisyphus.digest import (
     write_digest,
 )
 from dotharness.sisyphus.gate_plan_rules import gate_plan
-from dotharness.sisyphus.gate_rules import GateConfigError, GateEntry, GateFailure, gate_entries, gate_evidence
+from dotharness.sisyphus.gate_rules import GateFailure, gate_evidence
 from dotharness.sisyphus.gaterecord import write_gate_record
 from dotharness.sisyphus.git_output_rules import count_lines, parse_name_status, parse_numstat_added
 from dotharness.sisyphus.hostticket import HostTicketFetcher
@@ -55,6 +55,14 @@ from dotharness.sisyphus.orchestrator_contracts import (  # re-exported
     RunResult,
     SubprocessRunner,
     _Stop,
+)
+from dotharness.sisyphus.orchestrator_io import (  # re-exported
+    dump_spf_config,
+    load_refactor_input,
+    read_build_commands,
+    read_gate_entries,
+    read_refactor_records,
+    read_spf_config,
 )
 from dotharness.sisyphus.orchestrator_rules import (
     BRANCH_PREFIX,  # noqa: F401  # re-exported
@@ -74,7 +82,6 @@ from dotharness.sisyphus.orchestrator_rules import (
 from dotharness.sisyphus.paths import knowledge_file
 from dotharness.sisyphus.pick import LabelRemover, label_removal_number
 from dotharness.sisyphus.plan import leaf_stems, plan_path, read_leaf_scopes
-from dotharness.sisyphus.plan import read_spf_config as _read_spf_config
 from dotharness.sisyphus.prework_inputs import PreworkInputError, prework_set, vibeheal_configured
 from dotharness.sisyphus.prework_scope import (
     PreworkScopeError,
@@ -91,11 +98,9 @@ from dotharness.sisyphus.rails import (
     push_guard,
 )
 from dotharness.sisyphus.refactor_handoff import parse_listed_edits, scope_violations
-from dotharness.sisyphus.refactor_input_rules import refactor_input_problem
 from dotharness.sisyphus.resume import answer_path, consume_answer, is_parked, read_answer
 from dotharness.sisyphus.runrecord import STAGE_COMPLETE, RunRecord
 from dotharness.sisyphus.settled import is_settled
-from dotharness.sisyphus.spf_toml import UnsupportedTomlValueError, dump_toml
 from dotharness.sisyphus.stack import StackGroup, classify_paths, group_added_files, is_heavily_modified
 from dotharness.sisyphus.stages import (
     BUILD_RETRY_KEY,
@@ -205,77 +210,8 @@ FALLBACK_BASE = "main"  # last intake candidate when neither the base nor a loca
 # ------------------------------------------------------------------ helpers
 
 
-def _load_refactor_input(path: Path, *, strict: bool) -> list[Any]:
-    """The single reader of the refactor input file; ``strict`` picks the failure policy.
-
-    Strict: ``[]`` if the file is absent; a malformed top level, entry or missing ``REFACTOR_INPUT_KEYS`` key raises
-    ``OrchestratorError``. Lenient (PR body): the parsed top-level list unchanged, entries unvalidated, and ``[]`` for
-    any unusable file (``OSError``, ``ValueError`` incl. ``UnicodeDecodeError``/``JSONDecodeError``, ``RecursionError``
-    from deeply nested JSON, or a non-list top level); never raises.
-    """
-    if not strict:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
-            return []
-        return data if isinstance(data, list) else []
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise OrchestratorError(f"unreadable refactor input {path}: {exc}") from exc
-    problem = refactor_input_problem(data)
-    if problem is not None:
-        raise OrchestratorError(f"unreadable refactor input {path}: {problem}")
-    return data
-
-
-def _read_refactor_records(path: Path) -> list[Any]:
-    """Lenient view of the refactor input file for the PR body; see ``_load_refactor_input``."""
-    return _load_refactor_input(path, strict=False)
-
-
-def dump_spf_config(data: dict[str, Any]) -> str:
-    """Serialise a parsed config back to TOML: nested tables, arrays of tables, quoted keys and datetimes."""
-    try:
-        return dump_toml(data)
-    except UnsupportedTomlValueError as exc:
-        raise OrchestratorError(str(exc)) from exc
-
-
 def stop_report_path(record: RunRecord) -> Path:
     return record.path.with_name(record.path.name + STOP_SUFFIX)
-
-
-def read_spf_config(path: Path) -> dict[str, Any] | None:
-    """Read ``.spec-prism-flow.toml`` via the shared loader; ``None`` when the file is absent."""
-    try:
-        return _read_spf_config(path)
-    except (OSError, TOMLDecodeError) as exc:
-        raise OrchestratorError(f"cannot read {path}: {exc}") from exc
-
-
-def read_build_commands(path: Path) -> list[str] | None:
-    """``build.commands`` from the file, or ``None`` when the file, the key or any command is absent."""
-    data = read_spf_config(path)
-    cmds = data.get("build", {}).get("commands") if data else None
-    if cmds is None:
-        return None
-    if not isinstance(cmds, list) or not all(isinstance(c, str) and c.strip() for c in cmds):
-        raise OrchestratorError(f"{path}: build.commands must be a list of non-empty strings")
-    return list(cmds) or None
-
-
-def read_gate_entries(path: Path) -> list[GateEntry] | None:
-    """``[[build.gate]]`` entries, validated; ``None`` when the file, the table or the key is absent or empty."""
-    data = read_spf_config(path)
-    build = data.get("build") if data else None
-    raw = build.get("gate") if isinstance(build, dict) else None
-    try:
-        return gate_entries(path, raw)
-    except GateConfigError as exc:
-        raise OrchestratorError(str(exc)) from exc
 
 
 # --------------------------------------------------------------- the run
@@ -457,7 +393,7 @@ class _Run:
 
     def read_refactor_input(self, path: Path | None = None) -> list[dict[str, Any]]:
         """Entries of ``refactor-input.json`` (or of ``path``); ``[]`` if absent; malformed content raises."""
-        return _load_refactor_input(path or self.refactor_input_path, strict=True)
+        return load_refactor_input(path or self.refactor_input_path, strict=True)
 
     async def record_group_entry(
         self, record: StackGroup, ratios: Mapping[str, float] | None = None, path: Path | None = None
@@ -1072,7 +1008,7 @@ class _Run:
         """The pre-work PR description; never raises (the statement alone is the fallback)."""
         try:
             plan_dir = prbody.locate_plan_dir(self.spf, self.repo) or self.plan_dir
-            records = _read_refactor_records(self.prework_input_path)
+            records = read_refactor_records(self.prework_input_path)
             health, pattern = await self.prework_commits(records)
             max_chars = (
                 self.gh.max_body_chars if isinstance(self.gh, BodyLimitedPullRequestClient) else prbody.MAX_BODY_CHARS
@@ -1534,7 +1470,7 @@ class _Run:
             base_branch=self.effective_base,
             workspace=self.workspace,
             run_git=run_git,
-            refactor_records=_read_refactor_records(self.handoff_dir / REFACTOR_INPUT_FILE),
+            refactor_records=read_refactor_records(self.handoff_dir / REFACTOR_INPUT_FILE),
             refactor_handoff_dir=self.handoff_dir,
             prework_link=await self.prework_link(),
             max_chars=max_chars,
