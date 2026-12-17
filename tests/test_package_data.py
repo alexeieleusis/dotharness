@@ -67,7 +67,7 @@ NEW_KNOWLEDGE_FILES = {
     "pr-review/ci-fix-rebase-prompt.md",
     "pr-review/review-quint-triage.md",
     "pr-review/review-quint-spec.md",
-    "pr-review/review-quint-consolidate.md",
+    "pr-review/review-quint-integrate.md",
     "pr-review/review-quint-report.md",
 }
 

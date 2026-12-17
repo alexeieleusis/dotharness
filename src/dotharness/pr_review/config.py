@@ -30,7 +30,7 @@ valid_phases: tuple[str, ...] = (
     "local_review",
     "quint_triage",
     "quint_spec",
-    "quint_consolidate",
+    "quint_integrate",
     "quint_report",
 )
 _DEFAULT_BACKEND = "opencode"

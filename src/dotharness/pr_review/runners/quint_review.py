@@ -12,7 +12,7 @@ validation or a failed run raises :class:`TriageError`; whether that is a failed
 The spec step writes one ``.qnt`` per selected file under the ``quint_spec`` phase key, then runs the shared repair
 loop once on each. One file failing never stops the others.
 
-``run_quint_pass`` runs triage, spec, consolidate, analyse and report in order (FR-9.1 to FR-9.3). A D-15 failure
+``run_quint_pass`` runs triage, spec, integrate, analyse and report in order (FR-9.1 to FR-9.3). A D-15 failure
 (repair rounds exhausted) posts the harness failure comment and marks the PR. Every other failure or unfinished
 ending posts a harness comment too: a non-final one (``QUINT_INCOMPLETE_MARKER``, PR left unmarked, retried) until
 ``MAX_ATTEMPTS`` runs have been made, then the final one (``QUINT_REVIEW_MARKER``, PR marked).
@@ -52,19 +52,20 @@ from dotharness.pr_review.runners.quint_env import (
     check_quint_availability,
 )
 from dotharness.pr_review.runners.quint_prompts import (  # noqa: F401  (re-exported: tests and callers use these via this module)
-    CONSOLIDATE_TEMPLATE,
+    INTEGRATE_TEMPLATE,
     MAX_LISTED_FILES,
     MAX_TRACE_CHARS,
     REPORT_TEMPLATE,
     SKILL_NAMES,
     SPEC_TEMPLATE,
     TRIAGE_TEMPLATE,
-    build_consolidate_repair_prompt,
+    build_init_repair_prompt,
+    build_integrate_repair_prompt,
     build_spec_repair_prompt,
     describe_analysis,
     describe_pr,
-    render_consolidate_prompt,
     render_contract_prompt,
+    render_integrate_prompt,
     render_report_prompt,
     render_spec_prompt,
     render_triage_prompt,
@@ -147,7 +148,7 @@ async def triage(
     return result
 
 
-# --- typecheck repair loop (shared by the spec and consolidate steps, G-1) ---
+# --- typecheck repair loop (shared by the spec and integrate steps, G-1) ---
 
 MAX_REPAIR_ROUNDS = 3
 
@@ -476,22 +477,22 @@ async def _dependency_specs(
     return specs
 
 
-# --- consolidate step (FR-5.1, FR-5.2) ---
+# --- integrate step (R-3.7) ---
 
-CONSOLIDATE_PHASE = "quint_consolidate"
-CONSOLIDATED_NAME = "consolidated.qnt"
+INTEGRATE_PHASE = "quint_integrate"
+INTEGRATION_NAME = "integration.qnt"
 
-_ERR_CONSOLIDATE_NO_INPUT = "no specs to consolidate"
-_ERR_CONSOLIDATE_CALL_TIMED_OUT = "consolidate call timed out"
-_ERR_CONSOLIDATE_CALL_FAILED = "consolidate call failed"
-_ERR_CONSOLIDATE_NOT_WRITTEN = "consolidate call wrote no model file"
-_ERR_CONSOLIDATE_REPAIR_FAILED = "consolidated model did not typecheck after repair"
-_ERR_CONSOLIDATE_LOST_NAMES = "consolidated model lost an invariant or witness"
+_ERR_INTEGRATE_NO_INPUT = "no specs to integrate"
+_ERR_INTEGRATE_CALL_TIMED_OUT = "integrate call timed out"
+_ERR_INTEGRATE_CALL_FAILED = "integrate call failed"
+_ERR_INTEGRATE_REPAIR_FAILED = "integration model did not typecheck after repair"
+_ERR_INTEGRATE_LOST_NAMES = "integration model lost an invariant or observation"
 
 
 @dataclass(frozen=True)
-class ConsolidateOutcome:
-    """Result of the consolidate step. ``model`` is the written ``.qnt`` or None when the call itself failed.
+class IntegrateOutcome:
+    """Result of the integrate step. ``model`` is the integration model, or None when there is none: one module only,
+    or the agent found no cross-component property and wrote nothing. That is not a failure.
 
     ``failure`` is a fixed short reason (never backend output or Quint text); the step posts nothing (FR-7.4 is the
     report child's). ``repair`` is the repair-loop result when it ran.
@@ -506,9 +507,9 @@ class ConsolidateOutcome:
         return self.failure is None
 
 
-def consolidated_path(temp_dir: Path) -> Path:
-    """The fixed consolidated model path, directly inside ``temp_dir`` (OD-2)."""
-    return temp_dir / CONSOLIDATED_NAME
+def integrate_path(temp_dir: Path) -> Path:
+    """The fixed integration model path, directly inside ``temp_dir`` (OD-2)."""
+    return temp_dir / INTEGRATION_NAME
 
 
 def missing_names(model: Path, names: Sequence[str]) -> list[str]:
@@ -517,7 +518,7 @@ def missing_names(model: Path, names: Sequence[str]) -> list[str]:
     return [n for n in names if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(n)}(?![A-Za-z0-9_])", text)]
 
 
-async def consolidate_specs(
+async def integrate_specs(
     backend_for: BackendFor,
     *,
     knowledge_dir: Path,
@@ -530,30 +531,35 @@ async def consolidate_specs(
     required_names: Sequence[str] = (),
     repair_loop: RepairLoop = typecheck_with_repair,
     pr_section: str = "",
-) -> ConsolidateOutcome:
-    """Merge the per-file ``specs`` into one typechecking model in ``temp_dir`` with one backend call (FR-5.1).
+) -> IntegrateOutcome:
+    """Build an integration model that imports the module ``specs`` and may state a cross-component property.
 
-    The backend comes only from ``backend_for("quint_consolidate")`` and runs with ``temp_dir`` as its working
-    directory, told the one path it may write; the clone is only named as a read-only source (NG4, O-5). Then the
-    shared repair loop runs once. Any failure (no input, call failed or timed out, no file written, repair failed or
-    errored, or a name in ``required_names`` missing from the model, FR-5.2) is returned as a fixed-reason outcome;
-    nothing is posted.
+    One module has nothing to integrate: no call, no model. With two or more, one backend call from
+    ``backend_for("quint_integrate")`` runs with ``temp_dir`` as its working directory, told the one path it may write;
+    the clone is only named as a read-only source (NG4, O-5). An agent that finds no cross-component property writes
+    nothing: no model, not a failure. A written model goes through the shared repair loop once. Any failure (no input,
+    call failed or timed out, repair failed or errored, or a name in ``required_names`` missing from the model, OD-9:
+    only the integration module's own names are required, the imported modules keep theirs) is returned as a
+    fixed-reason outcome; nothing is posted.
     """
     if not specs:
-        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_NO_INPUT)
-    model = consolidated_path(temp_dir)
-    backend = backend_for(CONSOLIDATE_PHASE)
-    prompt = render_consolidate_prompt(
+        return IntegrateOutcome(None, None, _ERR_INTEGRATE_NO_INPUT)
+    if len(specs) == 1:
+        return IntegrateOutcome(None, None, None)
+    model = integrate_path(temp_dir)
+    backend = backend_for(INTEGRATE_PHASE)
+    prompt = render_integrate_prompt(
         knowledge_dir, specs, model=model, clone_dir=clone_dir, skills_dir=skills_dir, pr_section=pr_section
     )
     try:
         completed = await backend.run(prompt, str(temp_dir), context=pr_context)
     except subprocess.TimeoutExpired:
-        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_CALL_TIMED_OUT)
+        return IntegrateOutcome(None, None, _ERR_INTEGRATE_CALL_TIMED_OUT)
     if completed.returncode != 0:
-        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_CALL_FAILED)
+        return IntegrateOutcome(None, None, _ERR_INTEGRATE_CALL_FAILED)
     if not model.is_file():
-        return ConsolidateOutcome(None, None, _ERR_CONSOLIDATE_NOT_WRITTEN)
+        logger.info("quint: the integrate step wrote no model; no cross-component property")
+        return IntegrateOutcome(None, None, None)
 
     async def run_agent(repair_prompt: str) -> subprocess.CompletedProcess[bytes]:
         return await backend.run(repair_prompt, str(temp_dir), context=pr_context)
@@ -562,16 +568,16 @@ async def consolidate_specs(
         repair = await repair_loop(
             model,
             typecheck=typecheck,
-            build_repair_prompt=lambda error_text: build_consolidate_repair_prompt(model, error_text),
+            build_repair_prompt=lambda error_text: build_integrate_repair_prompt(model, error_text),
             run_agent=run_agent,
         )
     except RepairError as e:
-        return ConsolidateOutcome(model, None, str(e))
+        return IntegrateOutcome(model, None, str(e))
     if not repair.passed:
-        return ConsolidateOutcome(model, repair, _ERR_CONSOLIDATE_REPAIR_FAILED)
+        return IntegrateOutcome(model, repair, _ERR_INTEGRATE_REPAIR_FAILED)
     if missing_names(model, required_names):
-        return ConsolidateOutcome(model, repair, _ERR_CONSOLIDATE_LOST_NAMES)
-    return ConsolidateOutcome(model, repair, None)
+        return IntegrateOutcome(model, repair, _ERR_INTEGRATE_LOST_NAMES)
+    return IntegrateOutcome(model, repair, None)
 
 
 # --- report step, failure semantics, timeouts and pilot logging (FR-7.1, FR-7.2, FR-7.4, FR-9.1 to FR-9.3, FR-11.1) ---
@@ -601,14 +607,15 @@ FAILURE_COMMENT = (
 )
 _FAIL_UNEXPECTED = "unexpected error"
 _FAIL_ALL_SPECS = "no spec could be written"
-_FAIL_ANALYSIS_TYPECHECK = "consolidated model failed its final typecheck"
+_FAIL_ANALYSIS_TYPECHECK = "analysed model failed its final typecheck"
 _FAIL_REPORT = "report call failed or its comment was not confirmed"
 _FAIL_TIMEOUT = "step exceeded its time limit"
 _FAIL_BUDGET = "pass exceeded its time budget"
 _FAIL_ANALYSIS_NO_RESULT = "analysis timed out before any result"
+INTEGRATION_LABEL = "integration model"
 
 _INVARIANT_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(inv\w*)", re.IGNORECASE | re.MULTILINE)
-_WITNESS_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(observed\w*|wit\w*)", re.IGNORECASE | re.MULTILINE)
+_OBSERVATION_RE = re.compile(r"^\s*(?:pure\s+)?observation\s+(\w+)", re.MULTILINE)
 
 
 def _fill_post_placeholders(variables: Mapping[str, str], pr_number: int, repo_name: str) -> dict[str, str]:
@@ -688,9 +695,9 @@ class QuintPassResult:
 
 
 def discover_names(model: Path) -> tuple[list[str], list[str]]:
-    """Invariant and witness names declared in ``model``: ``val inv*`` and ``val observed*``/``val wit*``."""
+    """Invariant and observation names declared in ``model``: ``val inv*`` and ``observation <name>`` (D-C8)."""
     text = model.read_text(encoding="utf-8", errors="replace")
-    return list(dict.fromkeys(_INVARIANT_RE.findall(text))), list(dict.fromkeys(_WITNESS_RE.findall(text)))
+    return list(dict.fromkeys(_INVARIANT_RE.findall(text))), list(dict.fromkeys(_OBSERVATION_RE.findall(text)))
 
 
 def extract_assumptions(model: Path) -> list[str]:
@@ -747,6 +754,8 @@ class _QuintPass:
         self.server: ApalacheServer | None = None
         self.stack: ExitStack | None = None  # closes the per-pass Apalache server when the pass ends
         self.apalache: Callable[..., AbstractContextManager[ApalacheServer]] = apalache_server
+        self.repair_init_hook: RepairInitAsync | None = None
+        self.integration: Path | None = None  # the integration model, once built (picks the repair agent)
 
     def backend_for(self, phase: str) -> Backend:
         self.backends[phase] = self._backend_for(phase)
@@ -781,6 +790,37 @@ class _QuintPass:
             init_check=True,
             server=self.server,
         )
+
+    async def repair_init(self, spec: Path, result: AnalysisResult) -> None:
+        """Default init repair (R-1.10): one agent call, then a typecheck. Raises when it fails, so the first
+        analysis is kept. The result's Quint text goes nowhere: the agent re-derives the problem from the file."""
+        if self.repair_init_hook is not None:
+            await self.repair_init_hook(spec, result)
+            return
+        phase = INTEGRATE_PHASE if spec == self.integration else SPEC_PHASE
+        backend = self.backend_for(phase)
+        completed = await asyncio.wait_for(
+            backend.run(build_init_repair_prompt(spec), str(spec.parent), context=self.args.pr_context),
+            timeout=max(self.limited().step_timeout_minutes * 60, 1.0),
+        )
+        if completed.returncode != 0:
+            raise RepairError(_ERR_REPAIR_CALL_FAILED)
+        checked = await asyncio.to_thread(self.typecheck, spec)
+        if not checked.passed:
+            raise RepairError(_ERR_REPAIR_FAILED)
+
+    def bridge_repair_init(self, loop: asyncio.AbstractEventLoop) -> quint_analysis.RepairInit:
+        """The sync ``RepairInit`` for the analysis worker thread: runs :meth:`repair_init` on the pass's loop."""
+
+        def bridge(spec: Path, result: AnalysisResult) -> None:
+            future = asyncio.run_coroutine_threadsafe(self.repair_init(spec, result), loop)
+            try:
+                future.result(timeout=max(self.limited().step_timeout_minutes * 60, 1.0) + 5)
+            except BaseException:
+                future.cancel()
+                raise
+
+        return bridge
 
     def _text(self, step: str, cause: str) -> str:
         backend = self.backends.get(f"quint_{step}")
@@ -853,6 +893,9 @@ class PassArgs:
     prior_attempts: int = 0  # failed runs of this PR already counted by the runner
 
 
+RepairInitAsync = Callable[[Path, AnalysisResult], Awaitable[None]]
+
+
 @dataclass(frozen=True)
 class QuintHooks:
     """Optional collaborators of a pass; tests replace them."""
@@ -864,6 +907,9 @@ class QuintHooks:
     clock: Callable[[], float] = time.monotonic
     temp_base: Path | None = None
     apalache: Callable[..., AbstractContextManager[ApalacheServer]] = apalache_server  # one server per pass (R-6.1)
+    # Repairs a module whose initial state is invalid (R-1.10), by editing the file in place; async, bridged to the
+    # sync analysis thread. None: the default, one call to the module's own step agent.
+    repair_init: RepairInitAsync | None = None
 
 
 async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
@@ -894,12 +940,22 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
         p.server = p.stack.enter_context(p.apalache(p.quint, java_available=a.java_available))
 
     files = triaged.files
-    model = await _spec_and_consolidate(p, files, temp_dir)
-    analysis = await _analyse(p, model)
+    modules, integration = await _spec_and_integrate(p, files, temp_dir)
+    analysis = await _analyse(p, modules, integration)
+    labels = {path: f.path for f, path in modules}
+    paths = [path for _, path in modules]
+    model = integration or paths[-1]
+    if integration is not None:
+        labels[integration] = INTEGRATION_LABEL
+    assumptions = list(
+        dict.fromkeys(
+            x for path in [*paths, *([integration] if integration else [])] for x in extract_assumptions(path)
+        )
+    )
     prompt = render_report_prompt(
         a.knowledge_dir,
         _fill_post_placeholders(a.host_variables, a.pr_number, a.repo_name),
-        describe_analysis(files, extract_assumptions(model), analysis, model),
+        describe_analysis(files, assumptions, analysis, model, labels),
         a.pr_section,
     )
 
@@ -926,8 +982,11 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
     return QuintPassResult(OUTCOME_REPORTED, True)
 
 
-async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], temp_dir: Path) -> Path:
-    """Spec per file, then consolidate; returns the consolidated model or raises :class:`_Stop`."""
+async def _spec_and_integrate(
+    p: _QuintPass, files: Sequence[SelectedFile], temp_dir: Path
+) -> tuple[list[tuple[SelectedFile, Path]], Path | None]:
+    """Spec per file, then the integration model; returns the modules (file, spec) in generation order and the
+    integration model or None (R-3.7), or raises :class:`_Stop`."""
     a, pilot = p.args, p.pilot
     if p.remaining() <= 0:
         raise p.unfinished("spec", _FAIL_BUDGET)
@@ -953,48 +1012,57 @@ async def _spec_and_consolidate(p: _QuintPass, files: Sequence[SelectedFile], te
     if p.remaining() <= 0 and not any(o.ok for o in specs):
         raise p.unfinished("spec", _FAIL_BUDGET)
     pilot.repairs += [o.repair for o in specs if o.repair is not None]
-    good = [o for o in specs if o.ok]
+    good = [o for o in specs if o.ok and o.spec is not None]
     if not good:
         if any(o.repair is not None and not o.repair.passed for o in specs):
             raise await p.exhausted("spec")
         raise p.failed("spec", _FAIL_ALL_SPECS)
 
-    paths = [o.spec for o in good if o.spec is not None]
-    required = list(dict.fromkeys(n for path in paths for names in p.discover(path) for n in names))
+    modules = [(o.file, cast(Path, o.spec)) for o in good]
     outcome = await p.timed(
-        "consolidate",
-        lambda: consolidate_specs(
+        "integrate",
+        lambda: integrate_specs(
             p.backend_for,
             knowledge_dir=a.knowledge_dir,
-            specs=paths,
+            specs=[path for _, path in modules],
             pr_context=a.pr_context,
             clone_dir=a.clone_dir,
             skills_dir=a.skills_dir,
             temp_dir=temp_dir,
             typecheck=p.typecheck,
-            required_names=required,
             pr_section=a.pr_section,
         ),
     )
     if outcome.repair is not None:
         pilot.repairs.append(outcome.repair)
-    if not outcome.ok or outcome.model is None:
+    if not outcome.ok:
         if outcome.repair is not None and not outcome.repair.passed:
-            raise await p.exhausted("consolidate")
-        raise p.failed("consolidate", outcome.failure or _FAIL_ALL_SPECS)
-    return outcome.model
+            raise await p.exhausted("integrate")
+        raise p.failed("integrate", outcome.failure or _FAIL_ALL_SPECS)
+    model = outcome.model
+    if model is not None and not any(p.discover(model)):
+        # An integration model with no invariant or observation of its own states no cross-component property (OD-9).
+        logger.info("quint: the integration model declares nothing of its own; analysing the modules only")
+        model = None
+    return modules, model
 
 
-async def _analyse(p: _QuintPass, model: Path) -> AnalysisResult:
-    invariants, witnesses = p.discover(model)
+async def _analyse(
+    p: _QuintPass, modules: Sequence[tuple[SelectedFile, Path]], integration: Path | None
+) -> AnalysisResult:
+    """Analyse each spec module, then the integration model if one exists (R-3.9), under the one step deadline."""
+    p.integration = integration
     analysis: AnalysisResult = await p.timed(
         "analyse",
         lambda: asyncio.to_thread(
-            p.analyse_fn,
-            model,
+            quint_analysis.analyse_modules,
+            [path for _, path in modules],
+            integration,
             p.limited(),
-            invariants=invariants,
-            witnesses=witnesses,
+            analyse_fn=p.analyse_fn,
+            discover=p.discover,
+            repair_init=p.bridge_repair_init(asyncio.get_running_loop()),
+            clock=p.clock,
             java_available=p.args.java_available,
             binary=p.binary,
             server=p.server,
@@ -1017,7 +1085,7 @@ async def run_quint_pass(
     args: PassArgs,
     hooks: QuintHooks | None = None,
 ) -> QuintPassResult:
-    """Run triage, spec, consolidate, analyse and report in order, with one pilot log record (FR-11.1).
+    """Run triage, spec, integrate, analyse and report in order, with one pilot log record (FR-11.1).
 
     Backends come only from ``backend_for(step)``; none falls back to another (FR-9.2). Any failure other than D-15
     ends in a harness comment (see :func:`_end_attempt`): non-final with ``marked=False`` so the pass retries next
@@ -1049,7 +1117,7 @@ async def run_quint_pass(
             quint_analysis.analysis_dir(quint.keep, base=hooks.temp_base) as temp_dir,
             ExitStack() as stack,
         ):
-            state.stack, state.apalache = stack, hooks.apalache
+            state.stack, state.apalache, state.repair_init_hook = stack, hooks.apalache, hooks.repair_init
             result = await _steps(state, temp_dir)
     except _Stop as stop:
         result = stop.result
@@ -1103,7 +1171,7 @@ async def prepare_quint_cycle(
     identity_check = repo_identity_check(config, host, repo)
 
     def backend_for(phase: str) -> Backend:
-        # Only triage runs inside the repository clone. The spec, consolidate, repair and report phases run in a
+        # Only triage runs inside the repository clone. The spec, integrate, repair and report phases run in a
         # scratch temp dir that is not a git repo, so the identity check would always fail there.
         check = identity_check if phase == TRIAGE_PHASE else None
         # Each quint phase may run as long as step_timeout_minutes, so the backend call limit follows it instead of the

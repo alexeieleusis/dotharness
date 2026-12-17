@@ -13,8 +13,10 @@ The Analysis result section below lists these items:
 - what was modelled
 - the assumptions in the model
 - which invariants held and which the checker found violated
-- which witnesses the checker reached, did not reach or could not settle (unknown)
+- which observations (scenarios) the checker reached, did not reach or could not settle (unknown)
 - the model class: checked, or a model defect
+- when there is more than one module, the same items for each module and for the integration model (the model that
+  imports the modules and states cross-component properties), each under its own heading
 - the state of the exhaustive check
 - checker traces for violations found in this run
 
@@ -28,12 +30,12 @@ Use only that section. Do not run the checker yourself. Do not change any file.
    finds no violation shows only that the model has none, within the limits it was checked to.
 3. The assumptions, shown prominently near the top. Copy each one in plain words. Mark each assumption that the
    model added and that does not come from the code.
-4. The invariants and witnesses, each stated in terms of the changed code or its domain, with its result.
+4. The invariants and observations, each stated in terms of the changed code or its domain, with its result.
 5. A "Does not cover" list: what the model leaves out, what was not checked, and anything that did not finish.
 6. This disclosure, word for word, in its own paragraph:
    "These findings come from an agent-written model of the change, not from the code itself or from running it."
 
-A witness marked unknown was not seen in simulation and the exhaustive check could not settle it. Report it as
+An observation marked unknown was not seen in simulation and the exhaustive check could not settle it. Report it as
 "unknown". Never write "not reached" for it.
 
 A model class other than "checked" describes the model, not the code. Report each model defect marked as a limit of the

@@ -21,7 +21,7 @@ TRIAGE_TEMPLATE = "review-quint-triage.md"
 MAX_LISTED_FILES = 500
 SPEC_TEMPLATE = "review-quint-spec.md"
 SKILL_NAMES = ("quint-modeling", "quint-lang", "quint-verification")
-CONSOLIDATE_TEMPLATE = "review-quint-consolidate.md"
+INTEGRATE_TEMPLATE = "review-quint-integrate.md"
 REPORT_TEMPLATE = "review-quint-report.md"
 MAX_TRACE_CHARS = 4000
 MAX_TITLE_CHARS = 200
@@ -135,7 +135,7 @@ def build_spec_repair_prompt(spec: Path, error_text: str) -> str:
     )
 
 
-def render_consolidate_prompt(
+def render_integrate_prompt(
     knowledge_dir: Path,
     specs: Sequence[Path],
     *,
@@ -144,26 +144,37 @@ def render_consolidate_prompt(
     skills_dir: Path,
     pr_section: str = "",
 ) -> str:
-    """The template plus a Task section naming the input specs, the output path and the skills (FR-5.1)."""
-    template = render_prompt((knowledge_dir / CONSOLIDATE_TEMPLATE).read_text(encoding="utf-8"), {})
+    """The template plus a Task section naming the module specs, the output path and the skills (R-3.7)."""
+    template = render_prompt((knowledge_dir / INTEGRATE_TEMPLATE).read_text(encoding="utf-8"), {})
     skills = "\n".join(f"- {(skills_dir / name).resolve()}" for name in SKILL_NAMES)
     inputs = "\n".join(f"- {spec}" for spec in specs)
     return _with_pr(
         f"{template.rstrip()}\n\n## Task\n\n"
-        f"- Input specs, one per changed file (read-only):\n{inputs}\n"
+        f"- Module specs, one per modelled file (read-only, in the same directory as the output):\n{inputs}\n"
         f"- Repository checkout (read-only): {clone_dir}\n"
-        f"- Write the merged model to exactly this path: {model}\n"
+        f"- Write the integration model to exactly this path, or write nothing if there is no cross-component "
+        f"property: {model}\n"
         f"- Skills, by absolute path:\n{skills}\n",
         pr_section,
     )
 
 
-def build_consolidate_repair_prompt(model: Path, error_text: str) -> str:
-    """The repair prompt for the consolidate step; the Quint error text goes only to the agent (FR-5)."""
+def build_integrate_repair_prompt(model: Path, error_text: str) -> str:
+    """The repair prompt for the integrate step; the Quint error text goes only to the agent (FR-5)."""
     return (
-        f"The merged Quint model at {model} does not typecheck. Fix it in place. Edit only that file. Change "
-        f"nothing else. Do not ask questions. Keep every `// ASSUMPTION:` comment and every invariant and witness "
-        f"name. The typechecker reported:\n\n{error_text}\n"
+        f"The Quint integration model at {model} does not typecheck. Fix it in place. Edit only that file. Change "
+        f"nothing else. Never edit the module specs it imports. Do not ask questions. Keep every `// ASSUMPTION:` "
+        f"comment and every invariant and observation name. The typechecker reported:\n\n{error_text}\n"
+    )
+
+
+def build_init_repair_prompt(spec: Path) -> str:
+    """The repair prompt for a model whose initial state is not valid (R-1.10). No tool output is included."""
+    return (
+        f"The Quint model at {spec} has an initial state that is not valid: its `init` action cannot run, or it "
+        f"starts in a state that already breaks an invariant. Fix `init` in place so that it establishes a valid "
+        f"state. Edit only that file. Change nothing else. Do not ask questions. Keep every `// ASSUMPTION:` "
+        f"comment and every invariant and observation name.\n"
     )
 
 
@@ -215,23 +226,44 @@ def _describe_witnesses(result: AnalysisResult) -> list[str]:
     return lines or ["- (none checked)"]
 
 
-def describe_analysis(
-    files: Sequence[SelectedFile], assumptions: Sequence[str], result: AnalysisResult, model: Path
-) -> str:
-    """The analysis section of the report prompt. Traces appear only for violations found in this pass (D-4)."""
-    out = ["## Analysis result", "", "Modelled files:"]
-    out += [f"- {_one_line(f.path)}: {_one_line(f.behaviour)}" for f in files] or ["- (none)"]
-    out += ["", "Assumptions recorded in the model:"]
-    out += [f"- {_one_line(a)}" for a in assumptions] or ["- (none recorded)"]
-    out += ["", "Invariants (checked by random simulation):"]
-    out += _describe_invariants(result)
+def _describe_result(result: AnalysisResult) -> list[str]:
+    out = ["Invariants (checked by random simulation):", *_describe_invariants(result)]
     out += ["", f"Model class: {result.model_class}", *_describe_model_class(result)]
-    out += ["", "Witnesses (is the scenario reachable?):"]
-    out += _describe_witnesses(result)
+    out += ["", "Witnesses (is the scenario reachable?):", *_describe_witnesses(result)]
     verify = result.verify or "not run"
     out += ["", f"Exhaustive check (verify): {verify}"]
     if result.verify == quint_analysis.VERIFY_VIOLATION:
         out.append(f"Checker trace from this run:\n{_trim(result.verify_trace)}")
+    return out
+
+
+def describe_analysis(
+    files: Sequence[SelectedFile],
+    assumptions: Sequence[str],
+    result: AnalysisResult,
+    model: Path,
+    labels: Mapping[Path, str] | None = None,
+) -> str:
+    """The analysis section of the report prompt. Traces appear only for violations found in this pass (D-4).
+
+    With more than one analysed module (R-3.9) each gets its own block, named by ``labels`` (spec path -> source file
+    path, or the integration label) so no temporary path reaches the report.
+    """
+    out = ["## Analysis result", "", "Modelled files:"]
+    out += [f"- {_one_line(f.path)}: {_one_line(f.behaviour)}" for f in files] or ["- (none)"]
+    out += ["", "Assumptions recorded in the model:"]
+    out += [f"- {_one_line(a)}" for a in assumptions] or ["- (none recorded)"]
+    if len(result.modules) > 1:
+        for record in result.modules:
+            name = (labels or {}).get(record.spec, "module")
+            kind = "Integration model" if record.integration else "Module"
+            out += ["", f"### {kind}: {name}", ""]
+            out += _describe_result(record.result)
+            if record.limit:
+                out.append("The initial state stayed invalid after one repair: a limit of the model.")
+    else:
+        out.append("")
+        out += _describe_result(result)
     if result.timed_out:
         out.append("The analysis reached its time limit. The results above are partial. Say so in the comment.")
     out += ["", f"The model file (read-only, for your reference): {model}", ""]

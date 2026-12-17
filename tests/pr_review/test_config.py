@@ -1233,7 +1233,7 @@ def test_quint_section_not_a_table_rejected(tmp_path):
         load_config(p)
 
 
-_QUINT_PHASES = ("quint_triage", "quint_spec", "quint_consolidate", "quint_report")
+_QUINT_PHASES = ("quint_triage", "quint_spec", "quint_integrate", "quint_report")
 
 
 def test_quint_phase_keys_resolve_and_fall_back_to_harness_backend(tmp_path):

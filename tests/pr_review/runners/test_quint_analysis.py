@@ -878,3 +878,40 @@ def test_analyse_directory_with_given_server_starts_none(tmp_path):
         tmp_path, QuintConfig(), analyse_fn=analyse_fn, discover=_discover, apalache=apalache, server=given
     )
     assert calls[0][1]["server"] is given
+
+
+def test_integration_model_is_analysed_last_with_only_its_own_names(tmp_path):
+    """R-3.9 with the real name discovery: imported modules keep their names, the integration module adds its own."""
+    from dotharness.pr_review.runners.quint_review import discover_names
+
+    mod = tmp_path / "01_lib_helper_go.qnt"
+    mod.write_text("module a {\n  val invA = true\n  observation Seen = true\n}\n")
+    other = tmp_path / "02_src_App_java.qnt"
+    other.write_text("module b {\n  val invB = true\n}\n")
+    integ = tmp_path / "integration.qnt"
+    integ.write_text(
+        "module i {\n  import a.*\n  import b.*\n  val invCross = invA and invB\n  observation Both = true\n}\n"
+    )
+    calls = []
+    analyse_fn = _fake_analyse(lambda name, n: _module_result(), calls)
+    res = qa.analyse_modules([mod, other], integ, QuintConfig(), analyse_fn=analyse_fn, discover=discover_names)
+    assert [c[0] for c in calls] == [mod.name, other.name, integ.name]
+    assert calls[2][1]["invariants"] == ["invCross"] and calls[2][1]["witnesses"] == ["Both"]
+    assert calls[0][1]["witnesses"] == ["Seen"]
+    assert res.modules[-1].integration and not res.modules[0].integration
+
+
+def test_describe_analysis_names_each_module_by_label_and_hides_temp_paths(tmp_path):
+    a, b, integ = tmp_path / "01_a.qnt", tmp_path / "02_b.qnt", tmp_path / "integration.qnt"
+    records = [
+        qa.ModuleRecord(a, False, _module_result(invariants=["invA"])),
+        qa.ModuleRecord(b, False, _module_result(qa.MODEL_DEADLOCK, invariants=["invB"])),
+        qa.ModuleRecord(integ, True, _module_result(invariants=["invCross"])),
+    ]
+    result = _module_result(invariants=["invCross"])
+    result.modules = records
+    labels = {a: "lib/a.go", b: "src/B.java", integ: "integration model"}
+    text = qp.describe_analysis([], [], result, integ, labels)
+    assert "### Module: lib/a.go" in text and "### Module: src/B.java" in text
+    assert "### Integration model: integration model" in text and "invCross: no violation found" in text
+    assert "01_a.qnt" not in text and "deadlock" in text

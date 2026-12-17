@@ -1,7 +1,7 @@
 """Deterministic Quint analysis step (no backend call, no phase key).
 
 Runs typecheck, invariant search, witness runs and an optional Apalache verify
-on one consolidated ``.qnt`` spec inside a temp dir outside the clone. The
+on one ``.qnt`` spec module (then the integration model) inside a temp dir outside the clone. The
 whole analysis counts as one step bounded by ``step_timeout_minutes``.
 
 Everything returned here is data only: raw Quint error text and traces are for

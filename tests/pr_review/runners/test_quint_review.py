@@ -335,7 +335,7 @@ class SpecEnv:
 def test_spec_template_has_required_instructions():
     text = (KNOWLEDGE / qr.SPEC_TEMPLATE).read_text()
     assert render_prompt(text, {}) == text
-    for word in ("not ask questions", "ASSUMPTION", "observation definition", "@source", "NOT FROM CODE"):
+    for word in ("not ask questions", "ASSUMPTION", "`observation` keyword", "@source", "NOT FROM CODE"):
         assert word in text
     for name in qr.SKILL_NAMES:
         assert name in text
@@ -445,13 +445,13 @@ async def test_default_repair_loop_runs_real_helper_with_error_text_to_agent_onl
     assert str(out[0].spec) in env.backend.runs[1][0] and "QNT404" not in repr(out)
 
 
-# --- consolidate step ---
+# --- integrate step ---
 
 
-class ConsolidateBackend:
+class IntegrateBackend:
     """Fake backend: writes the model named in the prompt, unless told to fail or to write ``content``."""
 
-    def __init__(self, code=0, write=True, exc=None, content="module m { val inv1 = true\n val witA = true }"):
+    def __init__(self, code=0, write=True, exc=None, content="module m { val inv1 = true\n observation witA = true }"):
         self.code, self.write, self.exc, self.content = code, write, exc, content
         self.runs: list[tuple[str, str, str | None]] = []
 
@@ -459,21 +459,21 @@ class ConsolidateBackend:
         self.runs.append((instructions, cwd, context))
         if self.exc:
             raise self.exc
-        marker = "Write the merged model to exactly this path: "
+        marker = "Write the integration model to exactly this path, or write nothing if there is no cross-component property: "
         if self.write and self.code == 0 and marker in instructions:
             line = next(ln for ln in instructions.splitlines() if marker in ln)
             Path(line.split(marker)[1]).write_text(self.content)
         return subprocess.CompletedProcess(["fake"], self.code, b"secret backend output", b"")
 
 
-class ConsolidateEnv:
+class IntegrateEnv:
     def __init__(self, tmp_path, backend=None, repair_passes=True):
         self.temp = tmp_path / "tmp"
         self.temp.mkdir()
         self.specs = [self.temp / "01_a.qnt", self.temp / "02_b.qnt"]
         for s in self.specs:
             s.write_text("module x {}")
-        self.backend = backend or ConsolidateBackend()
+        self.backend = backend or IntegrateBackend()
         self.phases: list[str] = []
         self.repairs: list[Path] = []
         self.repair_passes = repair_passes
@@ -487,7 +487,7 @@ class ConsolidateEnv:
         return qr.RepairResult(self.repair_passes, 0, 1)
 
     async def go(self, specs=None, required_names=()):
-        return await qr.consolidate_specs(
+        return await qr.integrate_specs(
             self.backend_for,
             knowledge_dir=KNOWLEDGE,
             specs=self.specs if specs is None else specs,
@@ -501,62 +501,78 @@ class ConsolidateEnv:
         )
 
 
-def test_consolidate_template_has_required_instructions():
-    text = (KNOWLEDGE / qr.CONSOLIDATE_TEMPLATE).read_text()
+def test_integrate_template_has_required_instructions():
+    text = (KNOWLEDGE / qr.INTEGRATE_TEMPLATE).read_text()
     assert render_prompt(text, {}) == text
-    for word in ("not ask questions", "ASSUMPTION", "exactly its original name", "witness", "invariant"):
+    for word in ("not ask questions", "ASSUMPTION", "observation", "invariant", "imports", "write nothing"):
         assert word in text
     for name in qr.SKILL_NAMES:
         assert name in text
 
 
-async def test_consolidate_makes_one_call_with_phase_and_writes_in_temp_dir(tmp_path):
-    env = ConsolidateEnv(tmp_path)
+async def test_integrate_makes_one_call_with_phase_and_writes_in_temp_dir(tmp_path):
+    env = IntegrateEnv(tmp_path)
     out = await env.go()
-    assert env.phases == ["quint_consolidate"] and len(env.backend.runs) == 1
+    assert env.phases == ["quint_integrate"] and len(env.backend.runs) == 1
     prompt, cwd, context = env.backend.runs[0]
     assert cwd == str(env.temp) and context == "ctx"
-    assert out.ok and out.model == env.temp / "consolidated.qnt" and out.model.is_file()
-    assert [p.name for p in env.temp.iterdir() if p not in env.specs] == ["consolidated.qnt"]
-    assert str(env.temp / "consolidated.qnt") in prompt and "/clone" in prompt
+    assert out.ok and out.model == env.temp / "integration.qnt" and out.model.is_file()
+    assert [p.name for p in env.temp.iterdir() if p not in env.specs] == ["integration.qnt"]
+    assert str(env.temp / "integration.qnt") in prompt and "/clone" in prompt
     assert all(str(s) in prompt for s in env.specs)
     assert env.repairs == [out.model] and out.repair == qr.RepairResult(True, 0, 1)
 
 
-async def test_consolidate_no_input_makes_no_call(tmp_path):
-    env = ConsolidateEnv(tmp_path)
+async def test_integrate_no_input_makes_no_call(tmp_path):
+    env = IntegrateEnv(tmp_path)
     out = await env.go(specs=[])
-    assert not out.ok and out.failure == "no specs to consolidate"
+    assert not out.ok and out.failure == "no specs to integrate"
     assert env.phases == [] and env.backend.runs == []
 
 
 @pytest.mark.parametrize(
     ("kwargs", "reason"),
     [
-        ({"code": 1}, "consolidate call failed"),
-        ({"exc": subprocess.TimeoutExpired("x", 1)}, "consolidate call timed out"),
-        ({"write": False}, "consolidate call wrote no model file"),
+        ({"code": 1}, "integrate call failed"),
+        ({"exc": subprocess.TimeoutExpired("x", 1)}, "integrate call timed out"),
     ],
 )
-async def test_consolidate_call_failures_are_fixed_reasons(tmp_path, kwargs, reason):
-    env = ConsolidateEnv(tmp_path, ConsolidateBackend(**kwargs))
+async def test_integrate_call_failures_are_fixed_reasons(tmp_path, kwargs, reason):
+    env = IntegrateEnv(tmp_path, IntegrateBackend(**kwargs))
     out = await env.go()
     assert out.failure == reason and not out.ok and out.repair is None and env.repairs == []
     assert "secret" not in repr(out)
 
 
-async def test_consolidate_failed_repair_is_the_failure_result(tmp_path):
-    env = ConsolidateEnv(tmp_path, repair_passes=False)
+async def test_integrate_without_cross_component_property_writes_nothing_and_is_not_a_failure(tmp_path):
+    env = IntegrateEnv(tmp_path, IntegrateBackend(write=False))
     out = await env.go()
-    assert not out.ok and out.failure == "consolidated model did not typecheck after repair"
+    assert out.ok and out.model is None and out.repair is None and env.repairs == []
+
+
+async def test_integrate_one_module_makes_no_call(tmp_path):
+    env = IntegrateEnv(tmp_path)
+    out = await env.go(specs=env.specs[:1])
+    assert out.ok and out.model is None and env.phases == [] and env.backend.runs == []
+
+
+def test_integrate_template_is_the_renamed_file_and_the_old_one_is_gone():
+    assert qr.INTEGRATE_TEMPLATE == "review-quint-integrate.md"
+    assert not (KNOWLEDGE / "review-quint-consolidate.md").exists()
+
+
+async def test_integrate_failed_repair_is_the_failure_result(tmp_path):
+    env = IntegrateEnv(tmp_path, repair_passes=False)
+    out = await env.go()
+    assert not out.ok and out.failure == "integration model did not typecheck after repair"
     assert out.repair == qr.RepairResult(False, 0, 1)
 
 
 FAILED = "repair call failed"
 
 
-async def test_consolidate_repair_error_is_recorded(tmp_path):
-    env = ConsolidateEnv(tmp_path)
+async def test_integrate_repair_error_is_recorded(tmp_path):
+    env = IntegrateEnv(tmp_path)
 
     async def repair(spec, **kw):
         raise qr.RepairError(FAILED)
@@ -566,15 +582,15 @@ async def test_consolidate_repair_error_is_recorded(tmp_path):
     assert out.failure == "repair call failed" and out.repair is None
 
 
-async def test_consolidate_runs_real_repair_loop_error_text_to_agent_only(tmp_path):
-    env = ConsolidateEnv(tmp_path)
+async def test_integrate_runs_real_repair_loop_error_text_to_agent_only(tmp_path):
+    env = IntegrateEnv(tmp_path)
     seen = []
 
     def typecheck(p):
         seen.append(p)
         return TypecheckResult(len(seen) > 1, "QNT404 bad thing")
 
-    out = await qr.consolidate_specs(
+    out = await qr.integrate_specs(
         env.backend_for,
         knowledge_dir=KNOWLEDGE,
         specs=env.specs,
@@ -589,9 +605,9 @@ async def test_consolidate_runs_real_repair_loop_error_text_to_agent_only(tmp_pa
     assert str(out.model) in env.backend.runs[1][0] and "QNT404" not in repr(out)
 
 
-async def test_consolidate_fails_after_three_rounds_with_real_loop(tmp_path):
-    env = ConsolidateEnv(tmp_path)
-    out = await qr.consolidate_specs(
+async def test_integrate_fails_after_three_rounds_with_real_loop(tmp_path):
+    env = IntegrateEnv(tmp_path)
+    out = await qr.integrate_specs(
         env.backend_for,
         knowledge_dir=KNOWLEDGE,
         specs=env.specs,
@@ -605,25 +621,25 @@ async def test_consolidate_fails_after_three_rounds_with_real_loop(tmp_path):
     assert len(env.backend.runs) == 1 + 3
 
 
-async def test_consolidate_keeps_required_names(tmp_path):
-    env = ConsolidateEnv(tmp_path)
+async def test_integrate_keeps_required_names(tmp_path):
+    env = IntegrateEnv(tmp_path)
     ok = await env.go(required_names=["inv1", "witA"])
     assert ok.ok
     lost = await env.go(required_names=["inv1", "witA", "inv2"])
-    assert lost.failure == "consolidated model lost an invariant or witness"
+    assert lost.failure == "integration model lost an invariant or observation"
     assert "inv2" not in repr(lost)
 
 
 def test_missing_names_matches_whole_words(tmp_path):
     model = tmp_path / "m.qnt"
-    model.write_text("val inv10 = true\nval witA = true")
+    model.write_text("val inv10 = true\nobservation witA = true")
     assert qr.missing_names(model, ["inv1", "witA", "inv10"]) == ["inv1"]
 
 
 # --- report step, failure semantics, timeouts, pilot logging ---
 
 QUINT_ERR = "QNT404 secret quint error text"
-SPEC_TEXT = "// ASSUMPTION: queue is bounded\nmodule m {\n val inv1 = true\n val witA = true\n}"
+SPEC_TEXT = "// ASSUMPTION: queue is bounded\nmodule m {\n val inv1 = true\n observation witA = true\n}"
 DISCLOSURE = (
     "These findings come from an agent-written model of the change, not from the code itself or from running it."
 )
@@ -698,15 +714,18 @@ class PassEnv:
         self.tmp = tmp_path
         self.comments: list[str] = []
         self.analysis_calls = 0
+        self.analysed: list[Path] = []
         self.analyse_kwargs: list[dict[str, Any]] = []
         self.servers: list[bool] = []
         self.analysis = analysis or good_analysis()
         self.tc = tc or FakeTC()
         self.report = report or ReportBackend()
         self.by_phase = {
-            "quint_triage": NamedBackend(FakeBackend(triage_reply or model_reply(entry("src/a.py")))),
+            "quint_triage": NamedBackend(
+                FakeBackend(triage_reply or model_reply(entry("src/a.py"), entry("src/b.py")))
+            ),
             "quint_spec": NamedBackend(SpecWriter()),
-            "quint_consolidate": NamedBackend(ConsolidateBackend(content=SPEC_TEXT)),
+            "quint_integrate": NamedBackend(IntegrateBackend(content=SPEC_TEXT)),
             "quint_report": NamedBackend(self.report),
         }
         self.by_phase.update({k: NamedBackend(v) for k, v in backends.items()})
@@ -723,6 +742,7 @@ class PassEnv:
 
     def analyse(self, model, cfg, **kw):
         self.analysis_calls += 1
+        self.analysed.append(model)
         self.analyse_kwargs.append(kw)
         if isinstance(self.analysis, Exception):
             raise self.analysis
@@ -757,7 +777,16 @@ class PassEnv:
             "temp_base": self.tmp,
             "apalache": self.apalache,
         }
-        for key in ("binary", "typecheck_fn", "analyse_fn", "discover", "clock", "temp_base", "apalache"):
+        for key in (
+            "binary",
+            "typecheck_fn",
+            "analyse_fn",
+            "discover",
+            "clock",
+            "temp_base",
+            "apalache",
+            "repair_init",
+        ):
             if key in kw:
                 hooks[key] = kw.pop(key)
         args.update(kw)
@@ -792,7 +821,7 @@ async def test_happy_path_runs_steps_in_order_and_reports(tmp_path, caplog):
     env = PassEnv(tmp_path)
     result = await env.go()
     assert result == qr.QuintPassResult("reported", True)
-    assert env.phases == ["quint_triage", "quint_spec", "quint_consolidate", "quint_report"]
+    assert env.phases == ["quint_triage", "quint_spec", "quint_integrate", "quint_report"]
     prompt, cwd, ctx = env.report.runs[0]
     assert QUINT_REVIEW_MARKER in prompt and DISCLOSURE in prompt and "post-it" in prompt
     assert "queue is bounded" in prompt and "inv1: no violation found" in prompt and "witA: reached" in prompt
@@ -805,7 +834,7 @@ async def test_happy_path_runs_steps_in_order_and_reports(tmp_path, caplog):
 async def test_every_step_prompt_carries_the_pr_section(tmp_path):
     env = PassEnv(tmp_path)
     await env.go(pr_title="Fix the retry", base_branch="main")
-    for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
+    for phase in ("quint_triage", "quint_spec", "quint_integrate", "quint_report"):
         prompt, _, ctx = env.by_phase[phase].inner.runs[0]
         assert "## Pull request" in prompt and "#7" in prompt and "Fix the retry" in prompt
         assert "- src/a.py" in prompt and "- src/b.py" in prompt and "git diff main...HEAD" in prompt
@@ -848,9 +877,9 @@ def test_describe_analysis_truncates_long_traces(tmp_path):
 def test_discover_names_and_assumptions(tmp_path):
     model = tmp_path / "m.qnt"
     model.write_text(
-        "// ASSUMPTION: a\n  val invOne = true\n pure val observedDone = x\nval other = 1\n// ASSUMPTION: b\n"
+        "// ASSUMPTION: a\n  val invOne = true\n pure observation Done = x\nobservation Other = y\nval observed2 = 1\nval wit3 = 1\nval other = 1\n// ASSUMPTION: b\n"
     )
-    assert qr.discover_names(model) == (["invOne"], ["observedDone"])
+    assert qr.discover_names(model) == (["invOne"], ["Done", "Other"])
     assert qr.extract_assumptions(model) == ["ASSUMPTION: a", "ASSUMPTION: b"]
 
 
@@ -893,7 +922,7 @@ async def test_invalid_triage_reply_is_unmarked(tmp_path):
 async def test_no_backend_fallback_only_phase_keys_are_requested(tmp_path):
     env = PassEnv(tmp_path)
     await env.go()
-    assert set(env.phases) == {"quint_triage", "quint_spec", "quint_consolidate", "quint_report"}
+    assert set(env.phases) == {"quint_triage", "quint_spec", "quint_integrate", "quint_report"}
     env = PassEnv(tmp_path, quint_spec=SpecBackend(fail={"": 1}))
     result = await env.go()
     assert not result.marked and "spec" in result.failure and "fakebackend" in result.failure
@@ -909,7 +938,7 @@ async def test_all_specs_failing_without_exhaustion_is_unmarked(tmp_path):
 
 async def test_d15_spec_repair_exhausted_posts_fixed_comment_and_marks(tmp_path, caplog):
     caplog.set_level(logging.INFO)
-    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"))
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"), triage_reply=model_reply(entry("src/a.py")))
     result = await env.go()
     assert result.outcome == "failed" and result.marked
     assert env.comments == [qr.failure_comment_body()]
@@ -921,8 +950,8 @@ async def test_d15_spec_repair_exhausted_posts_fixed_comment_and_marks(tmp_path,
     assert "outcome=failed" in line and "repair_rounds=3" in line and "typecheck=fail,fail,fail,fail" in line
 
 
-async def test_d15_consolidate_repair_exhausted(tmp_path):
-    env = PassEnv(tmp_path, tc=FakeTC(fail_for="consolidated"))
+async def test_d15_integrate_repair_exhausted(tmp_path):
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for="integration"))
     result = await env.go()
     assert result.marked and env.comments == [qr.failure_comment_body()]
     assert env.report.runs == [] and env.analysis_calls == 0
@@ -938,10 +967,10 @@ async def test_failure_comment_post_error_leaves_pr_unmarked(tmp_path):
     assert not result.marked and result.outcome == "failed"
 
 
-async def test_consolidate_call_failure_is_unmarked_without_comment(tmp_path):
-    env = PassEnv(tmp_path, quint_consolidate=ConsolidateBackend(code=1))
+async def test_integrate_call_failure_is_unmarked_without_comment(tmp_path):
+    env = PassEnv(tmp_path, quint_integrate=IntegrateBackend(code=1))
     result = await env.go()
-    assert not result.marked and "consolidate" in result.failure
+    assert not result.marked and "integrate" in result.failure
     assert_non_final(env)
 
 
@@ -1081,7 +1110,7 @@ async def test_spec_timeout_is_per_file_so_other_files_still_run(tmp_path):
 
 
 async def test_only_triage_backend_gets_the_repo_identity_check():
-    """Spec, consolidate and report run in a scratch temp dir that is not a git repo, so only triage may carry the
+    """Spec, integrate and report run in a scratch temp dir that is not a git repo, so only triage may carry the
     repo-identity check (it would raise RepoIdentityError for the others)."""
     from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1096,13 +1125,13 @@ async def test_only_triage_backend_gets_the_repo_identity_check():
     ):
         cycle = await qr.prepare_quint_cycle(cfg, MagicMock(), MagicMock(), load_inputs)
         assert cycle is not None
-        for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
+        for phase in ("quint_triage", "quint_spec", "quint_integrate", "quint_report"):
             cycle.backend_for(phase)
     checks = {c.args[1]: c.kwargs["identity_check"] for c in build.call_args_list}
     assert checks == {
         "quint_triage": "CHECK",
         "quint_spec": None,
-        "quint_consolidate": None,
+        "quint_integrate": None,
         "quint_report": None,
     }
 
@@ -1436,15 +1465,15 @@ async def test_pass_orders_specs_analyses_the_dependency_and_hands_the_server_to
     assert result == qr.QuintPassResult("reported", True)
     prompts = [r[0] for r in env.by_phase["quint_spec"].inner.runs]
     assert "`src/b.py`" in prompts[1].split("## Task")[1] and "Dependency specs" not in prompts[0].split("## Task")[1]
-    # one analysis of the dependency, one of the consolidated model; both get the per-pass server
-    assert env.analysis_calls == 2
+    # one early analysis of the dependency, then both modules and the integration model; all get the per-pass server
+    assert env.analysis_calls == 4
     assert all(kw["server"] == ApalacheServer(endpoint="localhost:1") for kw in env.analyse_kwargs)
     assert env.analyse_kwargs[0]["init_check"] is True and env.servers == [True]
     assert env.leftovers() == []
 
 
 async def test_pass_without_dependencies_runs_no_extra_analysis(tmp_path):
-    env = PassEnv(tmp_path)
+    env = PassEnv(tmp_path, triage_reply=model_reply(entry("src/a.py")))
     await env.go()
     assert env.analysis_calls == 1
 
@@ -1472,3 +1501,146 @@ def test_spec_template_documents_dependency_specs_and_triage_template_depends_on
     assert "Dependency specs" in (KNOWLEDGE / qr.SPEC_TEMPLATE).read_text()
     triage_text = (KNOWLEDGE / qr.TRIAGE_TEMPLATE).read_text()
     assert "depends_on" in triage_text and "cycle" in triage_text
+
+
+# --- integration analysed after the modules, init repair bridge, non-Python fixture (R-3.7 to R-3.9, R-4.2) ---
+
+
+def spec_names(env):
+    return [p.name for p in env.analysed]
+
+
+async def test_modules_are_analysed_first_then_the_integration_model(tmp_path):
+    env = PassEnv(tmp_path)
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    assert env.phases.count("quint_integrate") == 1
+    assert spec_names(env) == ["01_src_a_py.qnt", "02_src_b_py.qnt", "integration.qnt"]
+    prompt = env.report.runs[0][0]
+    assert "Integration model: integration model" in prompt and "Module: src/a.py" in prompt
+    assert str(tmp_path) not in prompt.split("The model file")[0]
+
+
+async def test_one_module_has_no_integration_model(tmp_path):
+    env = PassEnv(tmp_path, triage_reply=model_reply(entry("src/a.py")))
+    assert (await env.go()).outcome == "reported"
+    assert "quint_integrate" not in env.phases and spec_names(env) == ["01_src_a_py.qnt"]
+
+
+async def test_no_cross_component_property_means_modules_only(tmp_path):
+    env = PassEnv(tmp_path, quint_integrate=IntegrateBackend(write=False))
+    assert (await env.go()).outcome == "reported"
+    assert spec_names(env) == ["01_src_a_py.qnt", "02_src_b_py.qnt"]
+
+
+async def test_integration_model_with_nothing_of_its_own_is_not_analysed(tmp_path):
+    env = PassEnv(tmp_path, quint_integrate=IntegrateBackend(content="module i { import a.* }"))
+    assert (await env.go()).outcome == "reported"
+    assert "integration.qnt" not in spec_names(env)
+
+
+async def test_integration_does_not_require_the_names_of_the_modules(tmp_path):
+    # the integration module only has its own invariant; names of the imported modules need not appear (OD-9)
+    env = PassEnv(tmp_path, quint_integrate=IntegrateBackend(content="module i {\n val invCross = true\n}"))
+    assert (await env.go()).outcome == "reported"
+    assert spec_names(env)[-1] == "integration.qnt"
+
+
+def init_violation(**kw):
+    return good_analysis(model_class="init-violation", **kw)
+
+
+async def test_init_violation_is_repaired_once_by_the_default_agent_bridged_to_the_analysis_thread(tmp_path):
+    env = PassEnv(tmp_path, triage_reply=model_reply(entry("src/a.py")))
+    first = init_violation()
+    seen: list[str] = []
+
+    def analyse(model, cfg, **kw):
+        seen.append(model.name)
+        return first if len(seen) == 1 else good_analysis()
+
+    result = await env.go(analyse_fn=analyse)
+    assert result.outcome == "reported" and seen == ["01_src_a_py.qnt"] * 2
+    repair_prompts = [r[0] for r in env.by_phase["quint_spec"].inner.runs if "initial state" in r[0]]
+    assert len(repair_prompts) == 1 and "01_src_a_py.qnt" in repair_prompts[0]
+
+
+async def test_init_violation_in_the_integration_model_is_repaired_by_the_integrate_agent(tmp_path):
+    env = PassEnv(tmp_path)
+
+    def analyse(model, cfg, **kw):
+        return init_violation() if model.name == "integration.qnt" and len(env.analysed) < 5 else good_analysis()
+
+    env.analysis = None
+    calls: list[str] = []
+
+    def counting(model, cfg, **kw):
+        calls.append(model.name)
+        return analyse(model, cfg, **kw)
+
+    await env.go(analyse_fn=counting)
+    integrate_runs = [r[0] for r in env.by_phase["quint_integrate"].inner.runs]
+    assert sum("initial state" in r for r in integrate_runs) == 1
+    assert calls.count("integration.qnt") == 2
+
+
+async def test_repair_init_hook_replaces_the_default_agent(tmp_path):
+    env = PassEnv(tmp_path, triage_reply=model_reply(entry("src/a.py")))
+    hooked: list[Path] = []
+
+    async def repair(spec, result):
+        hooked.append(spec)
+
+    calls = []
+
+    def analyse(model, cfg, **kw):
+        calls.append(1)
+        return init_violation() if len(calls) == 1 else good_analysis()
+
+    await env.go(analyse_fn=analyse, repair_init=repair)
+    assert [p.name for p in hooked] == ["01_src_a_py.qnt"]
+    assert not any("initial state" in r[0] for r in env.by_phase["quint_spec"].inner.runs)
+
+
+async def test_failed_init_repair_keeps_the_first_analysis_and_the_pass_goes_on(tmp_path):
+    env = PassEnv(tmp_path, triage_reply=model_reply(entry("src/a.py")))
+
+    async def repair(spec, result):
+        raise qr.RepairError(FAILED)
+
+    result = await env.go(analyse_fn=lambda m, c, **kw: init_violation(), repair_init=repair)
+    assert result.outcome == "reported"
+
+
+JAVA_CHANGED = ["src/main/java/App.java", "src/main/java/Util.java", "lib/helper.go", "README.md"]
+
+
+async def test_non_python_repository_runs_triage_ordering_analysis_and_integration(tmp_path):
+    """G8 (R-4.2): files in other languages, a depends_on edge, injected hooks, no real quint."""
+    reply = model_reply(
+        entry("src/main/java/App.java", depends_on=["src/main/java/Util.java", "lib/helper.go"]),
+        entry("src/main/java/Util.java"),
+        entry("lib/helper.go"),
+    )
+    env = PassEnv(tmp_path, triage_reply=reply)
+    cfg = QuintConfig(enabled=True, paths=["**/*.java", "**/*.go"])
+    result = await env.go(quint=cfg, changed_files=JAVA_CHANGED)
+    assert result == qr.QuintPassResult("reported", True)
+    spec_runs = [r[0] for r in env.by_phase["quint_spec"].inner.runs]
+    order = [next(ln for ln in r.splitlines() if "File to model" in ln) for r in spec_runs]
+    assert [("Util.java" in o, "helper.go" in o, "App.java" in o) for o in order] == [
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+    ]
+    app_task = spec_runs[2].split("## Task")[1]
+    assert "Dependency specs" in app_task and "02_src_main_java_Util_java.qnt" not in app_task.split("File to model")[0]
+    assert env.phases.count("quint_integrate") == 1
+    # three modules, then the integration model, analysed in generation order
+    assert spec_names(env)[-4:] == [
+        "02_src_main_java_Util_java.qnt",
+        "03_lib_helper_go.qnt",
+        "01_src_main_java_App_java.qnt",
+        "integration.qnt",
+    ]
+    assert env.leftovers() == []

@@ -59,7 +59,7 @@ The valid phase keys are:
 - `address_comments`
 - `ci_fix`
 - `local_review`
-- `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report` (the four steps of the [quint review](#quint))
+- `quint_triage`, `quint_spec`, `quint_integrate` and `quint_report` (the four steps of the [quint review](#quint))
 
 An unknown phase key is a `ConfigError` at load time that lists the valid keys. A phase entry takes these keys. Any
 other key is a `ConfigError`.
@@ -352,7 +352,9 @@ The integer keys, including `max_steps`, `seed` and the two timeout keys, must b
 - A `[quint]` that is not a table.
 - An unknown key in `[quint]`.
 
-**Phase keys.** The four steps (triage, spec, consolidate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own.
+**Phase keys.** The four steps (triage, spec, integrate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_integrate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own. The integrate step was called `quint_consolidate` before; that key is no longer accepted and a `[harness.phases.quint_consolidate]` table is a `ConfigError`.
+
+**Integration model.** Each modelled file gets its own spec module, analysed on its own. When two or more modules typecheck, the integrate step may write one more model that imports them and states a cross-component invariant or observation. With one module, or when the agent finds no such property (it writes nothing, or its model declares no invariant or observation of its own), there is no integration model and only the modules are analysed. Otherwise the integration model is analysed last. Invariants are `val inv<Name>` definitions and observations are declared with the `observation` keyword.
 
 **Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
 
