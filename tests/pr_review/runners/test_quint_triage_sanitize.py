@@ -147,3 +147,9 @@ async def test_selection_cut_to_max_files_keeps_triage_order():
 def test_selection_without_a_changed_file_keeps_everything():
     files = [_sf("a", changed=False), _sf("b", changed=False)]
     assert select_call_chain(files) == files
+
+
+async def test_truncation_keeps_a_changed_file_over_its_caller():
+    entries = [_entry("a", changed=False, depends_on=["b"]), _entry("b")]
+    result = await _model(entries, changed=("b",), max_files=1)
+    assert [f.path for f in result.files] == ["b"]

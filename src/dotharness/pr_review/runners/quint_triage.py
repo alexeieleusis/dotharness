@@ -140,7 +140,7 @@ async def validate_reply(
     for entry in entries:
         selected.append(await _validate_entry(entry, changed_set, path_exists))
     selected = _sanitise_dependencies(selected)
-    kept = tuple(select_call_chain(selected)[: max(max_files, 0)])
+    kept = tuple(_truncate(select_call_chain(selected), max(max_files, 0)))
     if not kept:
         # max_files <= 0 would otherwise yield a "model" verdict that selects nothing (violates Q-1).
         raise TriageError(_ERR_TRIAGE_MODEL_REPLY_SELECTS_NO_)
@@ -207,6 +207,27 @@ def dependency_order(files: Sequence[SelectedFile]) -> list[SelectedFile]:
     ranks = dependency_ranks(files)
     ordered = sorted((f for f in files if f.path in ranks), key=lambda f: ranks[f.path])  # sorted() is stable
     return ordered + [f for f in files if f.path not in ranks]
+
+
+def _truncate(files: Sequence[SelectedFile], limit: int) -> list[SelectedFile]:
+    """Keep at most ``limit`` files in triage order. Changed files are taken first, each followed by its
+    dependencies nearest-first while room remains, so a changed file is never cut for a file that is not changed.
+    Any room left is filled in triage order."""
+    if len(files) <= limit:
+        return list(files)
+    by_path = {f.path: f for f in files}
+    kept: dict[str, None] = {}
+    for f in (f for f in files if f.changed):
+        queue = [f.path]
+        while queue and len(kept) < limit:
+            cur = queue.pop(0)
+            if cur not in kept and cur in by_path:
+                kept[cur] = None
+                queue.extend(by_path[cur].depends_on)
+    for f in files:
+        if len(kept) < limit:
+            kept.setdefault(f.path)
+    return [f for f in files if f.path in kept]
 
 
 def select_call_chain(files: Sequence[SelectedFile]) -> list[SelectedFile]:
