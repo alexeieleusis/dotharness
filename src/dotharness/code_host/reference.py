@@ -197,8 +197,10 @@ async def _run_gh(
     ``stdin`` is written to the child's standard input, so long text stays off the argument list.
     """
     async with _deadline(cmd, seconds, write=write):
-        extra = {} if stdin is None else {"stdin": stdin}
-        result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf, **extra)
+        if stdin is None:
+            result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf)
+        else:
+            result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf, stdin=stdin)
     if result.not_found:
         raise FileNotFoundError(result.stderr)
     return _Outcome(result.returncode == 0, result.stdout, result.stderr, result.returncode)
