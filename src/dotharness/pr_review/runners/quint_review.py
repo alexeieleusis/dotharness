@@ -690,6 +690,20 @@ async def count_incomplete_comments(host: Any, repo: Any, pr_number: int, curren
     return None if matches is None else len(matches)
 
 
+async def prior_attempts(host: Any, repo: Any, pr_number: int, current_user: str, from_state: int) -> int:
+    """OD-7: max(state count, the PR's non-final quint comments), so a lost comment (failed post, deleted, other bot
+    identity) cannot reset the attempt cap. A failed comment read falls back to the state count."""
+    try:
+        from_comments = await count_incomplete_comments(host, repo, pr_number, current_user)
+    except Exception:
+        logger.warning("PR #%d: could not count quint comments; using the state count", pr_number, exc_info=True)
+        return from_state
+    if from_comments is None:
+        logger.warning("PR #%d: could not count quint comments; using the state count", pr_number)
+        return from_state
+    return max(from_state, from_comments)
+
+
 def failure_comment_body() -> str:
     """The harness-posted D-15 failure comment: fixed text plus the shared marker, no Quint text."""
     return f"{FAILURE_COMMENT}\n\n{QUINT_REVIEW_MARKER}"

@@ -521,18 +521,9 @@ async def _run_quint_pass(
 
 
 async def _quint_prior_attempts(number: int, config: HarnessConfig, ctx: dict, current_user: str) -> int:
-    """OD-7: max(state count, the PR's non-final quint comments), so attempts made by review-requested on the same repo
-    count too. A failed comment read falls back to the state count."""
-    from_state = state.get_quint_attempts(config.repo_slug, number)
-    try:
-        from_comments = await quint_review.count_incomplete_comments(ctx["host"], ctx["repo"], number, current_user)
-    except Exception:
-        logger.warning("PR #%d: could not count quint comments; using the state count", number, exc_info=True)
-        return from_state
-    if from_comments is None:
-        logger.warning("PR #%d: could not count quint comments; using the state count", number)
-        return from_state
-    return max(from_state, from_comments)
+    return await quint_review.prior_attempts(
+        ctx["host"], ctx["repo"], number, current_user, state.get_quint_attempts(config.repo_slug, number)
+    )
 
 
 async def _build_traceability_prompt(

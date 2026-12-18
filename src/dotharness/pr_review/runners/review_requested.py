@@ -18,6 +18,7 @@ from dotharness.code_host import (
 )
 from dotharness.code_host.prompts import render_prompt
 from dotharness.lock import acquire_lock
+from dotharness.pr_review import state
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import base_ref_resolves, discover_convention_docs, load_convention_text
@@ -488,9 +489,10 @@ async def _run_quint_pass(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
 ) -> None:
     """Own error boundary: FatalGitError propagates, anything else is logged and the pass retries next cycle. Done-ness
-    is the marker comment; no state is written: the attempt count is the number of the PR's own non-final comments."""
+    is the marker comment. A failed run that did not mark the PR is counted in state.quint_attempts when the non-final
+    comment was attempted; the attempt count is max(state, the PR's own non-final comments)."""
     host, repo = ctx["host"], ctx["repo"]
-    await quint_review.run_for_pr(
+    result = await quint_review.run_for_pr(
         config,
         quint,
         ctx,
@@ -499,9 +501,13 @@ async def _run_quint_pass(
         env,
         current_user,
         _change_request(ctx, number).title,
-        prior_attempts=lambda: quint_review.count_incomplete_comments(host, repo, number, current_user),
+        prior_attempts=lambda: quint_review.prior_attempts(
+            host, repo, number, current_user, state.get_quint_attempts(config.repo_slug, number)
+        ),
         reraise=(FatalGitError,),
     )
+    if result is not None and not result.marked and result.attempted:
+        state.increment_quint_attempts(config.repo_slug, number)
 
 
 async def _gather_pr_context(

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from dotharness.pr_review import state
 from dotharness.pr_review.runners import quint_review, review_requested
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, FatalGitError
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
@@ -210,16 +211,44 @@ async def test_call_passes_the_comment_count_as_prior_attempts(tmp_path):
     assert run.call_args.args[-1] == 1
 
 
-async def test_inconclusive_count_skips_the_pass_this_cycle(tmp_path):
+async def test_inconclusive_count_falls_back_to_the_state_count(tmp_xdg, tmp_path):
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
     ctx = {"host": MagicMock(), "repo": REPO}
+    cfg = _cfg(tmp_path)
+    state.increment_quint_attempts(cfg.repo_slug, 1)
+    seen = {}
+
+    async def fake_run(*args):
+        seen["prior"] = args[-1]
+        return QuintPassResult("failed", False)
+
     with (
         patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
         patch.object(quint_review, "count_incomplete_comments", AsyncMock(return_value=None)),
-        patch.object(quint_review, "_run_pass_for_pr", AsyncMock()) as run,
+        patch.object(quint_review, "_run_pass_for_pr", fake_run),
     ):
-        await review_requested._run_quint_pass(1, _cfg(tmp_path), ctx, str(tmp_path), {}, "bot", cycle)
-    run.assert_not_called()
+        await review_requested._run_quint_pass(1, cfg, ctx, str(tmp_path), {}, "bot", cycle)
+    assert seen["prior"] == 1
+
+
+async def test_attempt_is_counted_in_state_when_the_non_final_comment_fails_to_post(tmp_xdg, tmp_path):
+    """G2: a lost non-final comment (5xx on the POST) must not reset the count on the next cycle."""
+    cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
+    ctx = {"host": _comments("nothing relevant"), "repo": REPO}
+    cfg = _cfg(tmp_path)
+    seen = []
+
+    async def fake_run(*args):
+        seen.append(args[-1])
+        return QuintPassResult("failed", False, attempted=True)
+
+    for _ in range(2):
+        with (
+            patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
+            patch.object(quint_review, "_run_pass_for_pr", fake_run),
+        ):
+            await review_requested._run_quint_pass(1, cfg, ctx, str(tmp_path), {}, "bot", cycle)
+    assert seen == [0, 1]
 
 
 async def test_non_final_comment_does_not_count_as_done(tmp_xdg, tmp_path):
