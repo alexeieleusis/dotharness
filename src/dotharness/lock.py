@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from dotharness.fileio import LockContended, file_lock
@@ -41,11 +41,13 @@ def clone_lock(
     Non-blocking. Released on normal exit and on exceptions. Different dirs never contend.
     """
     path = lock_path(clone_dir, lock_dir)
-    try:
-        with file_lock(path):
-            yield path
-    except LockContended:
-        raise LockHeld(f"lock held for clone {clone_dir} ({path})") from None
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(file_lock(path))
+        except LockContended:
+            raise LockHeld(f"lock held for clone {clone_dir} ({path})") from None
+        # Yield outside the try so LockContended raised by the caller's body propagates unchanged.
+        yield path
 
 
 def working_dir_lock_key(prefix: str, working_dir: Path) -> str:
