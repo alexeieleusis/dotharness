@@ -284,12 +284,17 @@ class _Deadline:
         return self._end - self._clock()
 
 
+def _has_verdict(output: str) -> bool:
+    """Whether the output carries a real check verdict; names/traces echoed in it must not read as model defects."""
+    return VIOLATION_MARKER in output or NOT_OBSERVED_MARKER in output or "❌" in output
+
+
 def classify_ending(res: _Run) -> CheckStatus:
     """Status of one finished process. The only place that maps exit codes and output to a status (OD-4)."""
     if res.timed_out:
         return STATUS_DID_NOT_FINISH
     lowered = res.output.lower()
-    if res.returncode != 0 and any(marker in lowered for marker in REFUSAL_MARKERS):
+    if res.returncode != 0 and not _has_verdict(res.output) and any(marker in lowered for marker in REFUSAL_MARKERS):
         return STATUS_REFUSED
     # Only exit 0 is "done". `quint run` exits 1 on a violated invariant ("error: Invariant violated"), so a
     # nonzero exit with a [violation] / [not observed] marker is still "error": the exit code alone cannot
@@ -434,7 +439,7 @@ def analyse(
 def _note_defects(name: str, res: _Run, status: CheckStatus, defects: list[ModelClass]) -> None:
     """Record the model defect a finished check shows, if any (each class once)."""
     found: list[ModelClass] = []
-    if not res.timed_out:
+    if not res.timed_out and not _has_verdict(res.output):  # a genuine violation is a finding, not a model limit
         if is_init_violation(res.returncode, res.output):
             found.append(MODEL_INIT_VIOLATION)
         if is_deadlock(res.returncode, res.output):

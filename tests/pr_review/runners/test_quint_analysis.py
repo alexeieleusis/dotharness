@@ -447,6 +447,12 @@ def test_class_deadlock(tmp_path):
     assert res.model_class == qa.MODEL_DEADLOCK
 
 
+def test_violated_invariant_named_like_a_deadlock_stays_checked(tmp_path):
+    out = "[violation] Found an issue\n❌ no_deadlock\nerror: Invariant violated"
+    res = _analyse(tmp_path, lambda a: (1, out), invariants=["no_deadlock"])
+    assert res.model_class == qa.MODEL_CHECKED and res.model_defects == []
+
+
 def test_class_dead_observation(tmp_path):
     def script(argv):
         return (1, NOT_OBSERVED) if "--observation=dead" in argv else (0, VERIFY_OK)
