@@ -7,11 +7,13 @@ from dotharness.backends import BackendName
 from dotharness.pr_review.backend import PR_REVIEW_PROFILES
 from dotharness.sisyphus.agent import AGENT_PROFILES
 from dotharness.sisyphus.present import PRESENT_PROFILES
-from dotharness.spec_prism_flow.prose_review import PROSE_REVIEW_PROFILES
+from dotharness.spec_prism_flow.prose_review import NO_TOOLS_PROFILES, PROSE_REVIEW_PROFILES, READ_ONLY_PROFILES
 
 _TABLES = {
     "pr_review": PR_REVIEW_PROFILES,
     "prose_review": PROSE_REVIEW_PROFILES,
+    "prose_review read-only": READ_ONLY_PROFILES,
+    "prose_review no-tools": NO_TOOLS_PROFILES,
     "sisyphus agent": AGENT_PROFILES,
     "sisyphus present": PRESENT_PROFILES,
 }
