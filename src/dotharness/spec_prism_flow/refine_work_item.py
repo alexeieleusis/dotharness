@@ -183,7 +183,8 @@ async def run_refine_agent(
 
 
 def validate_refined_output(output: str) -> ValidationResult:
-    """Check that ``output`` is a requirements document: non-empty, headings 1..12 present, 11 is the log."""
+    """Check that ``output`` is a requirements document: non-empty, starts at section 1 (no preamble or
+    code fence), headings 1..12 present in ascending order, 11 is the log."""
     if not output.strip():
         return ValidationResult(False, ("document",), "output is empty")
     headings = parse_numbered_headings(output)
@@ -195,9 +196,18 @@ def validate_refined_output(output: str) -> ValidationResult:
         t.strip().strip("*_ ").casefold() == OPEN_DECISIONS_TITLE.casefold() for t in titles_of_11
     ):
         missing.append(f"{OPEN_DECISIONS_NUMBER}. {OPEN_DECISIONS_TITLE}")
-    if not missing:
-        return ValidationResult(True)
-    return ValidationResult(False, tuple(missing), "missing headings: " + ", ".join(missing))
+    if missing:
+        return ValidationResult(False, tuple(missing), "missing headings: " + ", ".join(missing))
+    first_line = next(line for line in output.splitlines() if line.strip())
+    if first_line.strip().startswith(("```", "~~~")):
+        return ValidationResult(False, ("document",), "document is wrapped in a code fence")
+    first_heading = parse_numbered_headings(first_line)
+    if not first_heading or first_heading[0][0] != "1":
+        return ValidationResult(False, ("document",), "text before section 1")
+    sequence = [int(number) for number, _ in whole]
+    if sequence != sorted(sequence):
+        return ValidationResult(False, ("document",), "sections are out of order")
+    return ValidationResult(True)
 
 
 # --- write-back pipeline (leaf 05): selection, markers, backup, update, label removal, dry run ---

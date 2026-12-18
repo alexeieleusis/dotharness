@@ -231,3 +231,28 @@ def test_subsection_numbers_do_not_count():
     text = _doc(skip=(7,)) + "\n### 7.1 Sub\n"
 
     assert rwi.validate_refined_output(text).missing == ("section 7",)
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("Here is the document:\n\n" + _doc(), "text before section 1"),
+        ("```markdown\n" + _doc() + "\n```", "document is wrapped in a code fence"),
+        ("\n\n" + _doc() + "\n", None),
+    ],
+)
+def test_preamble_and_fence_rejected(text, reason):
+    result = rwi.validate_refined_output(text)
+
+    assert result.ok is (reason is None)
+    assert result.reason == (reason or "")
+
+
+def test_out_of_order_sections_rejected():
+    text = _doc()
+    text = text.replace("## 2.", "## 99.", 1).replace("## 3.", "## 2.", 1).replace("## 99.", "## 3.", 1)
+
+    result = rwi.validate_refined_output(text)
+
+    assert not result.ok
+    assert result.reason == "sections are out of order"
