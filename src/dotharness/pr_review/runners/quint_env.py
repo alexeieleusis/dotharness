@@ -25,6 +25,7 @@ APALACHE_BINARY = "apalache-mc"
 APALACHE_HOST = "localhost"
 _APALACHE_READY_SECONDS = 30.0
 _APALACHE_STOP_SECONDS = 10.0
+_APALACHE_GRACE_SECONDS = 0.5
 
 logger = logging.getLogger(__name__)
 
@@ -173,16 +174,35 @@ def start_apalache_server(port: int) -> ApalacheProcess:
     except OSError as exc:
         raise ApalacheStartError("apalache server could not be started") from exc  # noqa: TRY003
     handle = _PopenServer(proc)
+    try:
+        _wait_until_ready(proc, port)
+    except BaseException:
+        handle.stop()
+        raise
+    return handle
+
+
+def _wait_until_ready(proc: subprocess.Popen, port: int) -> None:
+    """Block until ``proc`` accepts connections on ``port`` and is still alive after a short grace period.
+
+    A successful connect alone is not proof: if the port was taken by a foreign listener, our process exits with a
+    bind failure while the connect reaches the other listener. So the process must outlive the connect.
+    """
     end = time.monotonic() + _APALACHE_READY_SECONDS
     while time.monotonic() < end:
         if proc.poll() is not None:
             raise ApalacheStartError("apalache server exited before it was ready")  # noqa: TRY003
         try:
             with socket.create_connection((APALACHE_HOST, port), timeout=1):
-                return handle
+                connected = True
         except OSError:
-            time.sleep(0.2)
-    handle.stop()
+            connected = False
+        if connected:
+            time.sleep(_APALACHE_GRACE_SECONDS)
+            if proc.poll() is not None:
+                raise ApalacheStartError("apalache server exited before it was ready")  # noqa: TRY003
+            return
+        time.sleep(0.2)
     raise ApalacheStartError("apalache server was not ready in time")  # noqa: TRY003
 
 
