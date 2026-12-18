@@ -1103,4 +1103,4 @@ def test_each_module_gets_a_share_of_the_deadline(tmp_path):
         discover=_discover,
         clock=lambda: 0.0,
     )
-    assert limits == [5, 5]
+    assert limits == [5, 10]  # frozen clock: the first took nothing, so the last gets all that remains
