@@ -65,6 +65,7 @@ from dotharness.pr_review.runners.common.pass_state import (
     has_pass_comment,
 )
 from dotharness.pr_review.runners.phase_backend import start_phase
+from dotharness.pr_review.runners.pr_context import PrContext
 from dotharness.pr_review.runners.regret_review import (
     RecordingBackend,
     RegretCandidate,
@@ -146,7 +147,7 @@ async def _conventions_outstanding(
 
 async def _gather_pr_context(
     pr: ChangeRequest, number: int, config, host: CodeHost, repo: RepositoryRef, wdir: str, env: dict
-) -> dict:
+) -> PrContext:
     try:
         await git_fetch_and_checkout(pr.head_reference, wdir, env)
     except FatalGitError:
@@ -157,44 +158,43 @@ async def _gather_pr_context(
     base_branch = await get_pr_base_branch(host, repo, number)
     commit_sha = await get_pr_head_sha(host, repo, number)
     files = await get_changed_files(base_branch, wdir, env, expected_sha=commit_sha)
-    return {
-        "host": host,
-        "repo": repo,
-        "change_request": await get_change_request(host, repo, number),
-        "vibe_heal_context": vibe_heal_context,
-        "pr_description": pr_description,
-        "base_branch": base_branch,
-        "commit_sha": commit_sha,
-        "files": files,
-        "diff_cache": {},
-    }
+    return PrContext(
+        host=host,
+        repo=repo,
+        change_request=await get_change_request(host, repo, number),
+        vibe_heal_context=vibe_heal_context,
+        pr_description=pr_description,
+        base_branch=base_branch,
+        commit_sha=commit_sha,
+        files=files,
+    )
 
 
-def _change_request(ctx: dict, number: int) -> ChangeRequest:
+def _change_request(ctx: PrContext, number: int) -> ChangeRequest:
     """The change request read when the PR context was gathered; a prompt that names it cannot be built without."""
-    change_request = ctx["change_request"]
+    change_request = ctx.change_request
     if change_request is None:
         raise RuntimeError(f"PR #{number}: the change request could not be read")  # noqa: TRY003
     return change_request
 
 
-async def _cached_file_diff(ctx: dict, file: str, wdir: str, env: dict) -> str:
+async def _cached_file_diff(ctx: PrContext, file: str, wdir: str, env: dict) -> str:
     """The file+summary pass and the design pass both need every changed file's diff;
     caching on ctx means a PR processed by both in the same cycle only runs `git diff`
     once per file instead of twice. Shared with review_requested.py, whose passes use
     the identical ctx shape."""
-    if file not in ctx["diff_cache"]:
-        ctx["diff_cache"][file] = await get_file_diff(file, ctx["base_branch"], wdir, env)
-    return ctx["diff_cache"][file]
+    if file not in ctx.diff_cache:
+        ctx.diff_cache[file] = await get_file_diff(file, ctx.base_branch, wdir, env)
+    return ctx.diff_cache[file]
 
 
-async def _build_diff_sections(ctx: dict, wdir: str, env: dict) -> str:
+async def _build_diff_sections(ctx: PrContext, wdir: str, env: dict) -> str:
     """Per-file diff sections for every changed file, shared by the PR-level pass
     prompts. Also imported by review_requested.py, whose passes build the same
     sections, so a change here never has to be made twice."""
     return "".join([
         build_file_review_section(file, await _cached_file_diff(ctx, file, wdir, env), os.path.join(wdir, file))
-        for file in ctx["files"]
+        for file in ctx.files
     ])
 
 
@@ -242,7 +242,7 @@ async def _review_file(
 
 
 async def _review_files(
-    ctx: dict,
+    ctx: PrContext,
     wdir: str,
     env: dict,
     backend: Backend,
@@ -254,10 +254,10 @@ async def _review_files(
     partial_files: set[str],
     repo_slug: str,
 ) -> tuple[bool, set[str]]:
-    files = ctx["files"]
-    commit_sha = ctx["commit_sha"]
-    pr_description = ctx["pr_description"]
-    vibe_heal_context = ctx["vibe_heal_context"]
+    files = ctx.files
+    commit_sha = ctx.commit_sha
+    pr_description = ctx.pr_description
+    vibe_heal_context = ctx.vibe_heal_context
     any_failure = False
     for file in files:
         if file in partial_files:
@@ -291,7 +291,7 @@ async def run_test_layer_pass(
     extra_knowledge: str | None,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     backend: Backend,
     wdir: str,
     current_user: str,
@@ -304,7 +304,7 @@ async def run_test_layer_pass(
     record that the pass executed. Best effort: no backend call when the changed files lack a test
     file or a non-test file, and a backend failure is logged and yields TEST_LAYER_FAILED so the design pass
     still runs, told via TEST_LAYER_FAILED that the pass could not run (not that it found nothing)."""
-    if not has_test_and_non_test_files(ctx["files"]):
+    if not has_test_and_non_test_files(ctx.files):
         logger.info("PR #%d: test layer review skipped — changed files lack a test file or a non-test file", number)
         return None
     prompt = await build_design_pass_prompt(
@@ -329,7 +329,7 @@ async def build_design_pass_prompt(
     extra_knowledge: str | None,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     wdir: str,
     current_user: str,
     env: dict,
@@ -338,9 +338,7 @@ async def build_design_pass_prompt(
     (self_review.py and review_requested.py): same diff, metadata and already-flagged
     locations, different instructions. Pure: no backend call."""
     diff_sections = await _build_diff_sections(ctx, wdir, env)
-    prior_flagged_locations = await get_pass_flagged_locations(
-        ctx["host"], ctx["repo"], DESIGN_PASS, number, current_user
-    )
+    prior_flagged_locations = await get_pass_flagged_locations(ctx.host, ctx.repo, DESIGN_PASS, number, current_user)
     return build_design_review_prompt(
         instructions,
         extra_knowledge,
@@ -348,9 +346,9 @@ async def build_design_pass_prompt(
         _change_request(ctx, number),
         number,
         config.repo.name,
-        ctx["commit_sha"],
-        ctx["pr_description"],
-        ctx["vibe_heal_context"],
+        ctx.commit_sha,
+        ctx.pr_description,
+        ctx.vibe_heal_context,
         prior_flagged_locations,
     )
 
@@ -361,7 +359,7 @@ async def _run_design_review(
     extra_knowledge: str | None,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     backend: Backend,
     wdir: str,
     current_user: str,
@@ -384,7 +382,7 @@ async def _run_design_review(
     explicit `pre_pass` step just before the design prompt is built (only when the design pass
     itself runs: it has no separate completion record) and its summary is injected into the
     design prompt."""
-    is_done = await has_pass_comment(ctx["host"], ctx["repo"], DESIGN_PASS, number, current_user)
+    is_done = await has_pass_comment(ctx.host, ctx.repo, DESIGN_PASS, number, current_user)
     result = await run_pr_level_pass(
         number,
         backend,
@@ -410,7 +408,7 @@ async def _run_design_review(
             current_user,
             env,
         ),
-        has_comment_fn=lambda: check_pass_comment_status(ctx["host"], ctx["repo"], DESIGN_PASS, number, current_user),
+        has_comment_fn=lambda: check_pass_comment_status(ctx.host, ctx.repo, DESIGN_PASS, number, current_user),
         label="design review",
     )
     if result:
@@ -421,7 +419,7 @@ async def _run_conventions_review(
     conventions_instructions: str,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     backend: Backend,
     wdir: str,
     current_user: str,
@@ -436,17 +434,17 @@ async def _run_conventions_review(
     that is not a failure and logs at debug level only. An existing marker comment records the
     pass as done without a backend call. Otherwise exactly one backend call runs, and the PR is
     recorded only when the marker comment is confirmed afterwards."""
-    is_done = await has_pass_comment(ctx["host"], ctx["repo"], CONVENTIONS_PASS, number, current_user)
+    is_done = await has_pass_comment(ctx.host, ctx.repo, CONVENTIONS_PASS, number, current_user)
     convention_text = ""
 
     async def short_circuit() -> bool | None:
         nonlocal convention_text
         text = await load_convention_text(
             wdir,
-            ctx["base_branch"],
+            ctx.base_branch,
             config.repo.extra_convention_docs,
             config.convention_docs.max_chars,
-            ctx["files"],
+            ctx.files,
         )
         if text is None:
             logger.debug("PR #%d: no convention doc found — conventions review skipped this run", number)
@@ -457,7 +455,7 @@ async def _run_conventions_review(
     async def build_prompt() -> str:
         diff_sections = await _build_diff_sections(ctx, wdir, env)
         prior_flagged_locations = await get_pass_flagged_locations(
-            ctx["host"], ctx["repo"], CONVENTIONS_PASS, number, current_user
+            ctx.host, ctx.repo, CONVENTIONS_PASS, number, current_user
         )
         return build_conventions_review_prompt(
             conventions_instructions,
@@ -466,9 +464,9 @@ async def _run_conventions_review(
             _change_request(ctx, number),
             number,
             config.repo.name,
-            ctx["commit_sha"],
-            ctx["pr_description"],
-            ctx["vibe_heal_context"],
+            ctx.commit_sha,
+            ctx.pr_description,
+            ctx.vibe_heal_context,
             prior_flagged_locations,
         )
 
@@ -478,9 +476,7 @@ async def _run_conventions_review(
         wdir,
         is_done=is_done,
         build_prompt=build_prompt,
-        has_comment_fn=lambda: check_pass_comment_status(
-            ctx["host"], ctx["repo"], CONVENTIONS_PASS, number, current_user
-        ),
+        has_comment_fn=lambda: check_pass_comment_status(ctx.host, ctx.repo, CONVENTIONS_PASS, number, current_user),
         label="conventions review",
         short_circuit=short_circuit,
     )
@@ -492,7 +488,13 @@ _QuintCycle = quint_review.QuintCycle
 
 
 async def _run_quint_pass(
-    number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle | None
+    number: int,
+    config: HarnessConfig,
+    ctx: PrContext,
+    wdir: str,
+    current_user: str,
+    env: dict,
+    quint: _QuintCycle | None,
 ) -> None:
     """The one call into quint_review; a no-op when ``quint`` is None (not requested for this PR). The PR is marked
     (state.quint_reviewed_prs) only when the pass reports it finished: a result, a skip, the D-15 failure comment or
@@ -520,9 +522,9 @@ async def _run_quint_pass(
         state.increment_quint_attempts(config.repo_slug, number)
 
 
-async def _quint_prior_attempts(number: int, config: HarnessConfig, ctx: dict, current_user: str) -> int:
+async def _quint_prior_attempts(number: int, config: HarnessConfig, ctx: PrContext, current_user: str) -> int:
     return await quint_review.prior_attempts(
-        ctx["host"], ctx["repo"], number, current_user, state.get_quint_attempts(config.repo_slug, number)
+        ctx.host, ctx.repo, number, current_user, state.get_quint_attempts(config.repo_slug, number)
     )
 
 
@@ -531,7 +533,7 @@ async def _build_traceability_prompt(
     extra_knowledge: str | None,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     wdir: str,
     current_user: str,
     env: dict,
@@ -540,11 +542,11 @@ async def _build_traceability_prompt(
 ) -> str:
     diff_sections = await _build_diff_sections(ctx, wdir, env)
     prior_flagged_locations = await get_pass_flagged_locations(
-        ctx["host"], ctx["repo"], TRACEABILITY_PASS, number, current_user
+        ctx.host, ctx.repo, TRACEABILITY_PASS, number, current_user
     )
     change_request = _change_request(ctx, number)
     early_comment_context = await build_early_comment_context(
-        ctx["host"], ctx["repo"], number, change_request.created_at, comment_cache
+        ctx.host, ctx.repo, number, change_request.created_at, comment_cache
     )
     return build_traceability_review_prompt(
         traceability_instructions,
@@ -553,9 +555,9 @@ async def _build_traceability_prompt(
         change_request,
         number,
         config.repo.name,
-        ctx["commit_sha"],
-        ctx["pr_description"],
-        ctx["vibe_heal_context"],
+        ctx.commit_sha,
+        ctx.pr_description,
+        ctx.vibe_heal_context,
         prior_flagged_locations,
         tickets,
         early_comment_context,
@@ -567,7 +569,7 @@ async def _run_traceability_review(
     extra_knowledge: str | None,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     backend: Backend,
     wdir: str,
     current_user: str,
@@ -584,17 +586,17 @@ async def _run_traceability_review(
     a resolved ticket list is stashed in `resolved` for build_prompt to pick up once
     short_circuit itself declines to handle the pass (returns None, meaning "a ticket was
     found, proceed normally")."""
-    is_done = await has_pass_comment(ctx["host"], ctx["repo"], TRACEABILITY_PASS, number, current_user)
+    is_done = await has_pass_comment(ctx.host, ctx.repo, TRACEABILITY_PASS, number, current_user)
     comment_cache: dict = {}
     resolved: dict = {}
 
     async def short_circuit() -> bool | None:
-        tickets = await resolve_linked_tickets(ctx["host"], ctx["repo"], _change_request(ctx, number), comment_cache)
+        tickets = await resolve_linked_tickets(ctx.host, ctx.repo, _change_request(ctx, number), comment_cache)
         if tickets is None:
             logger.info("PR #%d: linked ticket lookup was inconclusive (API failure) — will retry next run", number)
             return False
         if not tickets:
-            if await post_no_linked_ticket_comment(ctx["host"], ctx["repo"], number):
+            if await post_no_linked_ticket_comment(ctx.host, ctx.repo, number):
                 return True
             logger.error("PR #%d: failed to post 'no linked ticket found' comment — will retry next run", number)
             return False
@@ -618,9 +620,7 @@ async def _run_traceability_review(
             resolved["tickets"],
             comment_cache,
         ),
-        has_comment_fn=lambda: check_pass_comment_status(
-            ctx["host"], ctx["repo"], TRACEABILITY_PASS, number, current_user
-        ),
+        has_comment_fn=lambda: check_pass_comment_status(ctx.host, ctx.repo, TRACEABILITY_PASS, number, current_user),
         label="traceability review",
         short_circuit=short_circuit,
     )
@@ -633,7 +633,7 @@ async def _run_regret_review(
     extra_knowledge: str | None,
     number: int,
     config,
-    ctx: dict,
+    ctx: PrContext,
     backend: Backend,
     wdir: str,
     current_user: str,
@@ -666,14 +666,14 @@ async def _run_regret_review(
     "no linked ticket" outcome, that skip is not terminal: the PR is not marked
     regret-reviewed, so a later PR update that changes the blamed lines gets a fresh
     candidate search on the next run."""
-    is_done = await has_pass_comment(ctx["host"], ctx["repo"], REGRET_PASS, number, current_user)
+    is_done = await has_pass_comment(ctx.host, ctx.repo, REGRET_PASS, number, current_user)
     candidates: list[RegretCandidate] = []
     reply: dict[str, str] = {}
 
     async def short_circuit() -> bool | None:
         budget_start = time.monotonic()
         introducing_hunks = await find_introducing_prs(
-            ctx["host"], ctx["repo"], _change_request(ctx, number), config, wdir, env, budget_start
+            ctx.host, ctx.repo, _change_request(ctx, number), config, wdir, env, budget_start
         )
         found = await find_regret_candidates(
             introducing_hunks,
@@ -681,7 +681,7 @@ async def _run_regret_review(
             wdir,
             env,
             budget_start,
-            script_path=await ctx["host"].discussion.comments_script(),
+            script_path=await ctx.host.discussion.comments_script(),
         )
         if not found:
             logger.debug("PR #%d: no regret candidates — nothing to judge this run", number)
@@ -699,9 +699,9 @@ async def _run_regret_review(
             _change_request(ctx, number),
             number,
             config.repo.name,
-            ctx["commit_sha"],
-            ctx["pr_description"],
-            ctx["vibe_heal_context"],
+            ctx.commit_sha,
+            ctx.pr_description,
+            ctx.vibe_heal_context,
         )
 
     async def has_comment_fn() -> bool | None:
@@ -717,10 +717,10 @@ async def _run_regret_review(
         if not findings:
             logger.info("PR #%d: regret review found no confirmed regret — nothing to post", number)
             return True
-        if not await post_regret_comment(ctx["host"], ctx["repo"], number, build_regret_comment_body(findings)):
+        if not await post_regret_comment(ctx.host, ctx.repo, number, build_regret_comment_body(findings)):
             logger.error("PR #%d: failed to post the regret comment — will retry next run", number)
             return False
-        return await check_pass_comment_status(ctx["host"], ctx["repo"], REGRET_PASS, number, current_user)
+        return await check_pass_comment_status(ctx.host, ctx.repo, REGRET_PASS, number, current_user)
 
     result = await run_pr_level_pass(
         number,
@@ -869,9 +869,9 @@ async def _process_single_pr(
                     cycle,
                     pr,
                     number,
-                    ctx["files"],
-                    ctx["pr_description"],
-                    ctx["vibe_heal_context"],
+                    ctx.files,
+                    ctx.pr_description,
+                    ctx.vibe_heal_context,
                 )
                 if not file_failure and not summary_failure:
                     _record_reviewed(config, reviewed, number)

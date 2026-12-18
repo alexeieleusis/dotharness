@@ -44,6 +44,7 @@ from dotharness.pr_review.runners.common import (
 )
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.phase_backend import build_backend
+from dotharness.pr_review.runners.pr_context import PrContext
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
 from dotharness.pr_review.runners.quint_env import (
     ApalacheServer,
@@ -1299,7 +1300,7 @@ async def prepare_quint_cycle(
 async def run_for_pr(
     config: Any,
     cycle: QuintCycle,
-    ctx: dict,
+    ctx: PrContext,
     number: int,
     wdir: str,
     env: dict,
@@ -1333,7 +1334,7 @@ async def _run_pass_for_pr(
     quint: QuintConfig,
     knowledge_root: str,
     cycle: QuintCycle,
-    ctx: dict,
+    ctx: PrContext,
     number: int,
     wdir: str,
     env: dict,
@@ -1342,7 +1343,7 @@ async def _run_pass_for_pr(
     prior_attempts: int = 0,
 ) -> QuintPassResult:
     """Build the :class:`PassArgs` shared by the PR runners from a gathered PR context and run the pass."""
-    host, repo = ctx["host"], ctx["repo"]
+    host, repo = ctx.host, ctx.repo
 
     async def post_comment(body: str) -> None:
         await host.discussion.post_comment(repo, number, body)
@@ -1353,7 +1354,7 @@ async def _run_pass_for_pr(
         PassArgs(
             knowledge_dir=Path(knowledge_root) / "pr-review",
             pr_number=number,
-            changed_files=ctx["files"],
+            changed_files=ctx.files,
             pr_context=f"PR #{number} quint review",
             clone_dir=wdir,
             skills_dir=cast(Path, cycle.availability.skills_dir),
@@ -1365,8 +1366,8 @@ async def _run_pass_for_pr(
             ),
             host_variables=cycle.variables,
             pr_title=pr_title,
-            base_branch=ctx["base_branch"],
-            repo_name=ctx["repo"].value,
+            base_branch=ctx.base_branch,
+            repo_name=ctx.repo.value,
             prior_attempts=prior_attempts,
         ),
         QuintHooks(binary=cycle.availability.binary),
