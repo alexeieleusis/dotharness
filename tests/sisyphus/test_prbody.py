@@ -1118,12 +1118,12 @@ async def test_call_site_directory_and_permission_error(tmp_path: Path, monkeypa
 
 
 def test_read_refactor_records_returns_list_unchanged(tmp_path: Path) -> None:
-    from dotharness.sisyphus.orchestrator import _read_refactor_records
+    from dotharness.sisyphus.orchestrator_io import read_refactor_records
 
     path = tmp_path / "refactor-input.json"
     path.write_text(json.dumps([1, "x", {"a": None}, []]), encoding="utf-8")
-    assert _read_refactor_records(path) == [1, "x", {"a": None}, []]
-    assert _read_refactor_records(tmp_path / "missing.json") == []
+    assert read_refactor_records(path) == [1, "x", {"a": None}, []]
+    assert read_refactor_records(tmp_path / "missing.json") == []
 
 
 def test_refactor_text_degrades_on_malformed_records() -> None:

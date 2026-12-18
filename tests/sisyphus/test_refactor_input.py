@@ -269,3 +269,13 @@ async def test_old_entries_load_strict(tmp_path: Path) -> None:
     old = '[{"set":"x","files":[],"tests":[],"evidence":[],"fallback":false,"head_before":"h"}]'
     (run.handoff_dir / REFACTOR_INPUT_FILE).write_text(old)
     assert run.read_refactor_input()[0].get("modified", []) == []
+
+
+def test_load_refactor_input_strict_deeply_nested_json_raises_orchestrator_error(tmp_path: Path) -> None:
+    from dotharness.sisyphus.orchestrator_contracts import OrchestratorError
+    from dotharness.sisyphus.orchestrator_io import load_refactor_input
+
+    path = tmp_path / "refactor_input.json"
+    path.write_text("[" * 100000, encoding="utf-8")
+    with pytest.raises(OrchestratorError):
+        load_refactor_input(path, strict=True)

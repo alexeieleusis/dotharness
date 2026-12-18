@@ -1374,6 +1374,9 @@ def test_read_build_commands(tmp_path: Path) -> None:
     p.write_text("[build]\ncommands = [1]\n")
     with pytest.raises(OrchestratorError, match="list of non-empty strings"):
         read_build_commands(p)
+    p.write_text('build = "make"\n')
+    with pytest.raises(OrchestratorError, match="build must be a table"):
+        read_build_commands(p)
     p.write_text("= bad")
     with pytest.raises(OrchestratorError, match="cannot read"):
         read_build_commands(p)
