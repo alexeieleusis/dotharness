@@ -34,7 +34,7 @@ Read the pattern set guide. Read `<input_file>`. Use only the entry whose `set` 
 
 ## What to do
 
-Apply the group's pattern set incrementally and behavior-preserving, following the guide's
+Apply the group's pattern set incrementally, preserving behavior, and follow the guide's
 migration steps. The code must work after every step. Commit each step to the target branch. Use
 one sub-agent per file in the group, strictly one after the other, never in
 parallel. Give each sub-agent the guide path, the file path and the rules in this section. Then:
@@ -53,7 +53,7 @@ parallel. Give each sub-agent the guide path, the file path and the rules in thi
 - Run every sub-agent in the foreground and wait for its report. Never use `run_in_background`. Never end your turn while a sub-agent is
   running. When your session ends, the sub-agent is killed mid-edit and its
   work is lost.
-- The stage is complete only when every change is committed, the handoff is saved, and
+- The stage is complete only when you have committed every change and saved the handoff, and
   `git status` is clean. The orchestrator checks this and stops the item otherwise.
 - Commit only to the target branch. Never do any of the following:
   - push

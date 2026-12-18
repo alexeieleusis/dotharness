@@ -193,7 +193,7 @@ def decide_order(
     return Order(order_id, customer_id, lines, discount, subtotal - discount, now)
 ```
 
-Note what is *not* here: `quantity > 0` (wire shape, in the schema) versus "at most 20 lines / no duplicates / known SKU" (policy, here).
+Note the boundary: `quantity > 0` (wire shape, in the schema) versus "at most 20 lines / no duplicates / known SKU" (policy, here).
 
 ---
 
@@ -286,7 +286,7 @@ class PriceCatalog(Protocol):
 ```
 
 ```python
-# app/orders/adapters.py  (in-memory; doubles as the test fake)
+# app/orders/adapters.py  (in-memory. Doubles as the test fake)
 from typing import Mapping, Sequence
 
 from app.orders.domain import Order
@@ -321,7 +321,7 @@ class SqlOrderRepository:  # implements OrderRepository
     def add(self, order: Order) -> None:
         self._s.add(OrderRow.from_domain(order))
         try:
-            self._s.flush()  # surface constraint violations now; do NOT commit here
+            self._s.flush()  # surface constraint violations now. Do NOT commit here
         except IntegrityError as exc:
             self._s.rollback()
             raise Conflict(str(exc.orig)) from exc
@@ -422,7 +422,7 @@ from app.orders.ports import OrderRepository, PriceCatalog
 
 
 @lru_cache
-def _repo() -> InMemoryOrderRepository:  # process-wide state; swap for a DB session dep
+def _repo() -> InMemoryOrderRepository:  # process-wide state. Swap for a DB session dep
     return InMemoryOrderRepository()
 
 
@@ -469,7 +469,7 @@ router = APIRouter(prefix="/orders", tags=["orders"])
     "",
     response_model=OrderOut,
     status_code=status.HTTP_201_CREATED,
-    responses={409: {"model": ErrorOut}},  # policy rejection; 422 stays FastAPI's HTTPValidationError
+    responses={409: {"model": ErrorOut}},  # policy rejection. 422 stays FastAPI's HTTPValidationError
 )
 def place_order(body: PlaceOrderIn, orders: OrdersDep, catalog: CatalogDep, now: NowDep, new_id: NewIdDep):
     return service.place_order(
@@ -519,7 +519,7 @@ from app.orders.router import router as orders_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # open long-lived resources (engine, http client) here; store on app.state
+    # open long-lived resources (engine, http client) here. Store on app.state
     yield
     # close them here
 

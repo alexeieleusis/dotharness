@@ -5,7 +5,7 @@ configurable AI backends (Claude Code, opencode or Pi). The project is a single 
 package, `dotharness`, with four command-line tools.
 
 The tools are being consolidated into this package. Each page below is a stub
-until the issue that migrates the tool lands.
+until the issue that migrates the tool is resolved.
 
 | Tool | Purpose | Page |
 |---|---|---|
@@ -15,4 +15,4 @@ until the issue that migrates the tool lands.
 | `sisyphus` | Issue-to-PR automation | [sisyphus](sisyphus.md) |
 
 See [Contributing](contributing.md) for the branch rule. See
-[Migration ledger](migration-ledger.md) for the progress of the migration.
+[Migration ledger](migration-ledger.md) for migration progress.

@@ -9,4 +9,4 @@
 
 ## Rules
 
-- REPLAY_RULE_DATE_FORMAT: every date shown to a user goes through `formatDisplayDate` from `src/shared/format/date.ts`. Never call `toLocaleDateString` directly.
+- REPLAY_RULE_DATE_FORMAT: format every date shown to a user with `formatDisplayDate` from `src/shared/format/date.ts`. Never call `toLocaleDateString` directly.

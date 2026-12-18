@@ -83,7 +83,7 @@ vibe_heal dedupe-branch --max-iterations 20
 # Only changed lines of a PR
 vibe_heal cleanup-pr
 
-# Review changed lines without fixing; post inline comments on the PR
+# Review changed lines without fixing. Post inline comments on the PR.
 vibe_heal review
 vibe_heal review --coverage
 vibe_heal review --post --dry-run
@@ -102,7 +102,7 @@ SONARQUBE_TOKEN=your_token_here
 # SONARQUBE_PASSWORD=your_password
 SONARQUBE_PROJECT_KEY=your_project_key
 
-# AI tool (optional; auto-detected if not set)
+# AI tool (optional: auto-detected if not set)
 # AI_TOOL=claude      # "claude-code" is accepted as an alias
 # AI_TOOL=opencode
 # AI_TOOL=pi

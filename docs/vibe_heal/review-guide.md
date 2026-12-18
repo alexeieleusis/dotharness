@@ -75,7 +75,7 @@ No AI tool configuration is required for the review command — it only reads, n
 
 ## sonar-project.properties Support
 
-If your project has a `sonar-project.properties` file, vibe_heal uses it automatically. vibe_heal appends to the `sonar-scanner` command only the auth or host-URL flags that are absent from both the file and the environment. All other scanner settings (exclusions, language plugins, coverage paths, etc.) are preserved as-is.
+If your project has a `sonar-project.properties` file, vibe_heal uses it automatically. vibe_heal appends to the `sonar-scanner` command only the auth or host-URL flags that are absent from both the file and the environment. vibe_heal preserves all other scanner settings (exclusions, language plugins, coverage paths, etc.) as-is.
 
 For the temporary SonarQube project created during `review`, vibe_heal patches `sonar.projectKey` and `sonar.projectName` in the file while the scanner runs, then restores the originals. vibe_heal writes a recovery comment first so you can restore manually if the process is interrupted. See the [Branch Cleanup Guide](branch-cleanup-guide.md#sonar-projectproperties-support) for full details.
 
@@ -144,11 +144,11 @@ vibe_heal review --post --report-file /tmp/my-review.json
 
 If your branch's PR targets another branch instead of the base branch (a "stacked" PR), `review` diffs against that real base automatically — no flag needed. This avoids re-reporting issues that belong to the branch below yours in the stack. Those issues would otherwise appear twice, once on each branch's review. They would also increase the odds of merge conflicts, because both branches "fix" the same lines independently.
 
-This requires an open PR (so `gh pr view` can report its base) and a local `origin/<base>` remote-tracking ref. If the base branch hasn't been fetched locally, the diff fails with a "branch not found" error. It does not silently fall back to the setting, the host default branch, or `origin/main`. Run `git fetch origin <base-branch>` first if you hit this.
+This requires an open PR (so `gh pr view` can report its base) and a local `origin/<base>` remote-tracking ref. If the base branch hasn't been fetched locally, the diff fails with a "branch not found" error. It does not silently fall back to `DOTHARNESS_BASE_BRANCH`, the host default branch, or `origin/main`. Run `git fetch origin <base-branch>` first if you hit this.
 
 Pass `--base-branch` explicitly to skip auto-detection entirely (e.g. in CI, or before a PR exists).
 
-vibe_heal's `DOTHARNESS_BASE_BRANCH` is its own knob, separate from pr_review `[repo].base_branch` (see its [definition](../pr_review/configuration.md) and [Base branch resolution](../pr_review/commands/review-prs.md#base-branch-resolution)). The [equivalence rule](branch-cleanup-guide.md#separate-knobs-per-tool) is stated once in the Branch Cleanup Guide.
+vibe_heal has its own `DOTHARNESS_BASE_BRANCH` setting, separate from pr_review `[repo].base_branch` (see its [definition](../pr_review/configuration.md) and [Base branch resolution](../pr_review/commands/review-prs.md#base-branch-resolution)). The [equivalence rule](branch-cleanup-guide.md#separate-knobs-per-tool) is stated once in the Branch Cleanup Guide.
 
 ## How It Works
 
@@ -220,7 +220,7 @@ The Coverage column shows the percentage of **instrumented changed lines** (line
 
 ### Report files
 
-Two files are written after each analysis:
+vibe_heal writes two files after each analysis:
 
 - **`review.json`** — machine-readable report. It includes `root_cause` HTML per issue so `--post` can include rule docs without re-fetching. It also stores `coverage_pct`, `covered_lines`, and `instrumented_changed_lines` per file when `--coverage` was used.
 - **`review.md`** — human-readable Markdown with issues per file and one collapsed `<details>` block per unique rule (deduped). When coverage data is present, each file section opens with a bold coverage line (e.g. `**Coverage on changed lines: 66.7% (4/6 instrumented lines covered)**`).

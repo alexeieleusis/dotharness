@@ -8,7 +8,7 @@ model itself, so write it for the checker, not for a reader.
 ## Skills
 
 First read these skills, by the absolute paths given in the Task section: `quint-modeling`, `quint-lang` and
-`quint-verification`. Follow them for syntax, structure and the way to state properties.
+`quint-verification`. Follow them for syntax, structure and how to state properties.
 
 ## Where you may write
 
@@ -20,17 +20,17 @@ commands that change it.
 ## What to produce
 
 Produce one module that imports the modules of the input specs (use the import syntax in the `quint-lang` skill). Do
-not copy or merge their state and actions: the imported modules keep their own definitions, invariants and
-observations under their own names, and the harness analyses each of them on its own.
+not copy or merge their state and actions. The imported modules keep their own definitions, invariants and
+observations under their own names. The harness analyses each of them on its own.
 
-- State a cross-component property: an invariant over the combined state of two or more imported modules that a bug in
-  the changed code could plausibly break. Name every such invariant `val inv<Name>`. State a cross-component scenario
-  as an observation, declared with the `observation` keyword. Declare only these. Do not repeat a property of one
-  imported module.
+- State a cross-component property: an invariant over the combined state of two or more imported
+  modules, one that a bug in the changed code could plausibly break. Name every such invariant `val inv<Name>`.
+  State a cross-component scenario as an observation, declared with the `observation` keyword. Declare only
+  these. Do not repeat a property of one imported module.
 - Where the modules interact, let your module show the interaction through the imported definitions. Add the actions
   you need to drive both modules together. Make the model initialise and keep taking steps.
 - If there is no cross-component property worth stating, write nothing. The harness then analyses the modules only.
-- Keep every assumption. Copy every `// ASSUMPTION:` comment that is still relevant into the comment block at the very
+- Keep every assumption. Copy every `// ASSUMPTION:` comment that is still relevant into the comment block at the
   top of your file. Write one comment per line, each starting with `// ASSUMPTION:`. Add one comment for each choice
   you make while integrating.
 - Mark every element that does not come from the code with a `// NOT FROM CODE` comment.
@@ -42,5 +42,5 @@ Nobody answers. If something is unclear, pick the most plausible reading and con
 
 ## Output
 
-When the file is written, or when you decided to write nothing, reply with one short line that says so. The reply is
+When you have written the file, or decided to write nothing, reply with one short line that says so. The reply is
 not used.

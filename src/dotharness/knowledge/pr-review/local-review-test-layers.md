@@ -24,17 +24,17 @@ file names, what the test imports and exercises). Do not assume a particular fra
 
 ## Be sure, or stay silent
 - If you cannot determine the layer of either test with confidence, do not flag it.
-- Flag only a test that is clearly redundant: it asserts the same case, with the same
+- Flag only a test that is clearly redundant. It asserts the same case, with the same
   kind of input and expectation, as a logic-layer test you can name.
 - Do not flag a test that also checks rendering, wiring, or a call site's input that the
-  logic test cannot see. Keep the wiring check: never suggest deleting it, and never
-  suggest removing the only test that proves a call site passes the right input.
+  logic test cannot see. Keep the wiring check: never suggest deleting it or removing
+  the only test that proves a call site passes the right input.
 - Do not examine tests on the base branch beyond the checkout, and do not report missing
-  tests. Do not repeat correctness, security, performance or design findings.
+  tests. Do not repeat correctness, security, performance, or design findings.
 
 ## Output
 Write your findings to this Markdown file, using plain file tools, and write nothing
-else anywhere outside it:
+else outside it:
 
     {OUTPUT_FILE}
 

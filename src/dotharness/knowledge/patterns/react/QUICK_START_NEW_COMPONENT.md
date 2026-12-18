@@ -225,7 +225,7 @@ export function useFeatureNameState(
     isDialogOpen,
     editingIndex,
     computedValue,
-    // Setters (will be filtered out by orchestrator)
+    // Setters (the orchestrator filters them out)
     setIsDialogOpen,
     setEditingIndex,
   };
@@ -454,7 +454,7 @@ export function FeatureName(props: FeatureNameProps): ReactElement {
 
 2. **Hook unit tests** - Test each hook with mocked dependencies
 3. **Integration test** - Test main orchestrator with real sub-hooks
-4. **Component test** (`feature-name.test.tsx`, optional) - RTL + `happy-dom`, for non-trivial rendering logic
+4. **Component test** (`feature-name.test.tsx`, optional) - React Testing Library (RTL) + `happy-dom`, for non-trivial rendering logic
 
    ```typescript
    render(<FeatureName title="My Title" />);

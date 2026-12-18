@@ -36,10 +36,10 @@ Skip any role the feature does not need ([When to Skip a Role](./CODE_ORGANIZATI
 
 In plain language, write:
 
-- **Trigger**: what starts this? (request, click, command, message, schedule)
+- **Trigger**: what starts the feature? (request, click, command, message, schedule)
 - **Inputs & outputs**
 - **Rules**: every "if/when/unless" a stakeholder would recognize
-- **Side effects**: what does it read/write/notify?
+- **Side effects**: what does the feature read, write, or notify?
 - **Failure modes**: what can go wrong, and what should the caller see?
 
 If the rules are unclear, ask before coding. Rules are the part that's expensive to get wrong.
@@ -138,7 +138,7 @@ Use state only for features that keep state across their lifetime (UI flags, req
 state = { editingId: null, isSubmitting: false }
 derived = domain.computeSummary(state, data)       // derived values come from domain
 
-// Internal view includes mutators for actions; public view is read-only.
+// The internal view includes mutators for actions. The public view is read-only.
 ```
 
 Stateless request/response features skip this step.

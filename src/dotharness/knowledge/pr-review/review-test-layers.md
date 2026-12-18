@@ -2,7 +2,7 @@
 
 # Test Layer Review Instructions
 
-You are checking whether a test at a higher layer re-asserts something a logic-layer
+You are checking whether a test at a higher layer re-asserts a case that a logic-layer
 test already covers. Do this across every changed file in this pull request as a whole.
 This is not a correctness review and not a design review.
 
@@ -11,7 +11,7 @@ Keep feedback professional, respectful, and constructive. The author decides wha
 with it. Frame each finding as a warning and a question, never as a blocker.
 
 ## Task
-Find integration-layer or component tests that re-assert cases which a logic-layer test
+Find integration-layer or component tests that re-assert cases that a logic-layer test
 already covers. The logic-layer test may be changed in this PR or already present in the
 checkout.
 

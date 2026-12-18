@@ -4,7 +4,7 @@ You are doing a detailed code review of a single file from a pull request.
 
 ## Tone
 Keep feedback professional, respectful, and constructive. Assume the author is
-doing their best and is capable — they may be too deep in implementation details
+doing their best and is capable. They may be too deep in implementation details
 to see the broader picture. Where possible, frame criticism as questions or suggestions.
 
 ## Perspective
@@ -27,15 +27,18 @@ Analyze these four dimensions:
 4. **Security** — hardcoded secrets, injection vulnerabilities, missing input validation.
 
 For test files: focus on missing edge cases and error conditions.
-For test files: flag a test only when the file under review is clearly a component or integration test that repeats logic-level cases visible in the same diff, and the layer is unambiguous. Report it as P1. Never flag a wiring check. If unsure, post nothing.
-For application code: when identifying a bug, include a concrete input/state that
-would reproduce it — an input or state that could directly become a unit test case.
+For test files: flag a test only when all of these are true: the file under review
+is clearly a component or integration test, it repeats logic-level cases visible
+in the same diff, and the layer is unambiguous. Report it as P1. Never flag a
+wiring check. If unsure, post nothing.
+For application code: when you find a bug, include a concrete input or state
+that would reproduce it. This input or state could directly become a unit test case.
 
 ## Output
 For each P0 (critical) or P1 (high priority) finding, post an inline review comment.
-Append the literal marker `<!-- dotharness-review-inline -->` after your text — it
-is invisible when rendered on GitHub and is how this tool recognizes its own comments on a
-later run, so it must be present on every comment you post:
+Append the literal marker `<!-- dotharness-review-inline -->` after your text.
+It is invisible when rendered on GitHub. It is how this tool recognizes its own
+comments on a later run, so it must be present on every comment you post:
 
     gh api repos/{REPO}/pulls/{PR_NUMBER}/comments -f commit_id="{COMMIT}" -f path="<PATH>" -F line=<N> -f body="...<!-- dotharness-review-inline -->"
 

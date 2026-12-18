@@ -50,7 +50,7 @@ def _inline_comment_lines(comment: dict, body: str, nonce: str, knowledge_doc: s
             "merits a judgment call. Skip Step 0 of the instructions above: go "
             "straight to Steps 2-4 (make the fix, commit, reply). Make the fix described "
             "in the spec, unless the spec itself says it is a false positive. In that case, "
-            "make no change and reply that no change was made and why. Do not reply "
+            "make no change. Reply that no change was made and why. Do not reply "
             "with just an acknowledgment. Do not claim the fix is done unless you "
             "actually made and committed it.",
             "",
@@ -77,7 +77,7 @@ def _inline_comment_lines(comment: dict, body: str, nonce: str, knowledge_doc: s
     if original is not None:
         lines += [
             "",
-            f"Background only. Do NOT treat the finding below as the thing to implement. "
+            f"Background only. Do NOT treat the finding below as the spec to implement. "
             "The comment body above is already the fix spec. The original automated finding "
             f"from @{original.get('author', '?')} that prompted this focused-review pass was:",
             *_fence_user_content(_sanitize_comment_body(original.get("body", "")), nonce),
@@ -93,10 +93,10 @@ def _issue_comment_lines(comment: dict, body: str, nonce: str) -> list[str]:
             "The acting account reacted to it with a rocket to ask for its current findings to be addressed. "
             "It was therefore selected programmatically and needs a real pass, not a judgment call. "
             "Skip Step 0 of the instructions above: go straight to Steps 1-4. "
-            "Work through the findings in the current body below. "
+            "Address each finding in the current body below. "
             "Fix the ones that are valid, then commit. "
             "Post the issue-comment reply from Step 4 (the '> <COMMENT_URL>' quote, then your text). "
-            "The reply must say which findings were addressed, which were not, and why. "
+            "The reply must say which findings were addressed, which findings were not addressed, and why. "
             "Do not reply with just an acknowledgment. "
             "Do not claim a finding is fixed unless you actually made and committed the change.",
             "",

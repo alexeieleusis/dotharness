@@ -2,13 +2,13 @@
 
 This page recommends a file format for each section of the `pr_review`
 configuration and states how secret-bearing fields should be handled. It is a
-**recommendation only**. Nothing here is applied: no code, parser, default or
-existing config file changes because of this page. Any change that follows from
+**recommendation only**. Nothing here is applied: this page changes no code,
+parser, default or existing config file. Any change that follows from
 it is a separate piece of work.
 
 The shapes below come from the config dataclasses in
 `src/dotharness/pr_review/config.py`. No real config files were inspected.
-Files are referred to by name pattern only: `.harness*.toml`, `.env*`,
+This page refers to files by name pattern only: `.harness*.toml`, `.env*`,
 `.sisyphus*.toml`. For the current keys and defaults, see
 [Configuration](configuration.md).
 
@@ -144,7 +144,7 @@ read in a screen share and safe to copy between machines.
 
 - **Today:** `HarnessSection.host_token_cmd: str | None` is the host-neutral
   name. The default, `gh auth token`, lives in the reference host rather than
-  in the config. The old `gh_token_cmd` key was removed: the loader rejects it
+  in the config. The old `gh_token_cmd` key was removed. The loader rejects it
   with a `ConfigError` ("use harness.host_token_cmd"), so it must not appear in
   a config file. The command runs without a shell (`shlex.split`).
   The config stores a **command that yields the token**, never the token.

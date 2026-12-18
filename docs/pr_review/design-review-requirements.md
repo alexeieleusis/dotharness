@@ -118,8 +118,8 @@ dimensions, including "Maintainability," are unchanged by this effort — see §
 - **PR-level pass** — a review pass invoked once per PR (one backend call), given
   context spanning the whole PR's diff/file set, as opposed to a **per-file pass**
   (one backend call per changed file, e.g. `review-file.md`).
-- **Backend** — the AI coding-agent CLI (`opencode`, `claude` or `pi`) that `harness` shells
-  out to via `harness/backend.py:Backend.run()`. A single `Backend.run()` call is one
+- **Backend** — the AI coding-agent CLI (`opencode`, `claude` or `pi`) that `harness`
+  invokes via `harness/backend.py:Backend.run()`. A single `Backend.run()` call is one
   **invocation**.
 - **Knowledge dir** — `harness.knowledge_dir` (default `~/.harness/knowledge`), the
   directory the runners read the actual prompt template files from at execution time
@@ -234,22 +234,25 @@ dimensions, including "Maintainability," are unchanged by this effort — see §
   **Partial-failure duplicate-inline-comment gap (identified in review, closed here):**
   inline findings (item 1) and the closing PR-level comment (item 2) are posted via
   separate `gh api`/`gh pr comment` calls within a single invocation. A crash or
-  timeout after one or more inline comments have posted but before the PR-level comment
-  is reached leaves `has_design_review_comment` (§7.3) still returning `false` on the
-  next run — the *only* "already done" signal either runner currently checks. A naive
-  retry would then re-run the whole prompt from scratch with no memory of the partial
-  attempt. It would very likely regenerate and re-post the same inline findings,
-  duplicating them every retry cycle until a run finally succeeds end-to-end. This is
-  the same failure shape (non-idempotent posting plus a completion signal that doesn't
-  match the actual unit of work) as a prior SonarQube duplicate-comment bug in this
-  codebase. It applies symmetrically to §7.2's defense-in-depth check, which relies on
-  the same marker. The fix is the "Prior `DESIGN_REVIEW_MARKER` inline comments" prompt
-  input added above. That fetch happens on every invocation — not gated by the PR-level
-  noop check — so a retry after a partial failure still sees its own earlier inline
+  timeout can occur after one or more inline comments have posted but before the
+  PR-level comment is reached. On the next run, `has_design_review_comment` (§7.3)
+  still returns `false` — the *only* "already done" signal either runner currently
+  checks. A naive retry would then re-run the whole prompt from scratch with no
+  memory of the partial attempt. It would very likely regenerate and re-post the
+  same inline findings, duplicating them every retry cycle until a run finally
+  succeeds end-to-end. This is the same failure shape (non-idempotent posting plus
+  a completion signal that doesn't match the actual unit of work) as a prior
+  SonarQube duplicate-comment bug in this codebase. It applies symmetrically to
+  §7.2's defense-in-depth check, which relies on the same marker.
+
+  The fix is the "Prior `DESIGN_REVIEW_MARKER` inline comments" prompt input added
+  above. That fetch happens on every invocation — not gated by the PR-level noop
+  check — so a retry after a partial failure still sees its own earlier inline
   comments and skips re-flagging the same `(file, line)` pairs, even though
-  `has_design_review_comment` itself hasn't flipped to `true` yet. Genuinely new findings
-  at other file/line combinations, or new cross-cutting findings, are still posted
-  normally, and the run still finishes by posting the closing PR-level comment.
+  `has_design_review_comment` itself hasn't flipped to `true` yet. Genuinely new
+  findings at other file/line combinations, or new cross-cutting findings, are
+  still posted normally, and the run still finishes by posting the closing PR-level
+  comment.
 
 ### 7.2 Wiring into `self-review` (fate decoupled — resolved, §11.1)
 
@@ -262,7 +265,7 @@ dimensions, including "Maintainability," are unchanged by this effort — see §
   `design_reviewed_prs: list[int]`, is added to `self_review.json`
   (`harness/state.py`). It is read, written, and pruned the same way `reviewed_prs`
   already is (including by `prune_self_review_state`, using the same `open_pr_numbers`
-  set), but as a fully separate list — a PR can be in `reviewed_prs` without being in
+  set), but as a separate list — a PR can be in `reviewed_prs` without being in
   `design_reviewed_prs`, or vice versa, and neither list's membership check gates the
   other's retry.
 - On each run: skip invoking the design backend call for a PR number already present in
@@ -417,11 +420,15 @@ that a resolved decision must never silently disappear back into ambiguity.
 
 ## 12. Next step
 
-With §11 fully resolved, carve this document into a phase file / ticket, scoped to the
-following in this rough order: (a) writing `review-design.md`'s actual content (prompt
-text implementing §7.1's scope, tone, severity gate, and output contract verbatim),
-(b) the `common.py` marker/helper addition (§5, §7.3, §7.4), (c) the `self_review.py` +
-`state.py` wiring (§7.2), (d) the `review_requested.py` wiring (§7.3), and (e) the
-corresponding test and `docs/commands/*.md` updates. The order matters because (a)
-determines the exact prompt-input shape (b)–(d) need to build, and the marker helper in
-(b) is shared by both runner changes.
+With §11 fully resolved, carve this document into a phase file / ticket. Scope it to
+the following, in this rough order:
+
+- (a) writing `review-design.md`'s actual content (prompt text implementing §7.1's
+  scope, tone, severity gate, and output contract verbatim)
+- (b) the `common.py` marker/helper addition (§5, §7.3, §7.4)
+- (c) the `self_review.py` + `state.py` wiring (§7.2)
+- (d) the `review_requested.py` wiring (§7.3)
+- (e) the corresponding test and `docs/commands/*.md` updates
+
+The order matters because (a) determines the exact prompt-input shape (b)–(d) need to
+build, and the marker helper in (b) is shared by both runner changes.

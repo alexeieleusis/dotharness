@@ -2,20 +2,20 @@
 
 Personal AI tooling for automating recurring engineering workflows with
 configurable AI backends (Claude Code, opencode or Pi). It is one uv project,
-`dotharness`, with five console scripts: `vibe_heal`, `pr_review`,
+`dotharness`. It provides five console scripts: `vibe_heal`, `pr_review`,
 `spec_prism_flow`, `sisyphus` and `code_health`.
 
 ## Tools
 
 - [`vibe_heal`](docs/vibe_heal.md)
-- [`pr_review`](docs/pr_review.md) — Configurable PR automation: static-analysis
+- [`pr_review`](docs/pr_review.md) — Automates PRs: static-analysis
   feedback, AI code review, and automatic handling of reviewer comments. The CLI
   name `pr_review` differs from the `.harness*.toml` config file names on
   purpose.
 - [`spec_prism_flow`](docs/spec_prism_flow.md)
 - [`sisyphus`](docs/sisyphus.md)
-- `code_health` — Code health reports (refactor hotspots from smells and churn).
-  Docs: `docs/code_health.md`.
+- `code_health` — Generates code health reports (refactor hotspots from smells
+  and churn). Docs: `docs/code_health.md`.
 
 ## Prerequisites
 
@@ -53,7 +53,7 @@ in `dotharness` directly.
 
 ## Contributing
 
-PRs that touch `src/dotharness/` update the
+If a PR touches `src/dotharness/`, update the
 [migration ledger](docs/migration-ledger.md). See
 [`docs/contributing.md`](docs/contributing.md).
 

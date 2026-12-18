@@ -3,14 +3,13 @@
 This command reviews open pull requests where a review has been explicitly
 requested from the current `gh` user. These PRs appear under "Review requests"
 for that account. For each PR, it posts review comments via the configured AI
-backend in four places. The four places are: per-file findings, a summary, a
-PR-level design/architecture review, and a PR-level
-requirement-traceability review. An
+backend in four places: per-file findings, a summary, a PR-level
+design/architecture review, and a PR-level requirement-traceability review. An
 optional fifth PR-level pass — the regret review — runs on top of these when
 `[regret_review].enabled` is `true` (off by default). It re-checks old, ignored
 review comments on the PRs this command covers (see [State and idempotency](#state-and-idempotency)).
 A PR-level convention/reuse pass also runs by default (see below). Set
-`[convention_docs].enabled = false` to turn it off.
+`[convention_docs].enabled = false` to disable it.
 Run it whenever you want the bot/user account to handle pending review
 requests instead of scanning every open PR. Scanning every open PR is what
 `review-prs` is for.
@@ -49,11 +48,12 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       change-request read (number, url, head branch, creation time, linked work items).
     - Otherwise, it lists the open PRs whose requested reviewer is the
       current user's login (not `@me`), at most 1000, sorted by number. An empty
-      login makes no host call. A failed listing is logged as a warning and the run has no PRs.
+      login makes no host call. The runner logs a failed listing as a warning, and
+      the run has no PRs.
     `createdAt` and `closingIssuesReferences` feed the traceability pass's
     ticket resolution (see below). There is no extra host cost: both fields
-    come from the same read. `closingIssuesReferences` are GitHub's own
-    closing-keyword-derived issue links, for example from a `Fixes #N` in the
+    come from the same read. `closingIssuesReferences` are GitHub's own issue
+    links, derived from closing keywords, for example from a `Fixes #N` in the
     PR body.
 4. The runner loads the review prompts from
    `harness.knowledge_dir/pr-review/review-file.md`, `.../review-summary.md`,
@@ -123,8 +123,8 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       **Test layers:** Just before the design backend call, the runner runs
       a separate test-layer pass as its own backend call (prompt
       `review-test-layers.md`). It flags an integration-layer test that
-      re-asserts a case a logic-layer test already covers, never suggests
-      deleting a wiring check, and reports P1 findings only, each naming the
+      re-asserts a case a logic-layer test already covers. It never suggests
+      deleting a wiring check. It reports P1 findings only, each naming the
       covering logic-layer test by file path and test name. Its inline comments
       carry the design marker. Its summary is handed to the design prompt, so
       the single `# Design Review` comment gets a `## Test Layers` subsection
@@ -186,9 +186,9 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       existing `<!-- dotharness-review-conventions -->`-marked comment. This marker
       is the pass's *only* idempotency signal: nothing is persisted. If the
       runner finds one, the pass is a noop. Otherwise the runner reads the repository's convention
-      docs from the PR's **base branch** (never the PR head or the working tree),
-      fits them to `[convention_docs].max_chars`, and invokes the backend once with
-      the `review-conventions.md` prompt (every changed file's diff plus the docs).
+      docs from the PR's **base branch** (never the PR head or the working tree) and
+      fits them to `[convention_docs].max_chars`. It then invokes the backend once
+      with the `review-conventions.md` prompt (every changed file's diff plus the docs).
       Per that prompt the backend posts inline findings and one PR-level comment
       carrying the marker, and the runner re-verifies the marker afterwards. When
       **no convention doc is found**, the pass makes no backend call and posts no
@@ -198,8 +198,9 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       `focused-review` do not run it.
     - The runner never removes the current user as a requested reviewer, even
       once every pass — file+summary, design, traceability, and regret and
-      conventions when enabled — has succeeded. This runner only posts automated findings. Concluding a review is the job of
-      the separate, opt-in [`auto-approve`](auto-approve.md) command. The
+      conventions when enabled — has succeeded. This runner only posts automated findings.
+      The separate, opt-in [`auto-approve`](auto-approve.md) command concludes
+      the review. The
       human still reviews and approves the PR themselves, which is what
       actually clears the review request on GitHub. If any pass submits a
       formal review as a side effect, or races a concurrent runner that does
@@ -211,9 +212,10 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
       `address-comments` use (see [Shared behavior](index.md#shared-behavior)).
     - Any other exception while processing a PR is caught and logged. The
       runner proceeds to the next PR rather than aborting the whole run.
-    - A git failure (timeout or non-zero exit) while checking out or reading a PR
-      triggers a cleanup of the working directory (`git checkout -f` of the recorded
-      commit, then `git clean -fd`. Ignored files are kept). If the cleanup succeeded
+    - If a git failure (timeout or non-zero exit) happens while checking out or
+      reading a PR, the runner cleans up the working directory (`git checkout -f` of
+      the recorded commit, then `git clean -fd`. Ignored files are kept). If the
+      cleanup succeeded
       and `git status --porcelain` is then clean, the failure is "identified": the
       runner logs `PR #N skipped: git failure: <first line of git's stderr>` at ERROR,
       skips that PR, and continues with the next one. Otherwise (cleanup failed, tree
@@ -236,8 +238,8 @@ Only these `.harness.toml` fields affect this runner (full schema in
 | `harness.knowledge_dir` | Where `pr-review/review-file.md`, `pr-review/review-summary.md`, `pr-review/review-design.md`, `pr-review/review-traceability.md`, and — only when `[test_layer_review].enabled` is `true` — `pr-review/review-test-layers.md`, and — only when `[regret_review].enabled` is `true` — `pr-review/review-regret.md`, and — only when `[convention_docs].enabled` is `true` and a convention doc is found — `pr-review/review-conventions.md` prompt templates live |
 | `harness.path_prepend` | Extra `PATH` entries for subprocesses (git/gh/backend) |
 | `harness.env` | Extra environment variables merged into the subprocess/backend env |
-| `[test_layer_review].enabled` | Turns the test-layer pass inside the design step on or off (default `true`). Off means no test-layer backend call. See [configuration](../configuration.md#test_layer_review) |
-| `[convention_docs].enabled` | Turns the convention pass on or off (default `true`). Off means no convention marker check, discovery, backend call or `review-conventions.md` read. See [configuration](../configuration.md#convention_docs) |
+| `[test_layer_review].enabled` | Enables or disables the test-layer pass inside the design step (default `true`). Off means no test-layer backend call. See [configuration](../configuration.md#test_layer_review) |
+| `[convention_docs].enabled` | Enables or disables the convention pass (default `true`). Off means no convention marker check, discovery, backend call or `review-conventions.md` read. See [configuration](../configuration.md#convention_docs) |
 | `[convention_docs].max_chars` | Size cap the convention docs are reduced to before they go into the prompt (default `20000`) |
 | `repo.extra_convention_docs` | Extra repo-relative convention doc paths read from the base branch alongside `AGENTS.md` and its links |
 | `harness.review_knowledge_file` | Optional extra instructions appended to the file, summary, design, and traceability prompts, and — only when `[regret_review].enabled` is `true` — to the regret-judgment prompt |

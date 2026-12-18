@@ -40,10 +40,10 @@ For test files: flag a test only when all of these are true:
 Report it as P1. Never flag a wiring check. If unsure, post nothing.
 
 For application code: when identifying a bug, include a concrete input or state
-that would reproduce it — something that could directly become a unit test case.
+that would reproduce it. Make it something that could directly become a unit test case.
 
 ## Output
-Write your findings to this Markdown file, using plain file tools, and write nothing
+Write your findings to this Markdown file using plain file tools. Write nothing
 else anywhere outside it:
 
     {OUTPUT_FILE}

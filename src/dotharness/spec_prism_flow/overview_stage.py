@@ -21,8 +21,8 @@ def build_overview_prompt(manifest: dict) -> str:
         f"# Draft {OVERVIEW_FILENAME}",
         "",
         f"You are drafting `{OVERVIEW_FILENAME}` for this project's phase corpus, modeled on "
-        "Neighboku's `00-overview.md`. Read the brief below, along with any code, conventions, "
-        "or links also listed. Then produce a single markdown document with these sections, "
+        "Neighboku's `00-overview.md`. Read the brief below. Also read any code, conventions, "
+        "or links listed below. Then produce a single markdown document with these sections, "
         "in order:",
         "",
         "1. Problem statement",
@@ -31,7 +31,7 @@ def build_overview_prompt(manifest: dict) -> str:
         "4. Glossary",
         "5. Key decisions already implied by the brief",
         "",
-        "Turn every ambiguity you cannot resolve from the brief into a concrete, answerable "
+        "Turn every ambiguity that you cannot resolve using the brief into a concrete, answerable "
         f"question. Write the question to `{OPEN_QUESTIONS_FILENAME}`. Do not leave an "
         "ambiguity implicit or silently assume one. "
         f"Omit `{OPEN_QUESTIONS_FILENAME}` entirely if the brief leaves nothing unresolved.",

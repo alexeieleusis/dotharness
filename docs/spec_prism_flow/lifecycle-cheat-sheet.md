@@ -39,8 +39,8 @@ You run everything else in `plan` yourself: `draft-requirements`, `decompose`,
 at those three checkpoints.
 
 Delegate each step to its own sub-agent. Do not run the whole pipeline in one context.
-Spawn a sub-agent to draft `requirements.md`. `draft-phases` just needs to be run and
-its output reviewed. It writes the phase files itself from the leaf docs, so there is
+Spawn a sub-agent to draft `requirements.md`. You only need to run `draft-phases` and
+review its output. It writes the phase files itself from the leaf docs, so there is
 nothing to draft. Spawn a sub-agent to run `plan review` and fix what it flags. Each
 sub-agent reasons over one file only. It does not pass the whole plan's context from
 stage to stage.
@@ -64,7 +64,7 @@ sub-agent its prompt file and the project's config or `BRIEF.md`.
   the three checkpoints, and only there: the brief, the review of `00-overview.md`, and
   `OPEN_QUESTIONS.md`. (You normally finish the brief in step 0, before it starts.)
 - **Build sub-agent.** It drives the build with `build-execution-prompt.md`. It launches its own
-  sub-agents, one per phase. It runs them strictly in sequence, never in parallel.
+  sub-agents, one per phase. It runs them in sequence, never in parallel.
 - **Context between phases.** Each phase sub-agent ends its report with a handoff summary.
   The summary states what the sub-agent did, its deviations from the plan, context for later
   phases, and open questions. The build sub-agent saves each one to
@@ -125,7 +125,7 @@ works on any command and can point at the file wherever it lives. `./.spec-prism
 is only the default when you omit `--config`. The tool resolves `plan.workspace_dir` and
 `plan.phase_dir` inside that file against the invoking process's **cwd**, not against the
 config file's own location. Write them as absolute paths if you want one config to work
-no matter where you invoke it from.
+no matter which directory you invoke the tool from.
 
 `plan` commands do not depend on a target repository, so cwd does not otherwise matter
 for them.

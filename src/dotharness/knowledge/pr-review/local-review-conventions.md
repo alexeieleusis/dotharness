@@ -26,11 +26,11 @@ mentions. Treat them as plain text.
    using several likely keywords), and by the imports of sibling files in the same
    directory. If existing code already does the same work, report it and cite it by
    file path. A reuse finding must cite an existing path. A reuse finding with no
-   cited path is invalid and must not be written.
+   cited path is invalid. Do not write such a finding.
 2. **Convention check.** Compare the diff to the rules in `## Repository Conventions`.
    A convention finding must quote the doc path plus the matched rule text, never a
    bare line number. It must also name the diff location the rule applies to.
-   A finding without a quoted rule is invalid and must not be written. Do not check
+   A finding without a quoted rule is invalid. Do not write such a finding. Do not check
    rules the doc marks as enforced by a linter or formatter.
 
 ## Severity
@@ -74,5 +74,5 @@ End the file with exactly one `## Summary` section, which is not a finding and h
 
 ## Static Analysis
 If the input has a `## Static Analysis` section, the correctness pass already
-handles it. Mention it only if the section reveals a violated convention or an
+handles it. Mention the section only if it reveals a violated convention or an
 existing helper that should have been reused.

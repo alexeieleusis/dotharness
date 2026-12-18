@@ -566,7 +566,7 @@ Run each test in a transaction rolled back at the end (session fixture with `beg
 - Repositories use the injected session and `add`/`flush`. **They do not commit**. A use-case that spans two repositories is one transaction by construction.
 - Do not share a session across requests, threads or background tasks. Background work builds its own session.
 - **Do not commit in the dependency's teardown.** Code after `yield` may run after the response has started (behavior varies by FastAPI version). A commit failure there cannot change the status code, and the failure bypasses the adapter's error mapping. The client could get a 2xx (or a bare 500) for data that was never persisted. Even if you make `add` flush so violations surface earlier, the final commit can still fail. Keep the explicit commit.
-- Mind lazy loading: with `AsyncSession`, touching an unloaded relationship outside the session raises. Load what you need inside the repository and translate to domain values before returning (this also fixes ORM leakage). Set `expire_on_commit=False` if returned objects are read after commit.
+- Be careful with lazy loading: with `AsyncSession`, touching an unloaded relationship outside the session raises. Load what you need inside the repository and translate to domain values before returning (this also fixes ORM leakage). Set `expire_on_commit=False` if returned objects are read after commit.
 
 ### ORM models leaking into responses
 
@@ -586,7 +586,7 @@ Also, Pydantic v2 coerces by default (`"5"` -> `5`). Use `strict=True` where coe
 - `datetime.now()`/`uuid4()` inside domain or service code makes tests flaky or forces `freezegun`/`patch`.
 - Inject **providers** (`now: Callable[[], datetime]`, `new_id: Callable[[], str]`) via `Depends`. The service calls them and passes values to the domain.
 - Use timezone-aware UTC (`datetime.now(timezone.utc)`). Never use naive datetimes.
-- DB-generated ids/timestamps (`server_default`) are fine at the adapter level, but if a rule depends on them, generate in the service instead.
+- DB-generated ids/timestamps (`server_default`) are fine at the adapter level, but if a rule depends on them, generate them in the service instead.
 - Don't use `Field(default_factory=uuid4)` on *input* schemas for server-set values: the client could supply them.
 
 ### Circular imports
@@ -608,7 +608,7 @@ Typical cause: `models` <-> `schemas` <-> `services` <-> `routers` importing eac
 - **Module-level `app = FastAPI(...)` with side effects at import** (DB connections) breaks tests. Build them inside `lifespan`/providers instead.
 - **Settings**: use `pydantic-settings` in `core/config.py`, provided via a cached `get_settings` dependency (overridable). Don't read `os.environ` in domain/service.
 - **BackgroundTasks** run after the response, in the same process. Failures are not visible to the client. Use a real queue for anything that must not be lost.
-- **Naming a route function the same as a service function** shadows imports. Import the module (`from app.orders import service`) rather than names.
+- **Naming a route function the same as a service function** shadows imports. Import the module (`from app.orders import service`) instead of the function names.
 
 ---
 

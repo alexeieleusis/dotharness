@@ -13,10 +13,10 @@ This document defines the standard pattern for organizing complex components wit
 
 ## Testing Philosophy
 
-This convention distinguishes two different activities that are often conflated:
+This convention distinguishes two activities that are often conflated:
 
 - **Automated tests** (domain, hook, integration, component, interaction, screenshot) - covered in [Testing Strategy](#testing-strategy). These are what CI runs and what gives confidence the code is correct.
-- **Storybook** - a **catalog for manual verification and visual QA** of components. It is not an automated test suite: use it to browse every component state and manually click through interactions during development and design review. `play` functions and Storybook-based interaction/screenshot testing are **not** part of this convention - automated interaction and pixel coverage lives in `.component.spec.tsx`/`.screenshot.spec.tsx` files instead (see [Testing Strategy](#testing-strategy)).
+- **Storybook** - a **catalog for manual verification and visual QA** of components. It is not an automated test suite: use it to browse every component state and manually click interactions during development and design review. `play` functions and Storybook-based interaction/screenshot testing are **not** part of this convention - automated interaction and pixel coverage is in `.component.spec.tsx`/`.screenshot.spec.tsx` files instead (see [Testing Strategy](#testing-strategy)).
 
 ## Table of Contents
 
@@ -242,7 +242,7 @@ The main hook should be "boring" and readable - just composition and wiring, no 
 ```typescript
 /**
  * Main orchestrator hook - delegates to specialized hooks
- * Should be "boring" and highly readable
+ * Should be "boring" and easily readable
  */
 export function useFeatureName(props: FeatureNameProps): UseFeatureNameHook {
   // 1. Form controls (no dependencies)
@@ -289,9 +289,9 @@ export function useFeatureName(props: FeatureNameProps): UseFeatureNameHook {
 
 #### Alternative: Generic Orchestrator Utility (Optional)
 
-A generic `createHookOrchestrator<TProps, TForm, TState, TMutations, TActions>(config)` utility can encapsulate the build-form → build-state → build-mutations → build-actions wiring behind builder functions, enforcing the dependency flow at the type level instead of by convention.
+A generic `createHookOrchestrator<TProps, TForm, TState, TMutations, TActions>(config)` utility can encapsulate the build-form → build-state → build-mutations → build-actions wiring behind builder functions. It enforces the dependency flow at the type level instead of by convention.
 
-**Recommendation:** Use the standard pattern by default. Only use this utility if you have many complex features following this exact shape and want the dependency flow enforced at compile time - it trades explicitness for reduced boilerplate.
+**Recommendation:** Use the standard pattern by default. Only use this utility if you have many complex features following this exact shape and want the dependency flow enforced at compile time. It trades explicitness for reduced boilerplate.
 
 **Key Principles:**
 
@@ -1096,7 +1096,7 @@ export const WithValidationErrors: Story = {
 
 ### Manual Interaction Verification with Actions
 
-Actions are already set up in the mock props. During manual verification, open the story in Storybook's UI and interact with it by hand:
+Actions are already configured in the mock props. During manual verification, open the story in Storybook's UI and interact with it by hand:
 
 - Click "Add Item" and confirm `openDialog` appears in the Actions panel
 - Click "Save" and confirm `handleSave` appears in the Actions panel
@@ -1207,7 +1207,7 @@ export const EditingItem: Story = {
 
 ### Cataloging Complex Workflows
 
-For a multi-step workflow, create a story with the mock props needed for that scenario, then walk through it by hand in Storybook's UI (fill the form, open the dialog, save) to visually confirm it behaves correctly:
+For a multi-step workflow, create a story with the mock props needed for that scenario. Then perform each step by hand in Storybook's UI (fill the form, open the dialog, save) to visually confirm the workflow behaves correctly:
 
 ```typescript
 export const CompleteWorkflow: Story = {
@@ -1231,7 +1231,7 @@ export const CompleteWorkflow: Story = {
 - **Document prop variations** - Create stories for each significant prop combination
 - **Type safety** - Mock props must match `UseFeatureNameHook` type exactly
 - **Use judgment on effort** - If complex pre-existing components make mocking difficult, focus on domain logic tests instead
-- **Comprehensive domain tests are the priority** - Storybook stories are nice-to-have for manual verification, but automated domain logic tests are essential
+- **Comprehensive domain tests are the priority** - Storybook stories are optional for manual verification, but automated domain logic tests are essential
 - **No automated testing here** - `play` functions and interaction/screenshot assertions are not part of Storybook in this convention. See [Interaction Tests](#5-interaction-tests-componentspectsx-real-browser) and [Screenshot Tests](#6-screenshot-tests-screenshotspectsx-visual-regression) for that coverage
 
 ### Benefits
@@ -1240,7 +1240,7 @@ export const CompleteWorkflow: Story = {
 - **Manual verification**: Developers can interact with components in isolation and confirm behavior by hand
 - **Design review**: Easy for designers to review UI states
 - **Regression detection**: Visual changes are immediately apparent to a human reviewer
-- **Reduced mocking complexity**: Since component has no logic, mocking is simpler (though complex pre-existing components may still require effort)
+- **Reduced mocking complexity**: Since the component has no logic, mocking is simpler (though complex pre-existing components may still require effort)
 
 ### When Storybook Stories Are Optional
 
@@ -1312,7 +1312,7 @@ feature-name/
     └── feature-name.screenshot.spec.tsx  # Screenshot test (real browser) - optional
 ```
 
-The `.test.ts`/`.test.tsx` suffix runs in Vitest's `unit` project (`happy-dom`, no real browser). `.component.spec.tsx` and `.screenshot.spec.tsx` are separate Vitest projects that boot a real, headless Chromium via `@vitest/browser-playwright` - see [Interaction Tests](#5-interaction-tests-componentspectsx-real-browser) and [Screenshot Tests](#6-screenshot-tests-screenshotspectsx-visual-regression) below.
+Files with the `.test.ts`/`.test.tsx` suffix run in Vitest's `unit` project (`happy-dom`, no real browser). `.component.spec.tsx` and `.screenshot.spec.tsx` are separate Vitest projects that launch a real, headless Chromium via `@vitest/browser-playwright` - see [Interaction Tests](#5-interaction-tests-componentspectsx-real-browser) and [Screenshot Tests](#6-screenshot-tests-screenshotspectsx-visual-regression) below.
 
 ### Choosing the Right Test Type
 
@@ -1323,7 +1323,7 @@ Work down this list - choose the cheapest test that can actually prove the behav
 3. **Multiple hooks wired together?** → Integration test
 4. **Non-trivial conditional rendering, and `happy-dom` is enough** (no hover, real layout, or focus order needed)? → Component test (`.test.tsx`)
 5. **User-driven interaction that depends on a real browser** (hover, focus order, real CSS layout/animation, portals, keyboard navigation)? → Interaction test (`.component.spec.tsx`)
-6. **The thing you're actually verifying is pixels themselves** (icon rendering, color, spacing, a complex visual layout that's tedious or impossible to assert structurally)? → Screenshot test (`.screenshot.spec.tsx`)
+6. **You're actually verifying pixels themselves** (icon rendering, color, spacing, a complex visual layout that's tedious or impossible to assert structurally)? → Screenshot test (`.screenshot.spec.tsx`)
 7. **Just want to browse every state, or have a designer/reviewer eyeball it by hand?** → Storybook story (manual catalog only - see [Storybook Stories Pattern](#storybook-stories-pattern))
 
 ### 1. Domain Logic Tests (Highest Priority)
@@ -1546,7 +1546,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { useOscForm } from '@osc/helpers/form';
 import { FeatureName } from '../feature-name';
 
-// Stub the heavy child - this suite only exercises FeatureName's own chrome.
+// Stub the heavy child - this suite only exercises FeatureName itself.
 vi.mock('../feature-name-heavy-child', () => ({
   FeatureNameHeavyChild: () => <div data-testid="heavy-child" />,
 }));
@@ -1622,7 +1622,7 @@ describe('FeatureName', () => {
 **Key Points:**
 
 - `renderComponent(ui, viewport?)` (from `@test-utils/render-utils`) wraps the component in the app's shared test providers and mounts it to `document.body` via `vitest-browser-react`
-- Query and interact through `vitest/browser`'s `page` (Testing-Library-style locators: `getByRole`, `getByLabelText`, `getByTestId`) plus `userEvent` for things `.click()`/`.fill()` don't cover (e.g. `userEvent.hover`)
+- Query and interact through `vitest/browser`'s `page` (Testing-Library-style locators: `getByRole`, `getByLabelText`, `getByTestId`) plus `userEvent` for interactions that `.click()`/`.fill()` don't cover (e.g. `userEvent.hover`)
 - Assert with `expect.element(locator).toBe...()` - it auto-retries until the assertion passes or times out
 - `VIEWPORTS` (`sm`/`md`/`lg`/`xl`) gives named, consistent viewport sizes instead of magic numbers
 - API calls go through MSW - the same mocking layer the dev server and Storybook use, so no separate mocking setup is needed here
@@ -1630,7 +1630,7 @@ describe('FeatureName', () => {
 
 ### 6. Screenshot Tests (`.screenshot.spec.tsx`, Visual Regression)
 
-Same real-browser setup as interaction tests, plus `toMatchScreenshot`, which pixel-diffs (via `pixelmatch`, 5% threshold) against a baseline PNG. Reach for this when what you're actually verifying is pixels - icon rendering, color, spacing, a complex layout - that would be tedious or impossible to assert structurally.
+Same real-browser setup as interaction tests, plus `toMatchScreenshot`, which pixel-diffs (via `pixelmatch`, 5% threshold) against a baseline PNG. Use it when what you're actually verifying is pixels - icon rendering, color, spacing, a complex layout - that would be tedious or impossible to assert structurally.
 
 ```typescript
 // feature-name.screenshot.spec.tsx
@@ -1667,11 +1667,11 @@ test('screenshot: hovered', async () => {
 - Baselines live in `__screenshots__/*.png` next to the spec file, named `<spec-file-root>--<arg>.png` - so `'default'` above resolves to `__screenshots__/feature-name--default.png`
 - Update baselines locally with `pnpm run test:screenshot:update` after an intentional visual change
 - **Must run inside the pinned Docker image** to match CI - see [Running Screenshot Tests in Docker](#running-screenshot-tests-in-docker) below
-- Keep each screenshot scoped to the smallest element that captures the thing under test - full-page screenshots are noisy and brittle
+- Keep each screenshot scoped to the smallest element that captures what you're testing - full-page screenshots are noisy and brittle
 
 ### Running Screenshot Tests in Docker
 
-Screenshot tests must run inside the container defined by `Dockerfile.screenshot-tests` (`mcr.microsoft.com/playwright:v1.61.1-noble`, pinned to match `@playwright/test`'s version), forced to the `linux/amd64` platform even on Apple Silicon. Chromium's rasterizer produces different pixels per CPU architecture, so a native Apple-Silicon run would generate baselines that then fail in CI.
+Screenshot tests must run inside the container defined by `Dockerfile.screenshot-tests`. The image is `mcr.microsoft.com/playwright:v1.61.1-noble`, pinned to match `@playwright/test`'s version. Runs are forced to the `linux/amd64` platform even on Apple Silicon. Chromium's rasterizer produces different pixels per CPU architecture, so a native Apple-Silicon run would generate baselines that then fail in CI.
 
 `pnpm run test:screenshot:docker [run|update|ui]` wraps the container so you don't have to think about this:
 
@@ -1681,7 +1681,7 @@ Screenshot tests must run inside the container defined by `Dockerfile.screenshot
 
 ### CI: Screenshot Tests Gate Every PR
 
-The `Screenshot Tests` GitHub Actions workflow runs `pnpm run test:screenshot` (in the same pinned Playwright container) on every PR and on push to `main`. A mismatch fails the check, uploads the actual/baseline/diff PNGs and Playwright traces as artifacts, deploys a diff-review dashboard, and comments on the PR with a link to it.
+The `Screenshot Tests` GitHub Actions workflow runs `pnpm run test:screenshot` (in the same pinned Playwright container) on every PR and on push to `main`. A mismatch fails the check. The workflow uploads the actual/baseline/diff PNGs and Playwright traces as artifacts, deploys a diff-review dashboard, and comments on the PR with a link to it.
 
 If the new screenshots are correct, a maintainer comments `/approve-screenshots` on the PR. A separate `Update Screenshots on Comment` workflow verifies the commenter has write access, checks out the PR branch, re-runs the tests in update mode, and pushes the regenerated baselines back onto the PR branch.
 

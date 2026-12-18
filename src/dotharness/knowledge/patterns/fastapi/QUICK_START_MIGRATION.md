@@ -124,16 +124,16 @@ Commit after each extraction if that helps review.
 
 ### Step 3: Isolate I/O Behind Ports/Adapters
 
-Find `db.query(...)`, `session.execute(...)`, `requests.get(...)`, `open(...)`, `os.environ`, `datetime.now()`, `uuid4()` inside rule-bearing code.
+Find `db.query(...)`, `session.execute(...)`, `requests.get(...)`, `open(...)`, `os.environ`, `datetime.now()`, `uuid4()` inside code that contains rules.
 
 1. Reuse or create a repository/gateway with simple methods (`get`, `add`, `prices_for`). **The repository translates ORM rows to domain dataclasses.**
-2. Define a `Protocol` in `ports.py` for each one. Make the service depend on it.
+2. Define a `Protocol` in `ports.py` for each repository or gateway. Make the service depend on the Protocol.
 3. Add providers in `deps.py` (`get_orders`, `get_now`, `get_new_id`). Each provider returns the Protocol type.
 4. Provide an in-memory fake for tests.
 
 Checks: `domain.py` has no I/O or framework imports. The characterization tests still pass.
 
-Fix session scoping while you are here:
+Fix session scoping in this step too:
 
 - Use one session per request, from a `yield` dependency.
 - Repositories only call `add`/`flush`.
@@ -167,7 +167,7 @@ def place_order(customer_id, requested, *, orders, catalog, now, new_id) -> Orde
 Reduce the path operation to: **parse -> delegate -> respond.**
 
 ```python
-# status_code=200 keeps the legacy behavior pinned in Step 0; change to 201 in a separate PR.
+# status_code=200 keeps the legacy behavior pinned in Step 0. Change to 201 in a separate PR.
 # OrderOut must still carry the legacy fields (including leaked columns) pinned in Step 1.
 # `def` (vs the smell's `async def`) is the separate scheduling change described below.
 @router.post("", response_model=OrderOut, status_code=200)

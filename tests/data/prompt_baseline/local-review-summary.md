@@ -9,7 +9,7 @@ anywhere outside it:
 
 Do not run `gh`. Do not post anywhere. The summary should be concise (3-6
 sentences). Cover:
-- A 1-2 sentence executive summary of what the change does.
+- A 1-2 sentence high-level summary of what the change does.
 - Whether any P0/P1 findings were written (or "No blocking issues found").
 - Any cross-cutting concern that spans multiple files (optional).
 

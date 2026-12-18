@@ -8,7 +8,7 @@ The generic roles ([Contracts, Domain, Adapters, State, Actions, Orchestrator, E
 
 ## The Rule of Three Layers
 
-When principles and local convention disagree, resolve in this order:
+When principles and local convention disagree, resolve the conflict in this order:
 
 1. **Repo instructions and lint/CI rules** (`CLAUDE.md`, `AGENTS.md`, contributing docs, architecture decision records)
 2. **Established local convention** (what the neighboring, healthy code does)
@@ -78,7 +78,7 @@ Serialization  → serializers.py (output)
 - **Where the framework offers no home for pure logic, create one.** Creating a plain module/file of functions with no framework imports is almost always possible.
 - **Merge roles when the framework fuses them.** Keep the *logic placement* rule: rules still go in pure functions.
 - **Active Record / ORM-heavy frameworks**: treat the model as Contracts + Adapter. Put rules in standalone domain functions that take plain data, not in model callbacks.
-- **Declarative/config-driven frameworks** (schemas, DSLs, workflow definitions): the config is Contracts/Domain. Keep logic you'd otherwise embed in config as testable functions invoked from it, if the framework permits.
+- **Declarative/config-driven frameworks** (schemas, DSLs, workflow definitions): the config is Contracts/Domain. Keep logic you'd otherwise embed in config as testable functions that the config invokes, if the framework permits.
 - **Functional vs. OO**: functions with data, or classes with injected collaborators, are equally valid. Pick the local style.
 
 ---

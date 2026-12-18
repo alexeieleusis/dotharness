@@ -185,7 +185,7 @@ Exploratory artifacts (component catalogs, REPL notebooks, API explorers) are **
 ### ✅ Good Patterns
 
 ```
-// ✅ Domain is pure; time is passed in
+// ✅ Domain is pure. Time is passed in
 function isExpired(token, now) { return token.expiresAt <= now }
 
 // ✅ Action reads as "call, call, call"
@@ -245,5 +245,5 @@ domain imports adapters
 2. **"The framework forces a structure."** → Map each role to one of its units. Keep rules in pure functions. See [ADAPTING_TO_A_CODEBASE.md](./ADAPTING_TO_A_CODEBASE.md).
 3. **"It's hard to test."** → Something impure is inside the domain. Move it to an adapter or inject it.
 4. **"This part is getting too big."** → Split by *reason to change*, not by line count.
-5. **"Creating or migrating?"** → New → bottom-up. Existing → characterize, then extract.
-6. **"Nothing here fits."** → Discover, then ask. Don't invent structure.
+5. **"Creating or migrating?"** → New → bottom-up. Existing → characterize, then extract the domain.
+6. **"Nothing here fits."** → Discover more, then ask the user. Don't invent structure.

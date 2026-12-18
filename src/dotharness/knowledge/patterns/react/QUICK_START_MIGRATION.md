@@ -498,7 +498,7 @@ describe('useFeatureNameActions', () => {
 
 If the component itself has non-trivial rendering logic or behavior worth pinning, add:
 
-- `feature-name.test.tsx` (optional) - RTL component test, `happy-dom`, for conditional rendering
+- `feature-name.test.tsx` (optional) - React Testing Library component test, `happy-dom`, for conditional rendering
 - `feature-name.component.spec.tsx` (optional) - real-browser interaction test, for behavior `happy-dom` can't fake (hover, focus, real layout)
 - `feature-name.screenshot.spec.tsx` (optional) - pixel-diff test against a baseline PNG, run with `pnpm run test:screenshot:docker` so baselines match CI
 

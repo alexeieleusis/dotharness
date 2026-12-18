@@ -1,8 +1,8 @@
 # Quick Reference: Component Organization Patterns
 
-**Ultra-condensed reference for day-to-day development.**
+**Condensed reference for day-to-day development.**
 
-**Note on Storybook:** Storybook is a **catalog for manual verification/QA** of components, not an automated test suite. For automated coverage - including interaction and screenshot tests - see [Testing Priority](#testing-priority) below and [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy).
+**Note on Storybook:** Storybook is a **catalog for manual verification and QA** of components, not an automated test suite. For automated coverage - including interaction and screenshot tests - see [Testing Priority](#testing-priority) below and [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy).
 
 ---
 

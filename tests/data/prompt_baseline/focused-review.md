@@ -68,8 +68,8 @@ exact marker string given below, on its own line, immediately before the disclai
 ## Notes
 
 - **False positive.** If, after reading the full file, you believe the tool is wrong,
-  do not write a refactor description. Here, wrong means the finding should not be
-  acted on. This single outcome covers every cause:
+  do not write a refactor description. Here, wrong means the finding calls for no
+  action. This single outcome covers every cause:
   (a) the finding was never valid, (b) the rule misfired, or (c) the code has already
   been refactored or the finding no longer applies. The cause does not matter. Instead,
   do these three things, in this order, using the **Thread node ID** and **Comment node

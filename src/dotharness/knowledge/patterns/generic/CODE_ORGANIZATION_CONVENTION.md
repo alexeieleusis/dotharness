@@ -116,7 +116,7 @@ Define the shapes first. They are the cheapest, most reviewable artifact and dri
 
 ### Progressive Inputs
 
-When composing, give each step the **original input plus the results of earlier steps**, never reaching "sideways" or "backwards":
+When composing, give each step the **original input plus the results of earlier steps**. Never reach "sideways" or "backwards":
 
 ```
 StepAInput = Input
@@ -271,7 +271,7 @@ Turns the feature's result into its final form: a rendered view, an HTTP respons
 
 - A pure function of its inputs when the stack allows.
 - Receives exactly what the orchestrator returns - no extra fetching.
-- Splitting presentation from the entry point lets you render it with fake data in isolation (snapshot tests, a component catalog, golden-file tests).
+- Splitting presentation from the entry point lets you render the result with fake data in isolation (snapshot tests, a component catalog, golden-file tests).
 
 ---
 
@@ -290,7 +290,7 @@ Turns the feature's result into its final form: a rendered view, an HTTP respons
 
 - **Test behavior, not wiring.** Don't assert that the orchestrator calls A then B. Assert the outcomes.
 - **Fake at the adapter boundary**, never inside the domain.
-- **Table-driven domain tests**: one table of `(input → expected)` per rule beats many bespoke tests.
+- **Table-driven domain tests**: one table of `(input → expected)` per rule beats many custom tests.
 - **Write domain tests as you write domain functions** (new code). When migrating, write them **before extracting the functions** so they act as a safety net.
 - **Determinism**: inject time/randomness/IDs. In unit tests, do not sleep or use the network.
 - Test pyramid shape: many domain, fewer integration, very few end-to-end.

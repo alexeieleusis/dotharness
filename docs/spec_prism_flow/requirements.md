@@ -15,7 +15,7 @@ end to end, from a high-level idea to merged code. It has two halves. `plan` (Fe
 single high-level system prompt or product goal into exhaustive, validated, deterministic
 technical requirements. It then recursively splits those requirements into chunks (§4). Formally,
 this is an `unfoldr`-style corecursion: a generate-and-split process that keeps recursing until each
-piece is small enough to stop on. If a depth cap is hit instead, the tool flags the oversized chunk
+piece is small enough to stop splitting. If a depth cap is hit instead, the tool flags the oversized chunk
 for human review (§7.2 step 6 gives this process a precise definition). The goal is to explore a feature space
 and map edge cases *before* a single line of application code is generated. `build` (Feature B, §8)
 then executes the resulting phase corpus. It is the same tool, extended to the code it
@@ -46,7 +46,7 @@ self-contained work order. That work order has these properties: a fixed file sc
 quoted in full rather than referenced, one architectural convention stated explicitly, and testable
 acceptance criteria. Handing an agent a full PRD, or a vague one-line feature request, produces
 worse results than handing it a phase file with these properties. The worse results are: scope
-creep, architectural drift across features, and requirements the agent has to guess at.
+creep, architectural drift across features, and requirements the agent has to guess.
 
 The Neighboku rebuild got such phase files "for free": every ambiguity had a ground-truth answer
 in the original code. The requirements doc's job was just to transcribe and organize what was
@@ -310,7 +310,7 @@ the stage is done. This protocol is expected to iterate if it proves too manual 
 
    Internal tree nodes (`A`, `A-1`, `A-3` in the example above) are decomposition scaffolding,
    not phase files themselves. Their sub-scope names may seed a leaf's title, but nothing is
-   drafted for them. It continues self-checking each leaf's word count and file-scope count
+   drafted for them. It also self-checks each leaf's word count and file-scope count
    against the sizing bands (§9). It flags any outlier for human review instead of shipping it
    silently.
 8. **`spec_prism_flow plan review`** — it runs a final consistency pass over the whole corpus. It

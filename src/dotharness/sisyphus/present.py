@@ -119,7 +119,7 @@ def build_prompt(records: Sequence[StopRecord], skill: str) -> str:
         "2. Why the run stopped.\n"
         "3. What was already done: commits, tests, workspace state.\n"
         "4. Items to review: one numbered list entry per deviation or risk, one idea each.\n"
-        "5. What happens next: leaves not started, and the resume command, unchanged.\n"
+        "5. What happens next: the leaves that have not started, and the resume command, unchanged.\n"
         "Omit a part that has no content.\n\n"
         "## Items\n\n"
         f"{items}"

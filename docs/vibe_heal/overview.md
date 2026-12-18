@@ -1,7 +1,6 @@
 # Overview
 
-AI-powered SonarQube issue remediation that automatically fixes your code quality problems using
-Claude Code, opencode or Pi.
+Fixes SonarQube issues in your code automatically, using Claude Code, opencode or Pi.
 
 ## Features
 

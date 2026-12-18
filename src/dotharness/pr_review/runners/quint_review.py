@@ -967,7 +967,7 @@ def describe_mutation(result: quint_analysis.MutationResult | None, labels: Mapp
             )
         elif e.status == quint_analysis.MUTATION_NOT_CHECKED:
             against = f" against {callee}" if callee else ""
-            out.append(f"- {e.invariant}: not mutation-checked{against}. Say so; do not claim it covers a module.")
+            out.append(f"- {e.invariant}: not mutation-checked{against}. Say so. Do not claim it covers a module.")
         else:
             out.append(f"- {e.invariant}: constrains {callee} (the result changed).")
     return "\n".join(out) + "\n"

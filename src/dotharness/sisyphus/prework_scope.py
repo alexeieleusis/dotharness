@@ -176,8 +176,8 @@ def render_leaf_scope_block(allowed: Mapping[str, Sequence[str]]) -> str:
             continue
         lines = [
             f"## {BLOCK_HEADING}: {stem}",
-            "Edit these only where the leaf's requirements need it; edits outside the declared Scope, test files "
-            "and this list remain a stop.",
+            "Edit these files only where the leaf's requirements need it. An edit outside the declared "
+            "Scope, outside the test files, and outside this list remains a stop.",
             *(f"- {p}" for p in paths),
         ]
         sections.append("\n".join(lines))
