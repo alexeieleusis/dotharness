@@ -59,7 +59,7 @@ The valid phase keys are:
 - `address_comments`
 - `ci_fix`
 - `local_review`
-- `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report` (the four steps of the [quint review](#quint))
+- `quint_triage`, `quint_spec`, `quint_integrate` and `quint_report` (the four steps of the [quint review](#quint))
 
 An unknown phase key is a `ConfigError` at load time that lists the valid keys. A phase entry takes these keys. Any
 other key is a `ConfigError`.
@@ -325,7 +325,7 @@ The optional quint review is one extra review pass on a pull request. It asks an
 
 With no `[quint]` section, or `enabled = false`, behaviour, prompts and state are byte-identical to today: no new reads, state keys, backend calls or submodule sync.
 
-The quint review runs once per PR and is not re-run when new commits are pushed. `local-review` is unaffected.
+The quint review runs at most twice per PR: a first run that does not complete posts a non-final comment and is retried once, and the second run always ends with the final comment. It is not re-run when new commits are pushed. `local-review` is unaffected.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -334,13 +334,17 @@ The quint review runs once per PR and is not re-run when new commits are pushed.
 | `max_files` | integer | `50` | Most changed files the spec step writes a model for. |
 | `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
 | `max_samples` | integer | `3000` | Samples per invariant for `quint run`. |
-| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. |
+| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. When it runs, the pass starts one `apalache-mc server` on a free local port and passes it to every `quint verify` with `--server-endpoint`; the server is stopped when the pass ends. If the server cannot be started (for example `apalache-mc` is missing or the port is taken), verify is recorded as `error` and the pass continues without a retry. |
 | `verify_max_steps` | integer | `8` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
 | `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |
-| `step_timeout_minutes` | integer | `120` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
+| `step_timeout_minutes` | integer | `20` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
+| `max_steps` | integer | `25` | Depth (steps per trace) of the simulation with `quint run`. |
+| `seed` | integer | `1` | Random seed for `quint run`. It is fixed so a run can be replayed. The seed of each check is recorded in the check list. |
+| `simulate_timeout_seconds` | integer | `60` | Time limit, in seconds, of each `quint run` process. |
+| `verify_timeout_seconds` | integer | `120` | Time limit, in seconds, of each `quint verify` process. |
 
-The integer keys must be positive integers. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
+The integer keys, including `max_steps`, `seed` and the two timeout keys, must be positive integers (so `seed = 0` is refused). Fractions are not accepted. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
 
 - A non-boolean `enabled`, `verify` or `keep`.
 - A `paths` that is not a list of strings.
@@ -348,15 +352,18 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 - A `[quint]` that is not a table.
 - An unknown key in `[quint]`.
 
-**Phase keys.** The four steps (triage, spec, consolidate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own.
+**Phase keys.** The four steps (triage, spec, integrate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_integrate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own. The integrate step was called `quint_consolidate` before; the old key is still accepted as a deprecated alias (a warning is logged and it maps to `quint_integrate`); setting both is a `ConfigError`.
+
+**Integration model.** Each modelled file gets its own spec module, analysed on its own. When two or more modules typecheck, the integrate step may write one more model that imports them and states a cross-component invariant or observation. With one module, or when the agent finds no such property (it writes nothing, or its model declares no invariant or observation of its own), there is no integration model and only the modules are analysed. Otherwise the integration model is analysed last. Invariants are `val inv<Name>` definitions and observations are declared with the `observation` keyword.
 
 **Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
 
-**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
+**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. A run that does not complete and has a retry left instead posts a non-final comment with the marker `<!-- dotharness-review-quint-incomplete -->`; it does not mark the PR done. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
 
 **State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state. For it, a PR is done when the marker is in its PR comments. It skips an unavailable Quint silently in each cycle. The key behaves as follows:
 
-- It is written lazily, and only for a PR whose pass ended marked. A PR whose pass failed or was skipped as unavailable is not added, and is retried.
+- It is written lazily, and only for a PR whose pass ended marked.
+- `quint_attempts` maps a PR number to the number of non-final runs that `self-review` has made. It is also created lazily. The attempt count a run uses is the larger of this count and the number of non-final quint comments already on the PR, so runs by `self-review` and `review-requested` on the same repo are counted together. If the comments cannot be read, `self-review` uses the state count alone. `review-requested` counts comments only. A PR whose pass failed or was skipped as unavailable is not added, and is retried.
 - It is not part of the state defaults. A repo that never enables the quint review never gets the key.
 - Pruning of closed PRs touches it only when the key already exists in the file.
 
@@ -371,7 +378,11 @@ The integer keys must be positive integers. A boolean, a non-integer or a value 
 # verify_max_steps = 8
 # keep = false
 # budget_minutes = 600
-# step_timeout_minutes = 120
+# step_timeout_minutes = 20
+# max_steps = 25
+# seed = 1
+# simulate_timeout_seconds = 60
+# verify_timeout_seconds = 120
 
 [harness.phases.quint_spec]
 # backend = "claude"

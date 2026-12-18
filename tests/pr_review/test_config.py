@@ -1137,8 +1137,9 @@ def test_quint_absent_equals_defaults(minimal_toml):
         8,
         False,
         600,
-        120,
+        20,
     )
+    assert (q.max_steps, q.seed, q.simulate_timeout_seconds, q.verify_timeout_seconds) == (25, 1, 60, 120)
 
 
 def test_quint_parsed(tmp_path):
@@ -1148,6 +1149,41 @@ def test_quint_parsed(tmp_path):
         "verify = false\nverify_max_steps = 5\nkeep = true\nbudget_minutes = 6\nstep_timeout_minutes = 7",
     )
     assert cfg.quint == QuintConfig(True, ["src/**"], 3, "/opt/quint", 4, False, 5, True, 6, 7)
+
+
+_QUINT_NEW_KEYS = ("max_steps", "seed", "simulate_timeout_seconds", "verify_timeout_seconds", "step_timeout_minutes")
+
+
+@pytest.mark.parametrize("key", _QUINT_NEW_KEYS)
+def test_quint_numeric_key_valid(tmp_path, key):
+    assert getattr(_quint_cfg(tmp_path, f"{key} = 9").quint, key) == 9
+
+
+_QUINT_FLOAT_TEST_KEYS = ("simulate_timeout_seconds", "verify_timeout_seconds", "step_timeout_minutes")
+
+
+@pytest.mark.parametrize(
+    ("key", "values", "message"),
+    [
+        ("max_steps", ["0", "-1", "true", "false", '"5"', "[1]"], "must be a positive integer"),
+        ("seed", ["-1", "true", "false", '"5"', "[1]"], "must be a non-negative integer"),
+        *[(k, ["0", "-1", "true", "false", '"5"', "[1]"], "must be a positive number") for k in _QUINT_FLOAT_TEST_KEYS],
+    ],
+)
+def test_quint_numeric_key_invalid(tmp_path, key, values, message):
+    for value in values:
+        with pytest.raises(ConfigError, match=f"quint.{key} {message}"):
+            _quint_cfg(tmp_path, f"{key} = {value}")
+
+
+def test_quint_seed_zero_is_valid(tmp_path):
+    assert _quint_cfg(tmp_path, "seed = 0").quint.seed == 0
+
+
+@pytest.mark.parametrize("key", ["max_attempts", "init_timeout_seconds", "apalache_port"])
+def test_quint_unlisted_keys_rejected(tmp_path, key):
+    with pytest.raises(ConfigError, match="not a recognized key"):
+        _quint_cfg(tmp_path, f"{key} = 2")
 
 
 @pytest.mark.parametrize(
@@ -1211,7 +1247,7 @@ def test_quint_section_not_a_table_rejected(tmp_path):
         load_config(p)
 
 
-_QUINT_PHASES = ("quint_triage", "quint_spec", "quint_consolidate", "quint_report")
+_QUINT_PHASES = ("quint_triage", "quint_spec", "quint_integrate", "quint_report")
 
 
 def test_quint_phase_keys_resolve_and_fall_back_to_harness_backend(tmp_path):
@@ -1219,6 +1255,17 @@ def test_quint_phase_keys_resolve_and_fall_back_to_harness_backend(tmp_path):
     for k in _QUINT_PHASES:
         assert cfg.harness.resolve(k).backend.value == "claude"
         assert cfg.harness.resolve(k).from_phase is False
+
+
+def test_quint_consolidate_deprecated_alias(tmp_path):
+    cfg = _phase_cfg(tmp_path, '[harness.phases.quint_consolidate]\nbackend = "claude"\nmodel = "m-old"')
+    assert cfg.harness.resolve("quint_integrate").model == "m-old"
+
+
+def test_quint_consolidate_and_integrate_both_set_rejected(tmp_path):
+    body = '[harness.phases.quint_consolidate]\nmodel = "a"\n[harness.phases.quint_integrate]\nmodel = "b"'
+    with pytest.raises(ConfigError, match="quint_consolidate"):
+        _phase_cfg(tmp_path, body)
 
 
 def test_quint_phase_keys_parse_own_backend_and_model(tmp_path):

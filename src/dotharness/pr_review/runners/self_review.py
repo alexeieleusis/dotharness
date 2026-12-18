@@ -495,15 +495,35 @@ async def _run_quint_pass(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle | None
 ) -> None:
     """The one call into quint_review; a no-op when ``quint`` is None (not requested for this PR). The PR is marked
-    (state.quint_reviewed_prs) only when the pass reports it finished: a result, a skip or the D-15 failure comment
-    is posted. Everything else retries next cycle. Own error handling: an exception here never reaches other passes."""
+    (state.quint_reviewed_prs) only when the pass reports it finished: a result, a skip, the D-15 failure comment or
+    the final "could not complete" comment is posted. A failed run that posted the non-final comment is counted in
+    state.quint_attempts and retried next cycle; anything else retries uncounted. Own error handling: an exception here never reaches other passes."""
     if quint is None:
         return
+
     result = await quint_review.run_for_pr(
-        config, quint, ctx, number, wdir, env, current_user, _change_request(ctx, number).title
+        config,
+        quint,
+        ctx,
+        number,
+        wdir,
+        env,
+        current_user,
+        _change_request(ctx, number).title,
+        prior_attempts=lambda: _quint_prior_attempts(number, config, ctx, current_user),
     )
-    if result is not None and result.marked:
+    if result is None:
+        return
+    if result.marked:
         state.add_quint_reviewed_pr(config.repo_slug, number)
+    elif result.attempted:
+        state.increment_quint_attempts(config.repo_slug, number)
+
+
+async def _quint_prior_attempts(number: int, config: HarnessConfig, ctx: dict, current_user: str) -> int:
+    return await quint_review.prior_attempts(
+        ctx["host"], ctx["repo"], number, current_user, state.get_quint_attempts(config.repo_slug, number)
+    )
 
 
 async def _build_traceability_prompt(

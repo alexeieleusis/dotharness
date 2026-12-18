@@ -33,18 +33,37 @@ any credentials.
 
 ## What to model
 
-You decide the scope, the level of abstraction, the invariants and the witnesses.
+You decide the scope, the level of abstraction, the invariants and the observations.
 
 - Model only the behaviour of the file that the Task section describes. Abstract everything else (callers, libraries,
-  services, the operating system) as environment actions or nondeterministic choices.
+  services, the operating system) as environment actions or nondeterministic choices. The exception is a dependency
+  that the Task section lists under "Dependency specs" (see the next section).
 - State properties as invariants. An invariant is a property that holds in every reachable state and that a bug in the
   changed code could plausibly break. Name every invariant `val inv<Name>` (for example `val invCounterNonNegative`).
   The harness finds invariants only by the `inv` prefix, so it never checks an invariant with any other name.
-- For each interesting scenario that you expect to be reachable, declare a witness. A witness is an observation
-  definition: a named boolean declaration (for example `val observedDone = state == Done`). The checker can ask whether
-  the declaration is ever true. Name every witness `val observed<Name>`. Declare an observation definition for every
-  witness.
+- For each interesting scenario that you expect to be reachable, declare an observation. An observation is a named
+  boolean definition declared with the `observation` keyword (for example `observation Done = state == Done`). The
+  checker can ask whether the definition is ever true. The harness finds observations only by the `observation`
+  keyword, so it never checks a scenario declared in another way.
 - Keep the model small enough to check quickly.
+
+## Dependency specs
+
+When the Task section lists dependency specs, each one is the finished spec of a file that the file you model builds on.
+It is already written and checked. It sits in the same temporary directory as your file, so import its module from your
+file (use the import syntax in the `quint-lang` skill) instead of modelling that dependency again. Read the dependency
+spec by its absolute path to learn its module name, its state and its actions. Never write to a dependency spec. State
+the interaction with the dependency through the imported definitions, and abstract everything not covered by a listed
+dependency spec as before. When the Task section lists no dependency specs, ignore this section.
+
+## Contract module
+
+Sometimes the Task section is titled "contract module". Then you do not model a file for review. A full spec of a
+dependency was written but it is defective, so a caller cannot build on it. Write a contract module instead: a small
+spec of that dependency as its callers see it. Read the full spec by its absolute path and keep only the state and
+actions that a caller can observe, as an environment abstraction. Make it initialise, make it able to take a step
+forever, and keep it free of invariants and observations. Use a module name that differs from the full spec's module name.
+Write only the path named in the Task section and never change the full spec.
 
 ## Do not ask questions
 

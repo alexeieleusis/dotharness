@@ -192,10 +192,11 @@ def set_partial_reviewed_files(repo_slug: str, pr_number: int, files: list[str])
 
 def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
     """Drop reviewed_prs / partial_reviews / design_reviewed_prs / traceability_reviewed_prs /
-    regret_reviewed_prs / conventions_reviewed_prs / quint_reviewed_prs entries for PRs that are no longer open, so
-    self_review.json doesn't grow unboundedly as the user's own PRs get merged/closed over time. quint_reviewed_prs
-    is pruned only when the file already has it (it is created lazily by add_quint_reviewed_pr, so a repo that never
-    enables Quint keeps byte-identical state). Returns the resulting state dict."""
+    regret_reviewed_prs / conventions_reviewed_prs / quint_reviewed_prs / quint_attempts entries for PRs that are no
+    longer open, so self_review.json doesn't grow unboundedly as the user's own PRs get merged/closed over time.
+    quint_reviewed_prs and quint_attempts are pruned only when the file already has them (created lazily by
+    add_quint_reviewed_pr / increment_quint_attempts, so a repo that never enables Quint keeps byte-identical
+    state). Returns the resulting state dict."""
     keep = {str(n) for n in open_pr_numbers}
 
     def mutate(current: dict) -> bool:
@@ -213,6 +214,11 @@ def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
             quint_after = [n for n in quint_before if str(n) in keep]
             changed = changed or quint_after != quint_before
             current["quint_reviewed_prs"] = quint_after
+        attempts_before = current.get("quint_attempts")
+        if isinstance(attempts_before, dict):
+            attempts_after = {k: v for k, v in attempts_before.items() if k in keep}
+            changed = changed or attempts_after != attempts_before
+            current["quint_attempts"] = attempts_after
         return changed
 
     return _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
@@ -275,6 +281,29 @@ def get_quint_reviewed_prs(repo_slug: str) -> set[int]:
 
 def add_quint_reviewed_pr(repo_slug: str, pr_number: int) -> None:
     _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("quint_reviewed_prs", pr_number))
+
+
+def get_quint_attempts(repo_slug: str, pr_number: int) -> int:
+    """Failed Quint runs recorded for this PR. Not in the read defaults: the key (a {pr: count} map) exists only
+    once increment_quint_attempts wrote it, so a repo that never enables Quint keeps byte-identical state."""
+    attempts = read_self_review_state(repo_slug).get("quint_attempts")
+    count = attempts.get(str(pr_number)) if isinstance(attempts, dict) else None
+    return count if isinstance(count, int) and count > 0 else 0
+
+
+def increment_quint_attempts(repo_slug: str, pr_number: int) -> int:
+    """Count one more failed Quint run for this PR; returns the new count."""
+
+    def mutate(current: dict) -> bool:
+        attempts = current.get("quint_attempts")
+        if not isinstance(attempts, dict):
+            attempts = current["quint_attempts"] = {}
+        previous = attempts.get(str(pr_number))
+        attempts[str(pr_number)] = (previous if isinstance(previous, int) and previous > 0 else 0) + 1
+        return True
+
+    current = _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
+    return current["quint_attempts"][str(pr_number)]
 
 
 def read_address_comments_state(repo_slug: str) -> dict:

@@ -195,3 +195,66 @@ async def test_active_cycle_writes_key_only_for_marked_pr(tmp_xdg, tmp_path):
     assert "quint_reviewed_prs" not in path.read_text()
     await _cycle(tmp_path, 90)
     assert json.loads(path.read_text())["quint_reviewed_prs"] == [90]
+
+
+async def test_first_failed_run_is_counted_and_not_marked(tmp_xdg, tmp_path):
+    path = _done_state(91)
+    c = await _cycle(tmp_path, 91, result=QuintPassResult("incomplete", False, "slow", attempted=True))
+    assert c.run_pass.call_args.args[2].prior_attempts == 0
+    assert json.loads(path.read_text())["quint_attempts"] == {"91": 1}
+    assert 91 not in state.get_quint_reviewed_prs(_SLUG)
+
+
+async def test_second_run_gets_the_count_and_the_final_result_marks(tmp_xdg, tmp_path):
+    _done_state(92, quint_attempts={"92": 1})
+    c = await _cycle(tmp_path, 92, result=QuintPassResult("failed", True, "x"))
+    assert c.run_pass.call_args.args[2].prior_attempts == 1
+    assert state.get_quint_reviewed_prs(_SLUG) == {92}
+    assert state.get_quint_attempts(_SLUG, 92) == 1  # a marked run is not counted again
+
+
+async def test_unmarked_uncounted_failure_writes_no_attempts(tmp_xdg, tmp_path):
+    path = _done_state(93)
+    await _cycle(tmp_path, 93, result=QuintPassResult("failed", False, "x"))
+    assert "quint_attempts" not in path.read_text()
+
+
+async def test_inactive_never_reads_or_writes_attempts(tmp_xdg, tmp_path):
+    path = _done_state(94, reviewed_prs=[])
+    with patch.object(state, "get_quint_attempts") as get, patch.object(state, "increment_quint_attempts") as inc:
+        await _cycle(tmp_path, 94, enabled=False)
+    get.assert_not_called()
+    inc.assert_not_called()
+    assert "quint_attempts" not in path.read_text()
+
+
+async def _prior_with_comments(tmp_path, number, comments):
+    patcher = patch.object(quint_review, "count_incomplete_comments", comments)
+    with patcher:
+        c = await _cycle(tmp_path, number, result=QuintPassResult("incomplete", False, "slow", attempted=True))
+    return c.run_pass.call_args.args[2].prior_attempts
+
+
+async def test_prior_attempts_is_max_of_state_and_comments(tmp_xdg, tmp_path):
+    _done_state(95, quint_attempts={"95": 0})
+    assert await _prior_with_comments(tmp_path, 95, AsyncMock(return_value=1)) == 1
+
+
+async def test_prior_attempts_state_wins_when_larger(tmp_xdg, tmp_path):
+    _done_state(96, quint_attempts={"96": 1})
+    assert await _prior_with_comments(tmp_path, 96, AsyncMock(return_value=0)) == 1
+
+
+@pytest.mark.parametrize("comments", [AsyncMock(return_value=None), AsyncMock(side_effect=RuntimeError("boom"))])
+async def test_comment_fetch_failure_falls_back_to_state(tmp_xdg, tmp_path, caplog, comments):
+    _done_state(97, quint_attempts={"97": 1})
+    with caplog.at_level(logging.WARNING):
+        assert await _prior_with_comments(tmp_path, 97, comments) == 1
+    assert "could not count quint comments" in caplog.text
+
+
+async def test_inactive_does_not_fetch_comments(tmp_xdg, tmp_path):
+    _done_state(98, reviewed_prs=[])
+    with patch.object(quint_review, "count_incomplete_comments", AsyncMock()) as count:
+        await _cycle(tmp_path, 98, enabled=False)
+    count.assert_not_called()
