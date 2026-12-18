@@ -315,7 +315,7 @@ async def run_intake(
             skipped = (reparse_only and brief.is_file()) or _unchanged(brief, item, digest)
             if not skipped:
                 await _draft_brief(item, repo, brief, prompt, digest, host_path, runner, prepare)
-    decisions = parse_open_decisions(brief.read_text(encoding="utf-8"))
+    decisions = parse_open_decisions(brief.read_text(encoding="utf-8"), config.target_language)
     if decisions:
         rec.set_checkpoint(Checkpoint.C1.value)
     elif rec.checkpoint == Checkpoint.C1.value:

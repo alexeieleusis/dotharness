@@ -120,6 +120,21 @@ def test_iter_records_skips_corrupt_record_and_does_not_write(tmp_path: Path) ->
 # ------------------------------------------------------------ cleared detection
 
 
+def test_cleared_c1_uses_target_language(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    env = make_env(tmp_path)
+    cfg = replace(load(env), target_language="es")
+    c1 = stopped(env, "A-1", "C1")
+    brief = resolve_brief_path(cfg, "A-1")
+    brief.write_text("## Registro de decisiones abiertas - Open decisions log\n\n1. Q?\n")
+    assert not cleared(c1, read_stop_record(c1.path), cfg, NOW)
+    brief.write_text("## Registro de decisiones abiertas - Open decisions log\n\nNone\n")
+    assert cleared(c1, read_stop_record(c1.path), cfg, NOW)
+    brief.write_text("## Registro de decisiones abiertas\n\nNone\n")  # translation only: fails closed
+    assert not cleared(c1, read_stop_record(c1.path), cfg, NOW)
+
+
 def test_cleared_rules_per_checkpoint(tmp_path: Path) -> None:
     env = make_env(tmp_path)
     cfg = load(env)

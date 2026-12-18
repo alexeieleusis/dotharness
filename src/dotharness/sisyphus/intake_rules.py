@@ -8,24 +8,42 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from dotharness.language import DEFAULT_LANGUAGE, LOCALIZED_HEADINGS, expected_heading
 from dotharness.sisyphus.intake_contracts import OpenDecision
 
-_HEADING = re.compile(
-    r"^(?:(#{1,6})\s*(?:\d+\.\s*)?|\*\*\s*)open[- ](?:decision|question)s?\b",
-    re.IGNORECASE,
-)
+_OPEN_DECISIONS_ENGLISH = "Open decisions log"
+_PREFIX = r"^(?:(#{1,6})\s*(?:\d+\.\s*)?|\*\*\s*)"
+_ENGLISH_PHRASE = r"open[- ](?:decision|question)s?\b"
+_HEADING = re.compile(_PREFIX + _ENGLISH_PHRASE, re.IGNORECASE)
+_TRANSLATIONS = dict(LOCALIZED_HEADINGS[_OPEN_DECISIONS_ENGLISH])
+
+
+def _heading_pattern(language: str | None) -> re.Pattern[str]:
+    """Return the heading regex: plain English for ``en``, bilingual only for another code, both for ``None``."""
+    if language == DEFAULT_LANGUAGE:
+        return _HEADING
+    if language is None:
+        phrases = "|".join(re.escape(t) for t in _TRANSLATIONS.values())
+        return re.compile(f"{_PREFIX}(?:(?:{phrases})\\s+-\\s+)?{_ENGLISH_PHRASE}", re.IGNORECASE)
+    expected_heading(language, _OPEN_DECISIONS_ENGLISH)  # raises ValueError for an unsupported language
+    return re.compile(f"{_PREFIX}{re.escape(_TRANSLATIONS[language])}\\s+-\\s+{_ENGLISH_PHRASE}", re.IGNORECASE)
+
+
 _ANY_HEADING = re.compile(r"^(#{1,6})\s")
 _ENTRY = re.compile(r"^\s*(?:(\d+)[.)]|[-*+]\s+D-(\d+)\s*[:.)]?)\s+(.*)$")
 _RESOLVED = re.compile(r"(?:^\W*|\bstatus:\s*)resolved\b", re.IGNORECASE)
 _NONE = re.compile(r"^\W*(?:none|n/?a|nothing|no (?:open )?(?:decisions?|questions?))\b\W*$", re.IGNORECASE)
-_MENTION = re.compile(r"open[- ]decisions?", re.IGNORECASE)
+_MENTION = re.compile(
+    "|".join(["open[- ]decisions?", *(re.escape(t.lower()) for t in _TRANSLATIONS.values())]),
+    re.IGNORECASE,
+)
 
 
 def _unparsed(reason: str) -> tuple[OpenDecision, ...]:
     return (OpenDecision(0, f"Open-decisions log could not be parsed ({reason}); resolve it by hand"),)
 
 
-def _section_lines(text: str) -> tuple[bool, list[str]]:
+def _section_lines(text: str, heading_re: re.Pattern[str]) -> tuple[bool, list[str]]:
     """Return ``(found, lines)``: the first open-decisions section with an entry, else the first section.
 
     A section runs from its heading to the next heading of equal or higher rank.
@@ -37,7 +55,7 @@ def _section_lines(text: str) -> tuple[bool, list[str]]:
         heading = _ANY_HEADING.match(line)
         if section is not None and heading and len(heading.group(1)) <= level:
             section = None
-        m = _HEADING.match(line)
+        m = heading_re.match(line)
         if m and section is None:  # a nested "Open ..." line stays in the enclosing section
             level = len(m.group(1)) if m.group(1) else 7
             section = []
@@ -49,9 +67,9 @@ def _section_lines(text: str) -> tuple[bool, list[str]]:
     return True, next((s for s in sections if any(_ENTRY.match(x) for x in s)), sections[0])
 
 
-def _scan_log(text: str) -> tuple[bool, list[list[str]], list[str]]:
+def _scan_log(text: str, language: str | None) -> tuple[bool, list[list[str]], list[str]]:
     """Return ``(found, entries, body)`` for the open-decisions section of ``text``."""
-    found, section = _section_lines(text)
+    found, section = _section_lines(text, _heading_pattern(language))
     entries: list[list[str]] = []
     body: list[str] = []
     for line in section:
@@ -66,7 +84,7 @@ def _scan_log(text: str) -> tuple[bool, list[list[str]], list[str]]:
     return found, entries, body
 
 
-def parse_open_decisions(text: str) -> tuple[OpenDecision, ...]:
+def parse_open_decisions(text: str, language: str = DEFAULT_LANGUAGE) -> tuple[OpenDecision, ...]:
     """Return the unresolved entries of the brief's open-decisions log, failing closed.
 
     The log is the section under a heading (or a bold line) named "Open decisions"; entries are
@@ -74,8 +92,11 @@ def parse_open_decisions(text: str) -> tuple[OpenDecision, ...]:
     containing "status: resolved" is not blocking. A section that is explicitly "None" yields no
     decisions. If the text mentions open decisions but no section parses, or a section has content
     but no entries, a single sentinel decision (number 0) is returned so C1 still blocks.
+
+    ``language`` selects the accepted heading: ``en`` the plain English heading, any other code
+    only ``<translation> - <English>``. A heading in the wrong form counts as a mention and blocks.
     """
-    found, entries, body = _scan_log(text)
+    found, entries, body = _scan_log(text, language)
     if not found:
         return _unparsed("no recognisable section") if _MENTION.search(text) else ()
     if not entries and body and not all(_NONE.match(b) for b in body):
@@ -90,9 +111,10 @@ def parse_resolved_decisions(text: str) -> tuple[OpenDecision, ...]:
     """Return the resolved entries (number and text) of the brief's open-decisions log.
 
     Uses the same section and entry detection as `parse_open_decisions`. No section, a section
-    that is "None", or one without resolved entries yields an empty tuple.
+    that is "None", or one without resolved entries yields an empty tuple. Plain and bilingual
+    headings are both accepted, whatever the language.
     """
-    found, entries, _ = _scan_log(text)
+    found, entries, _ = _scan_log(text, None)
     if not found:
         return ()
     return tuple(OpenDecision(int(n), t) for n, t in entries if _RESOLVED.search(t))
