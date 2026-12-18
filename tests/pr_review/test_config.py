@@ -1243,6 +1243,17 @@ def test_quint_phase_keys_resolve_and_fall_back_to_harness_backend(tmp_path):
         assert cfg.harness.resolve(k).from_phase is False
 
 
+def test_quint_consolidate_deprecated_alias(tmp_path):
+    cfg = _phase_cfg(tmp_path, '[harness.phases.quint_consolidate]\nbackend = "claude"\nmodel = "m-old"')
+    assert cfg.harness.resolve("quint_integrate").model == "m-old"
+
+
+def test_quint_consolidate_and_integrate_both_set_rejected(tmp_path):
+    body = '[harness.phases.quint_consolidate]\nmodel = "a"\n[harness.phases.quint_integrate]\nmodel = "b"'
+    with pytest.raises(ConfigError, match="quint_consolidate"):
+        _phase_cfg(tmp_path, body)
+
+
 def test_quint_phase_keys_parse_own_backend_and_model(tmp_path):
     body = "\n".join(f'[harness.phases.{k}]\nbackend = "claude"\nmodel = "m-{k}"' for k in _QUINT_PHASES)
     cfg = _phase_cfg(tmp_path, body)

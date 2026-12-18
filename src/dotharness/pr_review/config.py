@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import re
 from collections.abc import Mapping
@@ -449,11 +450,28 @@ def _parse_host_keys(h: dict) -> tuple[str | None, dict[str, Any], str | None, b
     return host, dict(options), token_cmd, disclaimer
 
 
+_log = logging.getLogger(__name__)
+_DEPRECATED_PHASE_ALIASES = {"quint_consolidate": "quint_integrate"}
+
+
+def _apply_phase_aliases(raw: dict) -> dict:
+    raw = dict(raw)
+    for old, new in _DEPRECATED_PHASE_ALIASES.items():
+        if old not in raw:
+            continue
+        if new in raw:
+            raise ConfigError(f"[{PHASES_SECTION}] sets both '{old}' (deprecated) and '{new}'; remove '{old}'")  # noqa: TRY003
+        _log.warning("[%s.%s] is deprecated and was renamed to [%s.%s]", PHASES_SECTION, old, PHASES_SECTION, new)
+        raw[new] = raw.pop(old)
+    return raw
+
+
 def _parse_phases(
     raw: Any, tool_backend: str | None
 ) -> tuple[Mapping[str, Mapping[str, str]], dict[str, PhaseResolution]]:
     if not isinstance(raw, dict):
         raise ConfigError(f"[{PHASES_SECTION}] must be a table, got {type(raw).__name__}")  # noqa: TRY003
+    raw = _apply_phase_aliases(raw)
     try:
         resolutions = {
             key: resolve_phase(raw, key, tool_backend, _DEFAULT_BACKEND, valid_phases, PHASES_SECTION)
