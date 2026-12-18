@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -549,6 +550,16 @@ def _parse_regret_review(rr: dict) -> RegretReviewConfig:
     )
 
 
+_QUINT_FLOAT_KEYS = ("step_timeout_minutes", "simulate_timeout_seconds", "verify_timeout_seconds")
+
+
+def _positive_number(name: str, key: str, value: object) -> float:
+    """Accept an int or float > 0; reject bool, NaN and infinity."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ConfigError(f"{name}.{key} must be a positive number, got {value!r}")  # noqa: TRY003
+    return value
+
+
 def _parse_quint(section: Any) -> QuintConfig:
     if not isinstance(section, dict):
         raise ConfigError(f"[quint] must be a table, got {type(section).__name__}")  # noqa: TRY003
@@ -556,10 +567,17 @@ def _parse_quint(section: Any) -> QuintConfig:
         "quint",
         section,
         bool_keys=("enabled", "verify", "keep"),
-        int_keys=("max_files", "max_samples", "verify_max_steps", "budget_minutes", "step_timeout_minutes"),
+        int_keys=("max_files", "max_samples", "verify_max_steps", "budget_minutes", "max_steps"),
         defaults=QuintConfig(),
-        extra_keys=("paths", "quint_path"),
+        extra_keys=("paths", "quint_path", "seed", *_QUINT_FLOAT_KEYS),
     )
+    defaults = QuintConfig()
+    for key in _QUINT_FLOAT_KEYS:
+        values[key] = _positive_number("quint", key, section.get(key, getattr(defaults, key)))
+    seed = section.get("seed", defaults.seed)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ConfigError(f"quint.seed must be a non-negative integer, got {seed!r}")  # noqa: TRY003
+    values["seed"] = seed
     paths = section.get("paths", [])
     if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
         raise ConfigError(f"quint.paths must be a list of strings, got {paths!r}")  # noqa: TRY003

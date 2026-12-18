@@ -867,16 +867,26 @@ async def prepare_quint_cycle(
     return QuintCycle(availability, backend_for, variables)
 
 
-async def run_quint_pass_guarded(
+async def run_for_pr(
+    config: Any,
+    cycle: QuintCycle,
+    ctx: dict,
     number: int,
-    call: Callable[[], Awaitable[QuintPassResult]],
+    wdir: str,
+    env: dict,
+    current_user: str,
+    title: str,
     *,
     reraise: tuple[type[BaseException], ...] = (),
 ) -> QuintPassResult | None:
-    """Run ``call`` inside the shared error boundary: ``reraise`` types propagate, anything else is logged and returns
-    None so the pass retries next cycle and never reaches other passes."""
+    """The single entry point for the PR runners: run the pass for one PR inside the shared error boundary.
+
+    ``reraise`` types propagate; any other exception is logged and returns None, so the pass retries next cycle and
+    never reaches other passes. Each runner keeps only its own done-tracking (state vs. the marker comment)."""
     try:
-        return await call()
+        return await _run_pass_for_pr(
+            config.quint, str(config.harness.knowledge_dir), cycle, ctx, number, wdir, env, current_user, title
+        )
     except reraise:
         raise
     except Exception:
@@ -884,64 +894,43 @@ async def run_quint_pass_guarded(
         return None
 
 
-@dataclass(frozen=True)
-class PrPassInputs:
-    """What a PR-level runner supplies to :func:`run_quint_pass_for_pr`: the PR, its checkout and this cycle's Quint setup."""
-
-    number: int
-    ctx: dict
-    wdir: str
-    env: dict
-    current_user: str
-    pr_title: str
-    availability: QuintAvailability
-    backend_for: BackendFor
-    variables: Mapping[str, str]
-
-    @classmethod
-    def from_cycle(
-        cls, cycle: QuintCycle, *, number: int, ctx: dict, wdir: str, env: dict, current_user: str, pr_title: str
-    ) -> PrPassInputs:
-        return cls(
-            number=number,
-            ctx=ctx,
-            wdir=wdir,
-            env=env,
-            current_user=current_user,
-            pr_title=pr_title,
-            availability=cycle.availability,
-            backend_for=cycle.backend_for,
-            variables=cycle.variables,
-        )
-
-
-async def run_quint_pass_for_pr(quint: QuintConfig, knowledge_root: str, inputs: PrPassInputs) -> QuintPassResult:
+async def _run_pass_for_pr(
+    quint: QuintConfig,
+    knowledge_root: str,
+    cycle: QuintCycle,
+    ctx: dict,
+    number: int,
+    wdir: str,
+    env: dict,
+    current_user: str,
+    pr_title: str,
+) -> QuintPassResult:
     """Build the :class:`PassArgs` shared by the PR runners from a gathered PR context and run the pass."""
-    host, repo, number = inputs.ctx["host"], inputs.ctx["repo"], inputs.number
+    host, repo = ctx["host"], ctx["repo"]
 
     async def post_comment(body: str) -> None:
         await host.discussion.post_comment(repo, number, body)
 
     return await run_quint_pass(
         quint,
-        inputs.backend_for,
+        cycle.backend_for,
         PassArgs(
             knowledge_dir=Path(knowledge_root) / "pr-review",
             pr_number=number,
-            changed_files=inputs.ctx["files"],
+            changed_files=ctx["files"],
             pr_context=f"PR #{number} quint review",
-            clone_dir=inputs.wdir,
-            skills_dir=cast(Path, inputs.availability.skills_dir),
-            java_available=inputs.availability.java_available,
-            path_exists=git_path_exists(inputs.wdir, inputs.env),
+            clone_dir=wdir,
+            skills_dir=cast(Path, cycle.availability.skills_dir),
+            java_available=cycle.availability.java_available,
+            path_exists=git_path_exists(wdir, env),
             post_comment=post_comment,
             has_comment=lambda: check_pr_level_pass_comment_status(
-                host, repo, QUINT_REVIEW_MARKER, number, inputs.current_user
+                host, repo, QUINT_REVIEW_MARKER, number, current_user
             ),
-            host_variables=inputs.variables,
-            pr_title=inputs.pr_title,
-            base_branch=inputs.ctx["base_branch"],
-            repo_name=inputs.ctx["repo"].value,
+            host_variables=cycle.variables,
+            pr_title=pr_title,
+            base_branch=ctx["base_branch"],
+            repo_name=ctx["repo"].value,
         ),
-        QuintHooks(binary=inputs.availability.binary),
+        QuintHooks(binary=cycle.availability.binary),
     )

@@ -58,7 +58,7 @@ def test_invariant_trace_only_if_violated(tmp_path):
     res = qa.analyse(tmp_path / "s.qnt", QuintConfig(verify=False), invariants=["good", "bad"], run=make_run(script))
     good, bad = res.invariants
     assert not good.violated and good.trace is None
-    assert bad.violated and "bad" in bad.trace
+    assert bad.violated and bad.trace is not None and "bad" in bad.trace
 
 
 def test_witnesses_and_no_max_steps(tmp_path):

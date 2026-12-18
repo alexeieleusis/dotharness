@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER
+from dotharness.sisyphus.prework_inputs import glob_to_regex
 
 VERDICT_MODEL = "model"
 VERDICT_SKIP = "skip"
@@ -64,34 +65,11 @@ def skip_comment_body(reason: str) -> str:
     return f"{SKIP_PREFIX}{reason}\n\n{QUINT_REVIEW_MARKER}"
 
 
-def _glob_to_regex(glob: str) -> re.Pattern[str]:
-    """Translate a path glob: ``*`` and ``?`` stay inside a path segment, ``**`` crosses segments."""
-    out: list[str] = []
-    i = 0
-    while i < len(glob):
-        if glob.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif glob.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif glob[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif glob[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(glob[i]))
-            i += 1
-    return re.compile("".join(out))
-
-
 def is_eligible(changed_files: Sequence[str], paths: Sequence[str]) -> bool:
     """FR-3.1: empty ``paths`` makes every PR eligible, otherwise a changed file must match a glob."""
     if not paths:
         return True
-    patterns = [_glob_to_regex(p) for p in paths]
+    patterns = [glob_to_regex(p) for p in paths]
     return any(pat.fullmatch(f) for f in changed_files for pat in patterns)
 
 

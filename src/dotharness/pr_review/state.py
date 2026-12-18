@@ -26,6 +26,16 @@ _COMMAND_FILES = {
 }
 
 
+# Self-review PR-number lists pruned unconditionally (always present after `_load_json_dict` defaults).
+_PRUNED_PR_LISTS = (
+    "reviewed_prs",
+    "design_reviewed_prs",
+    "traceability_reviewed_prs",
+    "regret_reviewed_prs",
+    "conventions_reviewed_prs",
+)
+
+
 def _state_path(repo_slug: str, filename: str) -> Path:
     validate_repo_slug(repo_slug)  # shared with the merge-gate reader (dotharness.paths)
     p = XDG_DATA / "state" / repo_slug / filename
@@ -189,32 +199,20 @@ def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
     keep = {str(n) for n in open_pr_numbers}
 
     def mutate(current: dict) -> bool:
-        reviewed_after = [n for n in current["reviewed_prs"] if str(n) in keep]
+        changed = False
+        for list_key in _PRUNED_PR_LISTS:
+            before = current[list_key]
+            after = [n for n in before if str(n) in keep]
+            changed = changed or after != before
+            current[list_key] = after
         partial_after = {k: v for k, v in current["partial_reviews"].items() if k in keep}
-        design_reviewed_after = [n for n in current["design_reviewed_prs"] if str(n) in keep]
-        traceability_reviewed_after = [n for n in current["traceability_reviewed_prs"] if str(n) in keep]
-        regret_reviewed_after = [n for n in current["regret_reviewed_prs"] if str(n) in keep]
-        conventions_before = current.get("conventions_reviewed_prs", [])
-        conventions_reviewed_after = [n for n in conventions_before if str(n) in keep]
-        changed = (
-            reviewed_after != current["reviewed_prs"]
-            or partial_after != current["partial_reviews"]
-            or design_reviewed_after != current["design_reviewed_prs"]
-            or traceability_reviewed_after != current["traceability_reviewed_prs"]
-            or regret_reviewed_after != current["regret_reviewed_prs"]
-            or conventions_reviewed_after != conventions_before
-        )
+        changed = changed or partial_after != current["partial_reviews"]
+        current["partial_reviews"] = partial_after
         quint_before = current.get("quint_reviewed_prs")
         if isinstance(quint_before, list):
             quint_after = [n for n in quint_before if str(n) in keep]
             changed = changed or quint_after != quint_before
             current["quint_reviewed_prs"] = quint_after
-        current["reviewed_prs"] = reviewed_after
-        current["partial_reviews"] = partial_after
-        current["design_reviewed_prs"] = design_reviewed_after
-        current["traceability_reviewed_prs"] = traceability_reviewed_after
-        current["regret_reviewed_prs"] = regret_reviewed_after
-        current["conventions_reviewed_prs"] = conventions_reviewed_after
         return changed
 
     return _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, mutate)
