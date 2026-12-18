@@ -88,7 +88,6 @@ class SpecPrismFlowConfig:
 
 _PLAN_REQUIRED = "[plan] section is required"
 _WORK_ITEMS_REQUIRED = "[work_items] section is required"
-_NEITHER_SECTION = f"{_WORK_ITEMS_REQUIRED} (or a [plan] section for the plan flow)"
 _HOST_SETTING = "[work_items.host] name"
 
 
@@ -153,9 +152,7 @@ def _parse_work_items(data: dict) -> WorkItemsConfig:
     )
 
 
-def _parse_plan(data: dict) -> PlanConfig | None:
-    if "plan" not in data and "work_items" in data:
-        return None
+def _parse_plan(data: dict) -> PlanConfig:
     p = data.get("plan", {})
     if not p.get("workspace_dir"):
         raise ConfigError("plan.workspace_dir is required")  # noqa: TRY003
@@ -200,8 +197,6 @@ def _parse_target_language(data: dict) -> str:
 
 
 def _config_from_data(data: dict) -> SpecPrismFlowConfig:
-    if "work_items" not in data and "plan" not in data:
-        raise ConfigError(_NEITHER_SECTION)
     return SpecPrismFlowConfig(
         agent=_parse_agent(data),
         plan=_parse_plan(data),

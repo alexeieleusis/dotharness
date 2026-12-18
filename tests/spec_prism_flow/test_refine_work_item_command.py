@@ -52,6 +52,7 @@ def env(tmp_path, monkeypatch, host):
     (knowledge / "spec-prism-flow").mkdir(parents=True)
     (knowledge / "spec-prism-flow" / TEMPLATE_FILENAME).write_text("TEMPLATE")
     (tmp_path / ".spec-prism-flow.toml").write_text(
+        f'[plan]\nworkspace_dir = "{tmp_path / "ws"}"\nphase_dir = "{tmp_path / "ph"}"\n'
         f'[harness]\nknowledge_dir = "{knowledge}"\n[work_items]\nlabel = "{LABEL}"\nrepository = "{REPO}"\n'
     )
     monkeypatch.chdir(tmp_path)

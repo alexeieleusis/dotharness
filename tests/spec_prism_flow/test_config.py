@@ -311,6 +311,10 @@ def test_target_language_invalid_falls_back_with_one_warning(tmp_path, line, cap
 
 
 WORK_ITEMS_TOML = """
+[plan]
+workspace_dir = "~/ws"
+phase_dir = "~/ph"
+
 [work_items]
 label = "refine"
 repository = "owner/repo"
@@ -329,15 +333,15 @@ def test_work_items_valid_section_with_defaults(tmp_path):
     assert cfg.require_work_items() is wi
 
 
-def test_work_items_without_plan_loads(tmp_path):
-    cfg = load_config(_write(tmp_path, WORK_ITEMS_TOML))
-    assert cfg.plan is None
-    with pytest.raises(ConfigError, match=r"\[plan\] section is required"):
-        cfg.require_plan()
+def test_work_items_without_plan_raises(tmp_path):
+    body = '[work_items]\nlabel = "refine"\nrepository = "owner/repo"\n'
+    with pytest.raises(ConfigError, match=r"plan\.workspace_dir is required"):
+        load_config(_write(tmp_path, body))
 
 
 def test_work_items_with_partial_plan_still_raises(tmp_path):
-    p = _write(tmp_path, WORK_ITEMS_TOML + '[plan]\nphase_dir = "x"\n')
+    body = '[plan]\nphase_dir = "x"\n[work_items]\nlabel = "refine"\nrepository = "owner/repo"\n'
+    p = _write(tmp_path, body)
     with pytest.raises(ConfigError, match=r"plan\.workspace_dir"):
         load_config(p)
 
@@ -349,11 +353,6 @@ def test_plan_only_config_has_no_work_items(tmp_path):
         cfg.require_work_items()
 
 
-def test_neither_section_raises(tmp_path):
-    with pytest.raises(ConfigError, match=r"\[work_items\] section is required"):
-        load_config(_write(tmp_path, 'target_language = "en"\n'))
-
-
 @pytest.mark.parametrize("missing", ["label", "repository"])
 def test_work_items_missing_required_key_raises(tmp_path, missing):
     body = "\n".join(line for line in WORK_ITEMS_TOML.splitlines() if not line.startswith(missing))
@@ -362,7 +361,7 @@ def test_work_items_missing_required_key_raises(tmp_path, missing):
 
 
 def test_work_items_non_string_label_raises(tmp_path):
-    body = '[work_items]\nlabel = 3\nrepository = "o/r"\n'
+    body = '[plan]\nworkspace_dir = "w"\nphase_dir = "p"\n[work_items]\nlabel = 3\nrepository = "o/r"\n'
     with pytest.raises(ConfigError, match=r"work_items\.label must be a non-empty string"):
         load_config(_write(tmp_path, body))
 
