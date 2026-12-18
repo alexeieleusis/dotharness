@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from dotharness.code_host import CodeHostError, UnsupportedCapabilityError
 from dotharness.code_host.declarations import REMOVE_LABEL, UPDATE_BODY
 from dotharness.code_host.testing import InMemoryCodeHost
-from dotharness.lock import clone_lock
+from dotharness.lock import keyed_lock
 from dotharness.spec_prism_flow import cli as cli_module
 from dotharness.spec_prism_flow import refine_work_item as rwi
 from dotharness.spec_prism_flow.cli import cli
@@ -340,7 +340,7 @@ def test_dry_run_failure_records_no_marker(runner, env, host, agent):
 
 def test_lock_held_exits_quietly(runner, env, host, agent):
     _item(host, 1, body="orig")
-    with clone_lock(cli_module._refine_lock_subject(REPO, LABEL), cli_module.REFINE_LOCK_DIR):
+    with keyed_lock(cli_module._refine_lock_key(REPO, LABEL), cli_module.REFINE_LOCK_DIR):
         result = _run(runner, "1")
     assert result.exit_code == 0
     assert result.output == ""
@@ -349,8 +349,8 @@ def test_lock_held_exits_quietly(runner, env, host, agent):
 
 
 def test_lock_key_needs_no_clone(env):
-    assert cli_module._refine_lock_subject(REPO, LABEL) == cli_module._refine_lock_subject(REPO, LABEL)
-    assert cli_module._refine_lock_subject(REPO, LABEL) != cli_module._refine_lock_subject(REPO, "other")
+    assert cli_module._refine_lock_key(REPO, LABEL) == cli_module._refine_lock_key(REPO, LABEL)
+    assert cli_module._refine_lock_key(REPO, LABEL) != cli_module._refine_lock_key(REPO, "other")
 
 
 def test_missing_work_items_section_is_config_error(runner, tmp_path, monkeypatch):

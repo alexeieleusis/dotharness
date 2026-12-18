@@ -8,7 +8,7 @@ import typer
 from dotharness.cli_common import fail
 from dotharness.code_host import CodeHostError
 from dotharness.code_host.factory import create_code_host
-from dotharness.lock import LockHeld, clone_lock
+from dotharness.lock import LockHeld, keyed_lock
 from dotharness.paths import DATA_DIR_TILDE
 from dotharness.spec_prism_flow import (
     decompose,
@@ -87,9 +87,9 @@ REFINE_LOCK_DIR = f"{DATA_DIR_TILDE}/spec_prism_flow/locks"
 _REFINE_KNOWLEDGE_SUBDIR = "spec-prism-flow"
 
 
-def _refine_lock_subject(repository: str, label: str) -> Path:
-    """A path-shaped lock key that needs no clone: one lock per repository and selection label."""
-    return Path("/spec-prism-flow/refine-work-item") / repository.strip("/") / label
+def _refine_lock_key(repository: str, label: str) -> str:
+    """One lock per repository and selection label; no clone needed."""
+    return f"refine-work-item:{repository}:{label}"
 
 
 async def _refine_run(cfg: SpecPrismFlowConfig, number: int | None, dry_run: bool) -> list[refine_work_item.ItemResult]:
@@ -143,7 +143,7 @@ def plan_refine_work_item(
     cfg = _load_cfg_or_raise(config, need_plan=False)
     try:
         wi = cfg.require_work_items()
-        lock = clone_lock(_refine_lock_subject(wi.repository, wi.label), REFINE_LOCK_DIR)
+        lock = keyed_lock(_refine_lock_key(wi.repository, wi.label), REFINE_LOCK_DIR)
         with lock:
             results = asyncio.run(_refine_run(cfg, number, dry_run))
     except ConfigError as e:

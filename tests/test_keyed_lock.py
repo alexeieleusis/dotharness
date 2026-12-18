@@ -52,3 +52,13 @@ def test_common_module_has_no_sisyphus_import() -> None:
         assert not any(m.startswith("dotharness.sisyphus") for m in names)
     code = "import sys, dotharness.lock; sys.exit(any(m.startswith('dotharness.sisyphus') for m in sys.modules))"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_keyed_lock_string_key(tmp_path):
+    from dotharness.lock import keyed_lock
+
+    locks = tmp_path / "locks"
+    with keyed_lock("a:b", locks), pytest.raises(LockHeld), keyed_lock("a:b", locks):
+        pass
+    with keyed_lock("a:b", locks), keyed_lock("a:c", locks):
+        pass

@@ -17,7 +17,7 @@ DEFAULT_LOCK_DIR = f"{DATA_DIR_TILDE}/sisyphus/locks"
 
 
 class LockHeld(Exception):
-    """Another process holds the lock for this directory. The CLI maps this to a quiet exit 0."""
+    """Another process holds the lock for this key (clone directory or arbitrary string). The CLI maps this to a quiet exit 0."""
 
 
 def lock_key(clone_dir: str | os.PathLike[str]) -> str:
@@ -26,9 +26,34 @@ def lock_key(clone_dir: str | os.PathLike[str]) -> str:
     return hashlib.sha256(resolved.encode()).hexdigest()[:16]
 
 
-def lock_path(clone_dir: str | os.PathLike[str], lock_dir: str | os.PathLike[str] | None = None) -> Path:
+def _hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def keyed_lock_path(key: str, lock_dir: str | os.PathLike[str] | None = None) -> Path:
     base = Path(lock_dir if lock_dir is not None else DEFAULT_LOCK_DIR).expanduser()
-    return base / f"{lock_key(clone_dir)}.lock"
+    return base / f"{_hash_key(key)}.lock"
+
+
+def lock_path(clone_dir: str | os.PathLike[str], lock_dir: str | os.PathLike[str] | None = None) -> Path:
+    return keyed_lock_path(str(Path(clone_dir).expanduser().resolve()), lock_dir)
+
+
+@contextmanager
+def keyed_lock(key: str, lock_dir: str | os.PathLike[str] | None = None) -> Generator[Path]:
+    """Hold the lock for an arbitrary string ``key``; raise :class:`LockHeld` if contended.
+
+    Non-blocking. Released on normal exit and on exceptions. Different keys never contend.
+    The key is hashed and never touches the filesystem.
+    """
+    path = keyed_lock_path(key, lock_dir)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(file_lock(path))
+        except LockContended:
+            raise LockHeld(f"lock held for {key} ({path})") from None
+        # Yield outside the try so LockContended raised by the caller's body propagates unchanged.
+        yield path
 
 
 @contextmanager
@@ -36,17 +61,8 @@ def clone_lock(
     clone_dir: str | os.PathLike[str],
     lock_dir: str | os.PathLike[str] | None = None,
 ) -> Generator[Path]:
-    """Hold the lock for ``clone_dir``; raise :class:`LockHeld` if contended.
-
-    Non-blocking. Released on normal exit and on exceptions. Different dirs never contend.
-    """
-    path = lock_path(clone_dir, lock_dir)
-    with ExitStack() as stack:
-        try:
-            stack.enter_context(file_lock(path))
-        except LockContended:
-            raise LockHeld(f"lock held for clone {clone_dir} ({path})") from None
-        # Yield outside the try so LockContended raised by the caller's body propagates unchanged.
+    """Hold the lock for ``clone_dir`` (keyed on its resolved path); raise :class:`LockHeld` if contended."""
+    with keyed_lock(str(Path(clone_dir).expanduser().resolve()), lock_dir) as path:
         yield path
 
 
