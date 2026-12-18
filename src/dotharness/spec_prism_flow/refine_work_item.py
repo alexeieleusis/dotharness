@@ -142,7 +142,7 @@ async def run_refine_agent(
     checkout_path: Path | None,
     target_language: str = DEFAULT_LANGUAGE,
     model: str | None = None,
-    timeout: float = REFINE_TIMEOUT_SECONDS,
+    timeout: float = REFINE_TIMEOUT_SECONDS,  # NOSONAR python:S7483 - launch() enforces it, kills the group, reports timed_out
 ) -> str:
     """Run the agent unattended and return its stdout. Raises ``RefineAgentError`` on any failure.
 
