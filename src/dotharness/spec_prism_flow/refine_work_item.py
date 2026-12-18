@@ -326,10 +326,24 @@ async def _generate(
 
 
 async def _write_back(host: CodeHost, repo: RepositoryRef, item: HostWorkItem, new_body: str, label: str) -> ItemResult:
-    """Steps 5-7: backup comment, then (only if it was posted) the body, then the label."""
+    """Steps 5-7: re-check the body, backup comment, then (only if it was posted) the body, then the label.
+
+    ``item`` is the snapshot the prompt was built from. The agent can run for a long time, so the item is fetched again
+    just before writing: if its body changed meanwhile (or is already processed) nothing is written, so a concurrent
+    edit is never overwritten without a backup."""
     number = item.number
     try:
-        await host.work_items.post_comment(repo, number, backup_comment_text(number, item.body))
+        current = await host.work_items.get(repo, number)
+    except Exception as exc:
+        return ItemResult(number, Outcome.FAILED, f"re-fetch before write failed: {type(exc).__name__}")
+    if current is None:
+        return ItemResult(number, Outcome.FAILED, "work item not found before write")
+    if PROCESSED_MARKER in current.body:
+        return ItemResult(number, Outcome.SKIPPED, "already processed during the run")
+    if current.body != item.body:
+        return ItemResult(number, Outcome.SKIPPED, "body changed during the run; nothing written")
+    try:
+        await host.work_items.post_comment(repo, number, backup_comment_text(number, current.body))
     except Exception as exc:
         reason = f"backup comment failed: {type(exc).__name__}"
         await _record_failure(host, repo, number, reason)

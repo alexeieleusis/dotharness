@@ -201,6 +201,25 @@ def test_agent_error_fails_item(runner, env, host, agent, monkeypatch):
     assert "agent failed: timed out" in result.output
 
 
+def test_body_edited_during_agent_run_writes_nothing(runner, env, host, agent, monkeypatch):
+    _item(host, 1, body="ORIGINAL BODY")
+    repo = host.add_repository(REPO)
+    original_output = agent.output
+
+    async def edit_then_answer(*_a, **_k):
+        await host.code_host().work_items.update_body(repo, 1, "EDITED BY STAKEHOLDER")
+        host._writes.clear()
+        return original_output
+
+    monkeypatch.setattr(rwi, "run_refine_agent", edit_then_answer)
+    result = _run(runner, "1")
+
+    assert "body changed during the run" in result.output
+    assert not [op for op in _writes(host) if op in WRITE_OPS]
+    assert _current(host, 1).body == "EDITED BY STAKEHOLDER"
+    assert not _comments(host, 1)
+
+
 def test_over_limit_fails_before_backup(runner, env, host, agent):
     limit = host.declaration.limits.max_work_item_body_chars
     agent.output = _doc() + "x" * limit
