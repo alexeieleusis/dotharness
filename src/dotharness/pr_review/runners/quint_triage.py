@@ -154,7 +154,11 @@ async def validate_reply(
     selected: list[SelectedFile] = []
     for entry in entries:
         selected.append(await _validate_entry(entry, changed_set, path_exists))
-    return TriageModel(reason, tuple(selected[: max(max_files, 0)]))
+    kept = tuple(selected[: max(max_files, 0)])
+    if not kept:
+        # max_files <= 0 would otherwise yield a "model" verdict that selects nothing (violates Q-1).
+        raise TriageError(_ERR_TRIAGE_MODEL_REPLY_SELECTS_NO_)
+    return TriageModel(reason, kept)
 
 
 async def _validate_entry(entry: object, changed_set: set[str], path_exists: PathExists) -> SelectedFile:
