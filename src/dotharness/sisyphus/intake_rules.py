@@ -31,7 +31,7 @@ def _heading_pattern(language: str | None) -> re.Pattern[str]:
 
 _ANY_HEADING = re.compile(r"^(#{1,6})\s")
 _ENTRY = re.compile(r"^\s*(?:(\d+)[.)]|[-*+]\s+D-(\d+)\s*[:.)]?)\s+(.*)$")
-_RESOLVED = re.compile(r"(?:(?:^\W*)|(?:\bstatus:\s*))resolved\b", re.IGNORECASE)
+_RESOLVED = re.compile(r"(?:^\W*|\bstatus:\s*)resolved\b", re.IGNORECASE)
 _NONE = re.compile(r"^\W*(?:none|n/?a|nothing|no (?:open )?(?:decisions?|questions?))\b\W*$", re.IGNORECASE)
 _MENTION = re.compile(
     "|".join(["open[- ]decisions?", *(re.escape(t.lower()) for t in _TRANSLATIONS.values())]),
