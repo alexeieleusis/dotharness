@@ -73,32 +73,36 @@ async def test_depends_on_must_be_a_list_of_paths(bad):
         await _model([_entry("a", depends_on=bad), _entry("b")])
 
 
-async def test_depends_on_unknown_path_is_rejected():
-    with pytest.raises(TriageError, match="not a selected file"):
-        await _model([_entry("a", depends_on=["zzz"])])
+async def test_depends_on_unknown_path_is_dropped():
+    result = await _model([_entry("a", depends_on=["zzz"])])
+    assert result.files[0].depends_on == ()
 
 
-async def test_depends_on_self_reference_is_rejected():
-    with pytest.raises(TriageError, match="itself"):
-        await _model([_entry("a", depends_on=["a"])])
+async def test_depends_on_self_reference_is_dropped():
+    result = await _model([_entry("a", depends_on=["a"])])
+    assert result.files[0].depends_on == ()
 
 
-async def test_depends_on_cycle_is_rejected():
+async def test_depends_on_path_spelling_is_normalised():
+    result = await _model([_entry("a", depends_on=["./b", " b "]), _entry("b")])
+    assert result.files[0].depends_on == ("b",)
+
+
+async def test_depends_on_cycle_is_broken_at_the_back_edge():
     entries = [_entry("a", depends_on=["b"]), _entry("b", depends_on=["c"]), _entry("c", depends_on=["a"])]
-    with pytest.raises(TriageError, match="cycle"):
-        await _model(entries)
+    result = await _model(entries)
+    assert [f.depends_on for f in result.files] == [("b",), ("c",), ()]
+
+
+async def test_mutual_dependency_keeps_one_direction():
+    result = await _model([_entry("a", depends_on=["b"]), _entry("b", depends_on=["a"])])
+    assert [f.depends_on for f in result.files] == [("b",), ()]
 
 
 async def test_depends_on_may_name_a_file_that_truncation_drops():
     # OD-15 (provisional): membership is checked against the whole reply, before the max_files cut.
     result = await _model([_entry("a", depends_on=["b"]), _entry("b")], max_files=1)
     assert [f.path for f in result.files] == ["a"] and result.files[0].depends_on == ("b",)
-
-
-async def test_cycle_beyond_the_max_files_cut_is_still_rejected():
-    entries = [_entry("a"), _entry("b", depends_on=["c"]), _entry("c", depends_on=["b"])]
-    with pytest.raises(TriageError, match="cycle"):
-        await _model(entries, max_files=1)
 
 
 def _sf(path, *deps, changed=True):
