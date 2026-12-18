@@ -499,26 +499,11 @@ async def _run_quint_pass(
     is posted. Everything else retries next cycle. Own error handling: an exception here never reaches other passes."""
     if quint is None:
         return
-    result = await quint_review.run_quint_pass_guarded(
-        number, lambda: _quint_call(number, config, ctx, wdir, current_user, env, quint)
+    result = await quint_review.run_for_pr(
+        config, quint, ctx, number, wdir, env, current_user, _change_request(ctx, number).title
     )
     if result is not None and result.marked:
         state.add_quint_reviewed_pr(config.repo_slug, number)
-
-
-async def _quint_call(
-    number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle
-) -> quint_review.QuintPassResult:
-    inputs = quint_review.PrPassInputs.from_cycle(
-        quint,
-        number=number,
-        ctx=ctx,
-        wdir=wdir,
-        env=env,
-        current_user=current_user,
-        pr_title=_change_request(ctx, number).title,
-    )
-    return await quint_review.run_quint_pass_for_pr(config.quint, str(config.harness.knowledge_dir), inputs)
 
 
 async def _build_traceability_prompt(

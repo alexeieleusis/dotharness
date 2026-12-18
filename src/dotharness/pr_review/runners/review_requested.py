@@ -488,28 +488,17 @@ async def _run_quint_pass(
     number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
 ) -> None:
     """Own error boundary: FatalGitError propagates, anything else is logged and the pass retries next cycle."""
-    await quint_review.run_quint_pass_guarded(
+    await quint_review.run_for_pr(
+        config,
+        quint,
+        ctx,
         number,
-        lambda: _quint_call(number, config, ctx, wdir, env, current_user, quint),
+        wdir,
+        env,
+        current_user,
+        _change_request(ctx, number).title,
         reraise=(FatalGitError,),
     )
-
-
-async def _quint_call(
-    number: int, config: HarnessConfig, ctx: dict, wdir: str, env: dict, current_user: str, quint: _QuintCycle
-) -> quint_review.QuintPassResult:
-    """The one call into quint_review. Done-ness is the marker comment (posted by the module for a result, a skip or
-    the D-15 failure); anything else leaves the PR unmarked and the pass retries next cycle. No state is written."""
-    inputs = quint_review.PrPassInputs.from_cycle(
-        quint,
-        number=number,
-        ctx=ctx,
-        wdir=wdir,
-        env=env,
-        current_user=current_user,
-        pr_title=_change_request(ctx, number).title,
-    )
-    return await quint_review.run_quint_pass_for_pr(config.quint, str(config.harness.knowledge_dir), inputs)
 
 
 async def _gather_pr_context(
