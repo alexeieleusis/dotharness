@@ -344,6 +344,7 @@ async def write_specs(
     backend = backend_for(SPEC_PHASE)
     outcomes: list[SpecOutcome] = []
     done: dict[str, SpecOutcome] = {}
+    contracts: dict[str, Path | None] = {}
     if contract_for is None:
 
         async def contract_for(outcome: SpecOutcome) -> Path | None:
@@ -386,7 +387,7 @@ async def write_specs(
                     typecheck=typecheck,
                     repair_loop=repair_loop,
                     pr_section=pr_section,
-                    dependencies=await _dependency_specs(item, done, contract_for),
+                    dependencies=await _dependency_specs(item, done, contract_for, contracts),
                 ),
                 timeout=limit,
             )
@@ -468,7 +469,10 @@ async def _write_contract(
 
 
 async def _dependency_specs(
-    item: SelectedFile, done: Mapping[str, SpecOutcome], contract_for: ContractFor | None
+    item: SelectedFile,
+    done: Mapping[str, SpecOutcome],
+    contract_for: ContractFor | None,
+    contracts: dict[str, Path | None],
 ) -> dict[str, Path]:
     """Source path -> absolute spec path for each dependency of ``item`` that has a spec (R-3.3, R-3.4)."""
     specs: dict[str, Path] = {}
@@ -477,7 +481,12 @@ async def _dependency_specs(
         if outcome is None or not outcome.ok or outcome.spec is None:
             continue  # OD-16 (provisional): no spec to build on, the caller runs without it
         defective = outcome.model_class not in (None, quint_analysis.MODEL_CHECKED)
-        contract = await contract_for(outcome) if defective and contract_for is not None else None
+        contract: Path | None = None
+        if defective and contract_for is not None:
+            # One contract per dependency: a rewrite would replace a file an earlier dependent already imports.
+            if dep not in contracts:
+                contracts[dep] = await contract_for(outcome)
+            contract = contracts[dep]
         specs[dep] = contract or outcome.spec
     return specs
 
