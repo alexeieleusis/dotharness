@@ -45,18 +45,31 @@ def find_violations(source: str) -> list[str]:
     return violations
 
 
-def _imported_modules(source: str) -> list[str]:
+PACKAGE = "dotharness.spec_prism_flow"
+
+
+def _imported_modules(source: str, package: str = PACKAGE) -> list[str]:
+    """Return absolute dotted names imported by ``source``, resolving relative imports against ``package``."""
     modules: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             modules.extend(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom):
-            modules.append(node.module or "")
+            if node.level:
+                parts = package.split(".")
+                base = ".".join(parts[: max(len(parts) - (node.level - 1), 0)])
+                module = f"{base}.{node.module}" if node.module else base
+            else:
+                module = node.module or ""
+            modules.append(module)
+            modules.extend(f"{module}.{a.name}" for a in node.names)
     return modules
 
 
-def _imports_sisyphus(source: str) -> bool:
-    return any(m == "dotharness.sisyphus" or m.startswith("dotharness.sisyphus.") for m in _imported_modules(source))
+def _imports_sisyphus(source: str, package: str = PACKAGE) -> bool:
+    return any(
+        m == "dotharness.sisyphus" or m.startswith("dotharness.sisyphus.") for m in _imported_modules(source, package)
+    )
 
 
 def test_package_does_not_import_sisyphus():
@@ -67,7 +80,13 @@ def test_package_does_not_import_sisyphus():
 def test_sisyphus_checker_flags_imports():
     assert _imports_sisyphus("import dotharness.sisyphus.cli")
     assert _imports_sisyphus("from dotharness.sisyphus import x")
+    assert _imports_sisyphus("from dotharness import sisyphus")
+    assert _imports_sisyphus("from ..sisyphus import x")
+    assert _imports_sisyphus("from .. import sisyphus")
     assert not _imports_sisyphus("from dotharness.code_host.factory import HostSelection")
+    assert not _imports_sisyphus("from . import x")
+    assert not _imports_sisyphus("from .decompose import x")
+    assert not _imports_sisyphus("from dotharness import code_host")
 
 
 def test_package_sources_are_found():
