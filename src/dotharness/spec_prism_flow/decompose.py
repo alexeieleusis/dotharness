@@ -115,11 +115,11 @@ def run_decompose(
     cfg: SpecPrismFlowConfig, *, depth_cap: int = DEFAULT_DEPTH_CAP, resume: bool = False
 ) -> tuple[Path, Path]:
     try:
-        load_manifest(cfg.plan.workspace_dir)
+        load_manifest(cfg.require_plan().workspace_dir)
     except ManifestError as e:
         raise DecomposeError(str(e)) from e
 
-    requirements_path = cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    requirements_path = cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     if not requirements_path.exists():
         raise DecomposeError(  # noqa: TRY003
             f"Requirements doc not found: {requirements_path}; run 'plan draft-requirements' first"
@@ -134,9 +134,9 @@ def run_decompose(
         depth=0,
     )
 
-    log_path = cfg.plan.workspace_dir / DECOMPOSE_LOG_FILENAME
-    tree_path = cfg.plan.workspace_dir / TREE_FILENAME
-    journal = DecomposeJournal(cfg.plan.workspace_dir / JOURNAL_FILENAME)
+    log_path = cfg.require_plan().workspace_dir / DECOMPOSE_LOG_FILENAME
+    tree_path = cfg.require_plan().workspace_dir / TREE_FILENAME
+    journal = DecomposeJournal(cfg.require_plan().workspace_dir / JOURNAL_FILENAME)
     if not resume:
         journal.discard()
 
@@ -158,8 +158,8 @@ def run_decompose(
     approved_tree = load_tree(tree_path)
     result = linearize.linearize(approved_tree)
 
-    cfg.plan.phase_dir.mkdir(parents=True, exist_ok=True)
-    graph_path = cfg.plan.phase_dir / GRAPH_FILENAME
+    cfg.require_plan().phase_dir.mkdir(parents=True, exist_ok=True)
+    graph_path = cfg.require_plan().phase_dir / GRAPH_FILENAME
     graph.write_graph(result.graph, graph_path)
 
     journal.discard()

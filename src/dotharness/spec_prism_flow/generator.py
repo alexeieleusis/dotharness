@@ -147,7 +147,7 @@ def run_generator(chunk: Chunk, cfg: SpecPrismFlowConfig, *, forced_split: bool 
     stage_name = f"decompose_{chunk.path}_forced" if forced_split else f"decompose_{chunk.path}"
     try:
         output_text = handoff.run_handoff(
-            prompt_text, cfg.plan.workspace_dir, stage_name=stage_name, target_language=cfg.target_language
+            prompt_text, cfg.require_plan().workspace_dir, stage_name=stage_name, target_language=cfg.target_language
         )
     except handoff.HandoffError as e:
         raise DecomposeError(str(e)) from e

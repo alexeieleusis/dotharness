@@ -1,11 +1,29 @@
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
+from dotharness.code_host import CodeHostError, UnsupportedCapabilityError
+from dotharness.code_host.declarations import REMOVE_LABEL
 from dotharness.spec_prism_flow import decompose, draft_phases, overview_stage, requirements_stage, review
+from dotharness.spec_prism_flow import refine_work_item as rwi
 from dotharness.spec_prism_flow.cli import cli
 from dotharness.spec_prism_flow.decompose_journal import JOURNAL_FILENAME
+from tests.spec_prism_flow.test_refine_work_item_command import (  # noqa: F401  (fixtures)
+    LABEL,
+    WRITE_OPS,
+    _comments,
+    _current,
+    _doc,
+    _item,
+    _run,
+    _seed_comment,
+    _writes,
+    agent,
+    env,
+    host,
+)
 
 MINIMAL_TOML = """
 [plan]
@@ -47,6 +65,29 @@ def test_plan_init_creates_manifest(tmp_path, monkeypatch, runner: CliRunner) ->
     assert manifest["conventions"] is None
     assert manifest["links"] == []
     assert manifest["brief"].endswith("brief.md")
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["plan", "init", "brief.md"],
+        ["plan", "draft-overview"],
+        ["plan", "draft-requirements"],
+        ["plan", "decompose"],
+        ["plan", "draft-phases"],
+        ["plan", "review"],
+    ],
+)
+def test_plan_commands_fail_cleanly_without_plan_section(tmp_path, monkeypatch, runner: CliRunner, args) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".spec-prism-flow.toml").write_text('[work_items]\nlabel = "refine"\nrepository = "o/r"\n')
+    (tmp_path / "brief.md").write_text("brief content")
+
+    result = runner.invoke(cli, args)
+
+    assert result.exit_code == 1
+    assert "plan.workspace_dir is required" in result.output
+    assert not isinstance(result.exception, Exception) or isinstance(result.exception, SystemExit)
 
 
 def test_plan_init_rejects_missing_brief(tmp_path, monkeypatch, runner: CliRunner) -> None:
@@ -514,3 +555,114 @@ def test_plan_init_missing_brief_exact_stderr(tmp_path, monkeypatch, runner: Cli
     assert result.exit_code == 1
     assert result.stderr == "Error: BRIEF_PATH does not exist: missing-brief.md\n"
     assert result.stdout == ""
+
+
+# `plan refine-work-item` (FR-42, NFR-2). Fakes only: InMemoryCodeHost and a stubbed agent.
+
+
+def test_refine_writes_backup_comment_before_body_update(runner: CliRunner, env, host, agent) -> None:  # noqa: F811
+    _item(host, 1, body="ORIGINAL")
+
+    assert _run(runner, "1").exit_code == 0
+
+    ops = [op for op in _writes(host) if op in WRITE_OPS]
+    assert ops.index("WorkItems.post_comment") < ops.index("WorkItems.update_body")
+    assert "ORIGINAL" in _comments(host, 1)[0].body
+
+
+@pytest.mark.parametrize("seed", ["processed", "failed"])
+def test_refine_skips_marked_item(runner: CliRunner, env, host, agent, seed) -> None:  # noqa: F811
+    if seed == "processed":
+        _item(host, 1, body=f"done\n\n{rwi.PROCESSED_MARKER}")
+    else:
+        _item(host, 1, body="orig")
+        _seed_comment(host, 1, rwi.FAILURE_MARKER)
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 0
+    assert "skipped" in result.output
+    assert agent.calls == []
+    assert host.writes == []
+
+
+def test_refine_validation_failure_writes_only_failure_marker(runner: CliRunner, env, host, agent) -> None:  # noqa: F811
+    agent.output = "not a requirements document"
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 2
+    assert _current(host, 1).body == "orig"
+    assert LABEL in _current(host, 1).labels
+    assert [op for op in _writes(host) if op in WRITE_OPS] == ["WorkItems.post_comment"]
+    assert rwi.FAILURE_MARKER in _comments(host, 1)[0].body
+    assert rwi.BACKUP_MARKER not in _comments(host, 1)[0].body
+
+
+def test_refine_dry_run_writes_nothing(runner: CliRunner, env, host, agent) -> None:  # noqa: F811
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1", "--dry-run")
+
+    assert result.exit_code == 0
+    assert len(agent.calls) == 1
+    assert host.writes == []
+    assert _current(host, 1).body == "orig"
+    assert LABEL in _current(host, 1).labels
+
+
+def test_refine_never_prompts(runner: CliRunner, env, host, agent) -> None:  # noqa: F811
+    _item(host, 1, body="orig")
+
+    result = runner.invoke(cli, ["plan", "refine-work-item", "1"], input="")
+
+    assert result.exit_code == 0, result.output
+    assert "[y/N]" not in result.output
+    assert "?" not in result.output
+
+
+@pytest.mark.parametrize("error", [None, "unsupported", "failing"])
+def test_refine_label_removal_outcomes(runner: CliRunner, env, host, agent, error) -> None:  # noqa: F811
+    if error == "unsupported":
+        host.fail_next(REMOVE_LABEL, UnsupportedCapabilityError("no", capability="WorkItems"))
+    elif error == "failing":
+        host.fail_next(REMOVE_LABEL, CodeHostError("nope"))
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 0
+    assert rwi.PROCESSED_MARKER in _current(host, 1).body
+    assert (LABEL in _current(host, 1).labels) is (error is not None)
+
+
+def test_refine_one_item_failure_does_not_stop_others(runner: CliRunner, env, host, agent, monkeypatch) -> None:  # noqa: F811
+    outputs = iter(["bad", _doc()])
+
+    async def fake(*_a, **_k):
+        return next(outputs)
+
+    monkeypatch.setattr(rwi, "run_refine_agent", fake)
+    _item(host, 1, body="a")
+    _item(host, 2, body="b")
+
+    result = _run(runner)
+
+    assert result.exit_code == 2
+    assert "#1: failed" in result.output
+    assert "#2: refined" in result.output
+    assert rwi.PROCESSED_MARKER in _current(host, 2).body
+
+
+def test_refine_second_run_is_idempotent(runner: CliRunner, env, host, agent) -> None:  # noqa: F811
+    _item(host, 1, body="orig")
+    assert _run(runner, "1").exit_code == 0
+    runs, comments, writes = len(agent.calls), len(_comments(host, 1)), len(host.writes)
+
+    again = _run(runner, "1")
+
+    assert again.exit_code == 0
+    assert len(agent.calls) == runs
+    assert len(_comments(host, 1)) == comments == 1
+    assert len(host.writes) == writes

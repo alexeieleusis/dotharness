@@ -40,8 +40,9 @@ def build_requirements_prompt(
     overview_text: str,
     open_questions_text: str | None,
     conventions_text: str | None,
+    overview_heading: str = "Approved overview",
 ) -> str:
-    sections = [template_text, "\n\n## Approved overview\n\n" + overview_text]
+    sections = [template_text, f"\n\n## {overview_heading}\n\n" + overview_text]
     if open_questions_text:
         sections.append("\n\n## Open questions\n\n" + open_questions_text)
     if conventions_text:
@@ -56,16 +57,16 @@ def _is_empty_or_missing(path: Path) -> bool:
 
 async def run_draft_requirements(cfg: SpecPrismFlowConfig) -> Path:
     try:
-        manifest = load_manifest(cfg.plan.workspace_dir)
+        manifest = load_manifest(cfg.require_plan().workspace_dir)
     except ManifestError as e:
         raise RequirementsError(str(e)) from e
 
-    overview_path = cfg.plan.workspace_dir / OVERVIEW_FILENAME
+    overview_path = cfg.require_plan().workspace_dir / OVERVIEW_FILENAME
     if not overview_path.exists():
         raise RequirementsError(f"Overview not found: {overview_path}; run 'plan draft-overview' first")  # noqa: TRY003
     overview_text = overview_path.read_text()
 
-    open_questions_path = cfg.plan.workspace_dir / OPEN_QUESTIONS_FILENAME
+    open_questions_path = cfg.require_plan().workspace_dir / OPEN_QUESTIONS_FILENAME
     open_questions_text = open_questions_path.read_text() if open_questions_path.exists() else None
 
     conventions_path_str = manifest.get("conventions")
@@ -86,7 +87,7 @@ async def run_draft_requirements(cfg: SpecPrismFlowConfig) -> Path:
     try:
         handoff.run_handoff(
             prompt_text,
-            cfg.plan.workspace_dir,
+            cfg.require_plan().workspace_dir,
             stage_name=_STAGE_NAME,
             target_language=cfg.target_language,
             output_filename=REQUIREMENTS_FILENAME,
@@ -94,7 +95,7 @@ async def run_draft_requirements(cfg: SpecPrismFlowConfig) -> Path:
     except handoff.HandoffError as e:
         raise RequirementsError(str(e)) from e
 
-    requirements_path = cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    requirements_path = cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     await prose_review.review_document(cfg.prose_review, requirements_path, target_language=cfg.target_language)
 
     # review_document is best-effort and never raises (a failure is logged and swallowed so a

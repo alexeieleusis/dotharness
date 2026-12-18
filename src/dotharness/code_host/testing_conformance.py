@@ -16,7 +16,13 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from dotharness.code_host import interfaces
-from dotharness.code_host.declarations import REMOVE_LABEL, Anchor, Capability
+from dotharness.code_host.declarations import (
+    REMOVE_LABEL,
+    UPDATE_BODY,
+    WORK_ITEM_POST_COMMENT,
+    Anchor,
+    Capability,
+)
 from dotharness.code_host.errors import (
     AuthenticationError,
     CodeHostError,
@@ -549,6 +555,60 @@ class CodeHostConformance:
         await items.remove_label(repo, first.number, "y")  # the repository has "y"; the item does not carry it
         assert await labels() == {first.number: ("z",), second.number: ("y",)}
 
+    async def test_update_body(self) -> None:
+        """B-WI-6: update_body replaces the description. A body over the declared limit raises CodeHostError, changes nothing."""
+        target = await self.make_target()
+        if not self._declares(target, Capability.WORK_ITEMS):
+            return
+        repo, items = target.repository, target.host.work_items
+        first = target.seeder.add_work_item(repo, title="one", body="old")
+        if await self._unsupported_op(target, UPDATE_BODY, lambda: items.update_body(repo, first.number, "new")):
+            return
+        await items.update_body(repo, first.number, "new body")
+        found = await items.get(repo, first.number)
+        assert found is not None
+        assert found.body == "new body"
+        assert found.title == "one"
+        limit = target.host.declaration.limits.max_work_item_body_chars
+        await items.update_body(repo, first.number, "x" * limit)  # exactly the limit is accepted
+        try:
+            await items.update_body(repo, first.number, "y" * (limit + 1))
+        except UnsupportedCapabilityError:
+            raise AssertionError("an over-limit body must raise a plain CodeHostError") from None
+        except CodeHostError:
+            pass
+        else:
+            raise AssertionError("an over-limit body was accepted")
+        found = await items.get(repo, first.number)
+        assert found is not None
+        assert found.body == "x" * limit  # not truncated, not replaced
+        try:
+            await items.update_body(repo, first.number + 1000, "text")
+        except UnsupportedCapabilityError:
+            raise AssertionError("an unknown work item must raise a plain CodeHostError") from None
+        except CodeHostError:
+            pass
+        else:
+            raise AssertionError("CodeHostError not raised for an unknown work item")
+
+    async def test_work_item_post_comment(self) -> None:
+        """B-WI-7: WorkItems.post_comment on a work item number; the comment appears in Discussion.comments for it."""
+        target = await self.make_target()
+        if not (self._declares(target, Capability.WORK_ITEMS) and self._declares(target, Capability.DISCUSSION)):
+            return
+        repo, items = target.repository, target.host.work_items
+        item = target.seeder.add_work_item(repo, title="one")
+        other = target.seeder.add_work_item(repo, title="two")
+        if await self._unsupported_op(
+            target, WORK_ITEM_POST_COMMENT, lambda: items.post_comment(repo, item.number, "hello")
+        ):
+            return
+        posted = await items.post_comment(repo, item.number, "hello from the work item")
+        assert posted.body.startswith("hello from the work item")
+        comments = await target.host.discussion.comments(repo, item.number)
+        assert [c.body for c in comments] == [posted.body]
+        assert list(await target.host.discussion.comments(repo, other.number)) == []
+
     async def test_closing_change_requests_and_reverse_relation(self) -> None:
         """B-WI-4: closing_change_requests returns what was linked. linked_work_items is the reverse. None: empty."""
         target = await self.make_target()
@@ -951,6 +1011,8 @@ class CodeHostConformance:
             "WorkItems.get": (False, lambda: items.get(repo, item.number)),
             "WorkItems.linked_work_items": (False, lambda: items.linked_work_items(repo, n)),
             REMOVE_LABEL: (True, lambda: items.remove_label(repo, item.number, "tag")),
+            UPDATE_BODY: (True, lambda: items.update_body(repo, item.number, "new body")),
+            WORK_ITEM_POST_COMMENT: (True, lambda: items.post_comment(repo, item.number, "new")),
         }
         return {
             operation: entry

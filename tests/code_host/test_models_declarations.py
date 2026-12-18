@@ -51,7 +51,7 @@ def _cr(**kw: object) -> ChangeRequest:
 
 
 def test_exports() -> None:
-    assert ch.CODE_HOST_INTERFACE_VERSION == 4
+    assert ch.CODE_HOST_INTERFACE_VERSION == 5
     for name in (
         "CodeHost",
         "HostDeclaration",
@@ -110,6 +110,7 @@ def test_declaration_reference_values() -> None:
             max_inline_comments_per_review=50,
             max_review_body_chars=60000,
             max_change_request_body_chars=60000,
+            max_work_item_body_chars=60000,
             timeouts=OperationTimeouts(
                 30, {"Session.available": 10, "ChangeRequests.find_by_branch": 30, "Discussion.post_review": 60}
             ),
@@ -169,7 +170,7 @@ def test_import_loads_no_vibe_heal() -> None:
 
 
 def test_host_limits_paging_defaults() -> None:
-    limits = HostLimits(1, 2, 3, OperationTimeouts(30, {}), ListBounds(100, {}))
+    limits = HostLimits(1, 2, 3, 4, OperationTimeouts(30, {}), ListBounds(100, {}))
     assert (limits.page_attempts, limits.page_retry_delay_seconds) == (3, 2.0)
 
 
@@ -200,6 +201,7 @@ def _declaration(**extra: object) -> HostDeclaration:
             max_inline_comments_per_review=50,
             max_review_body_chars=60000,
             max_change_request_body_chars=60000,
+            max_work_item_body_chars=60000,
             timeouts=OperationTimeouts(30, {}),
             list_bounds=ListBounds(100, {}),
         ),

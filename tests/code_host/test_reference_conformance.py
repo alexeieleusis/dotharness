@@ -349,6 +349,8 @@ class GhStub:
                 })
             refs = [{"number": cr} for wi, cr in self.links if wi == number]
             return self._ok({"closedByPullRequestsReferences": refs})
+        if verb == "comment" or (verb == "edit" and "--body" in cmd):
+            return self._issue_write(cmd, number)
         if verb == "edit":
             label = self._flag(cmd, "--remove-label") or ""
             if label not in self.labels:
@@ -359,6 +361,16 @@ class GhStub:
             ]
             return RunResult(0, "", "")
         return RunResult(1, "", "unexpected command")
+
+    def _issue_write(self, cmd: list[str], number: int) -> RunResult:
+        if all(w.number != number for w in self.work_items):
+            return RunResult(1, "", f"GraphQL: Could not resolve to an issue with the number of {number}.")
+        if cmd[2] == "comment":
+            comment = self.add_comment(self.repository, number, author=self.user, body=self._flag(cmd, "--body") or "")
+            return RunResult(0, f"{comment.url}\n", "")
+        body = self._flag(cmd, "--body")
+        self.work_items = [replace(w, body=body or "") if w.number == number else w for w in self.work_items]
+        return RunResult(0, "", "")
 
     def _pr(self, cmd: list[str]) -> RunResult:
         verb = cmd[2]
@@ -436,6 +448,9 @@ class GhStub:
         failure = self._failure(cmd)
         if failure is not None:
             return failure
+        if cmd[-2:] == ["--body-file", "-"] and kwargs.get("stdin") is not None:
+            # The body arrives on stdin; the handlers read it as ``--body``.
+            cmd = [*cmd[:-2], "--body", str(kwargs["stdin"])]
         routed = self._route(cmd)
         if routed is not None:
             return routed

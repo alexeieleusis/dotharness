@@ -18,7 +18,14 @@ from types import MappingProxyType
 from typing import Any, TypeVar
 
 from dotharness.code_host import interfaces
-from dotharness.code_host.declarations import REMOVE_LABEL, Anchor, Capability, HostDeclaration
+from dotharness.code_host.declarations import (
+    REMOVE_LABEL,
+    UPDATE_BODY,
+    WORK_ITEM_POST_COMMENT,
+    Anchor,
+    Capability,
+    HostDeclaration,
+)
 from dotharness.code_host.errors import (
     CodeHostError,
     ConfigurationError,
@@ -131,6 +138,8 @@ _WRITES = frozenset({
     "Discussion.post_review",
     "Discussion.reply",
     REMOVE_LABEL,
+    UPDATE_BODY,
+    WORK_ITEM_POST_COMMENT,
 })
 _COMMENTS_SCRIPT = Path(__file__).resolve().parent / "scripts" / "pr-comments.py"
 # Per repository, per change request number, in insertion order.
@@ -1033,6 +1042,51 @@ class _FakeWorkItems(_Facet):
                 self._host._version += 1
 
         self._do(REMOVE_LABEL, action, repo, number, label)
+
+    def _require_supported(self, operation: str) -> None:
+        if not self._host.declaration.supports_operation(operation):
+            msg = f"{operation} is not supported by this host"
+            raise UnsupportedCapabilityError(msg, capability="WorkItems")
+
+    def _require_work_item(self, repo: RepositoryRef, number: int) -> int:
+        items = self._host._work_items.get(repo, [])
+        index = next((i for i, w in enumerate(items) if w.number == number), None)
+        if index is None:
+            msg = f"work item {number} not found"
+            raise CodeHostError(msg)
+        return index
+
+    async def update_body(  # NOSONAR python:S7503 - implements an async protocol
+        self, repo: RepositoryRef, number: int, body: str
+    ) -> None:
+        def action() -> None:
+            self._require_supported(UPDATE_BODY)
+            limit = self._host.declaration.limits.max_work_item_body_chars
+            if len(body) > limit:
+                msg = f"work item body is {len(body)} characters, over the limit of {limit}"
+                raise CodeHostError(msg)
+            index = self._require_work_item(repo, number)
+            items = self._host._work_items[repo]
+            if items[index].body != body:
+                items[index] = replace(items[index], body=body)
+                self._host._version += 1
+
+        self._do(UPDATE_BODY, action, repo, number, body)
+
+    async def post_comment(  # NOSONAR python:S7503 - implements an async protocol
+        self, repo: RepositoryRef, number: int, body: str
+    ) -> Comment:
+        def action() -> Comment:
+            self._require_supported(WORK_ITEM_POST_COMMENT)
+            self._host.require_client()
+            self._require_work_item(repo, number)
+            text = append_disclaimer(body) if self._host._disclaimer else body
+            comment = self._host._new_comment(repo, number, User(self._host._user), text)
+            self._host._comments.setdefault(repo, {}).setdefault(number, []).append(comment)
+            self._host._version += 1
+            return comment
+
+        return self._do(WORK_ITEM_POST_COMMENT, action, repo, number, body)
 
     async def closing_change_requests(  # NOSONAR python:S7503 - implements an async protocol
         self, repo: RepositoryRef, number: int

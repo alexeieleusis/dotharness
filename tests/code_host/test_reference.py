@@ -1278,6 +1278,32 @@ class TestRemoveLabel:
     async def test_declared_timeout_is_10s(self) -> None:
         assert DECLARATION.limits.timeouts.per_operation["WorkItems.remove_label"] == 10.0
 
+    async def test_new_work_item_operations_declare_timeouts(self) -> None:
+        per_operation = DECLARATION.limits.timeouts.per_operation
+        assert per_operation["WorkItems.update_body"] == 10.0
+        assert per_operation["WorkItems.post_comment"] == 10.0
+
+    async def test_update_body_argv_and_limit(self, mocker) -> None:
+        mock_run = _recorder(mocker, (0, "", ""))
+        await _host().work_items.update_body(REPO, 12, "new")
+        assert _argv(mock_run) == ["gh", "issue", "edit", "12", "--repo", R, "--body-file", "-"]
+        assert mock_run.call_args_list[0].kwargs["stdin"] == "new"
+        limit = DECLARATION.limits.max_work_item_body_chars
+        mock_run.reset_mock()
+        with pytest.raises(CodeHostError, match="over the limit"):
+            await _host().work_items.update_body(REPO, 12, "x" * (limit + 1))
+        assert mock_run.await_count == 0
+
+    async def test_work_item_post_comment_argv_and_disclaimer(self, mocker) -> None:
+        mock_run = _recorder(mocker, (0, "https://example.test/o/r/issues/12#issuecomment-55\n", ""))
+        comment = await _host().work_items.post_comment(REPO, 12, "hi")
+        argv = _argv(mock_run)
+        assert argv[:6] == ["gh", "issue", "comment", "12", "--repo", R]
+        assert argv[6:] == ["--body-file", "-"]
+        assert mock_run.call_args_list[0].kwargs["stdin"] == comment.body
+        assert comment.body.startswith("hi") and comment.body.endswith(DISCLAIMER)
+        assert comment.id == "55"
+
 
 class TestTimeouts:
     @pytest.mark.parametrize(
@@ -2264,6 +2290,8 @@ class TestPhase3Timeouts:
             "Session.available",
             "ChangeRequests.find_by_branch",
             "WorkItems.remove_label",
+            "WorkItems.update_body",
+            "WorkItems.post_comment",
             "ChangeRequests.create_draft",  # DEC-45
             "WorkItems.list_open",  # DEC-45
             "Discussion.post_review",

@@ -23,6 +23,7 @@ TOML types them directly. TOML is already in use and validated.
 | `[plan]` | `workspace_dir`, `phase_dir`, `conventions_path` | TOML table of paths | No |
 | `[prose_review]` | `enabled`, `backend`, `model`, `phases` | TOML table | No |
 | `[harness]` | `knowledge_dir` | TOML table | No |
+| `[work_items]` | `label`, `repository`, `checkout_path`, `host` | TOML table | New |
 
 `spec_prism_flow` no longer validates `[build]`, `[review]` and `[vibe_heal]`.
 See [Sections no longer validated](#sections-no-longer-validated).
@@ -36,10 +37,8 @@ See [Sections no longer validated](#sections-no-longer-validated).
   `claude` and `opencode`. Any other value raises `ConfigError`.
 - **Recommended format:** keep as a TOML table.
 - **Reason:** a single string.
-- **Change from today:** no change to the format. The key is kept but currently
-  unused (D6): it is accepted and validated, and no `plan` command reads it.
-  The code does not state a reason for keeping it, so this page does not give
-  one.
+- **Change from today:** none. The key is validated; the refine-work-item
+  command uses it to pick its agent backend. No `plan` command reads it.
 
 ### `[plan]`
 
@@ -51,6 +50,26 @@ See [Sections no longer validated](#sections-no-longer-validated).
 - **Reason:** three scalar values with no nesting. Paths are plain strings in
   TOML.
 - **Change from today:** none.
+
+### `[work_items]`
+
+- **Keys:** `label`, `repository`, `checkout_path`, and a `[work_items.host]` sub-table.
+- **Types:** `label: str` (required), `repository: str` (required),
+  `checkout_path: Path | None` (optional, `~` expanded). It becomes the host's
+  working directory.
+- **`[work_items.host]`:** `name` (string, the code host; absent means the
+  reference host), `options` (table, needs `name`), `token_cmd` (string). The
+  semantics match `[source.host]` in
+  [Sisyphus configuration](../sisyphus/configuration.md#sourcehost). The loader
+  checks types only and never runs `token_cmd`. There is no `disclaimer` key:
+  the AI disclaimer stays on.
+- **`[plan]` is not needed:** a config with `[work_items]` and no `[plan]`
+  loads (D-15: `plan` stays a required field, filled with a placeholder whose
+  `workspace_dir` and `phase_dir` raise `ConfigError` when read). A partial
+  `[plan]` still fails. A config with `[plan]` and no `[work_items]` loads with
+  `work_items = None`; `require_work_items()` raises `ConfigError`. A config
+  with neither fails to load.
+- **Language:** no new key. `target_language` controls output language.
 
 ### `[prose_review]`
 

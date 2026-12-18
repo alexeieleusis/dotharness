@@ -55,8 +55,8 @@ def _goals_doc(*goal_texts: str) -> str:
 
 
 def _write_tree(cfg, tree: ChunkNode) -> None:
-    cfg.plan.workspace_dir.mkdir(parents=True, exist_ok=True)
-    write_tree(tree, cfg.plan.workspace_dir / TREE_FILENAME)
+    cfg.require_plan().workspace_dir.mkdir(parents=True, exist_ok=True)
+    write_tree(tree, cfg.require_plan().workspace_dir / TREE_FILENAME)
 
 
 # --- basic drafting -----------------------------------------------------------------------------
@@ -74,7 +74,7 @@ async def test_writes_one_phase_file_per_leaf_in_dfs_order_and_skips_internal_no
 
     assert result.leaves_drafted == 2
     assert result.internal_nodes_skipped == 2  # root + branch
-    written_names = sorted(p.name for p in cfg.plan.phase_dir.glob("*-leaf.md"))
+    written_names = sorted(p.name for p in cfg.require_plan().phase_dir.glob("*-leaf.md"))
     assert written_names == ["01-first-leaf.md", "02-second-leaf.md"]
     assert len(result.written) == 2
 
@@ -88,8 +88,8 @@ async def test_requirements_verbatim_scope_and_depends_on_chain(tmp_path):
 
     await run_draft_phases(cfg)
 
-    phase_1 = parse_phase_file(cfg.plan.phase_dir / "01-first-leaf.md")
-    phase_2 = parse_phase_file(cfg.plan.phase_dir / "02-second-leaf.md")
+    phase_1 = parse_phase_file(cfg.require_plan().phase_dir / "01-first-leaf.md")
+    phase_2 = parse_phase_file(cfg.require_plan().phase_dir / "02-second-leaf.md")
     assert "### Goals" in phase_1.requirements
     assert "First goal." in phase_1.requirements
     assert phase_1.scope == ["a.py", "b.py"]
@@ -104,10 +104,10 @@ async def test_rerun_against_unchanged_tree_is_byte_identical(tmp_path):
     _write_tree(cfg, root)
 
     await run_draft_phases(cfg)
-    first_bytes = (cfg.plan.phase_dir / "01-only-leaf.md").read_bytes()
+    first_bytes = (cfg.require_plan().phase_dir / "01-only-leaf.md").read_bytes()
 
     await run_draft_phases(cfg)
-    second_bytes = (cfg.plan.phase_dir / "01-only-leaf.md").read_bytes()
+    second_bytes = (cfg.require_plan().phase_dir / "01-only-leaf.md").read_bytes()
 
     assert first_bytes == second_bytes
 
@@ -150,8 +150,8 @@ async def test_failure_during_rendering_leaves_existing_corpus_intact(tmp_path, 
     leaf = ChunkNode(chunk=_chunk("A-1", "first", ["a.py"], 1), leaf_doc=_goals_doc("Goal."))
     root = ChunkNode(chunk=_chunk("A", "root", [], 0), children=[leaf])
     _write_tree(cfg, root)
-    cfg.plan.phase_dir.mkdir(parents=True, exist_ok=True)
-    old = cfg.plan.phase_dir / "01-old-leaf.md"
+    cfg.require_plan().phase_dir.mkdir(parents=True, exist_ok=True)
+    old = cfg.require_plan().phase_dir / "01-old-leaf.md"
     old.write_text("hand-reviewed")
     monkeypatch.setattr("dotharness.spec_prism_flow.draft_phases.PHASE_FILE_NAME_PATTERN", re.compile(r"^never$"))
 
@@ -166,8 +166,8 @@ async def test_stale_phase_files_are_removed_after_successful_run(tmp_path):
     leaf = ChunkNode(chunk=_chunk("A-1", "first", ["a.py"], 1), leaf_doc=_goals_doc("Goal."))
     root = ChunkNode(chunk=_chunk("A", "root", [], 0), children=[leaf])
     _write_tree(cfg, root)
-    cfg.plan.phase_dir.mkdir(parents=True, exist_ok=True)
-    old = cfg.plan.phase_dir / "02-old-leaf.md"
+    cfg.require_plan().phase_dir.mkdir(parents=True, exist_ok=True)
+    old = cfg.require_plan().phase_dir / "02-old-leaf.md"
     old.write_text("stale")
 
     assert stale_phase_paths(cfg) == [old]
@@ -196,7 +196,7 @@ async def test_sizing_outliers_are_flagged_but_do_not_block_write(tmp_path):
 
     result = await run_draft_phases(cfg)
 
-    assert (cfg.plan.phase_dir / "01-small-leaf.md").exists()
+    assert (cfg.require_plan().phase_dir / "01-small-leaf.md").exists()
     assert any("01-small-leaf.md" in outlier for outlier in result.outliers)
 
 
@@ -224,7 +224,7 @@ async def test_acceptance_criteria_derived_from_goals_section(tmp_path):
 
     await run_draft_phases(cfg)
 
-    phase = parse_phase_file(cfg.plan.phase_dir / "01-widgets-leaf.md")
+    phase = parse_phase_file(cfg.require_plan().phase_dir / "01-widgets-leaf.md")
     assert phase.acceptance_criteria == ["Support widgets.", "Reject invalid input."]
     assert phase.manual_test_checklist == [
         "Manually verify: Support widgets.",
@@ -241,7 +241,7 @@ async def test_acceptance_criteria_falls_back_to_bare_goal_markers_without_headi
 
     await run_draft_phases(cfg)
 
-    phase = parse_phase_file(cfg.plan.phase_dir / "01-flat-leaf.md")
+    phase = parse_phase_file(cfg.require_plan().phase_dir / "01-flat-leaf.md")
     assert phase.acceptance_criteria == ["Do the thing."]
 
 
@@ -254,7 +254,7 @@ async def test_acceptance_criteria_does_not_treat_non_goals_heading_as_goals(tmp
 
     await run_draft_phases(cfg)
 
-    phase = parse_phase_file(cfg.plan.phase_dir / "01-leaf-leaf.md")
+    phase = parse_phase_file(cfg.require_plan().phase_dir / "01-leaf-leaf.md")
     assert len(phase.acceptance_criteria) == 1
     assert "No structured, testable requirements" in phase.acceptance_criteria[0]
 
@@ -267,7 +267,7 @@ async def test_acceptance_criteria_placeholder_when_nothing_recognizable(tmp_pat
 
     await run_draft_phases(cfg)
 
-    phase = parse_phase_file(cfg.plan.phase_dir / "01-plain-leaf.md")
+    phase = parse_phase_file(cfg.require_plan().phase_dir / "01-plain-leaf.md")
     assert len(phase.acceptance_criteria) == 1
     assert "No structured, testable requirements" in phase.acceptance_criteria[0]
     assert phase.manual_test_checklist == phase.acceptance_criteria
@@ -293,7 +293,7 @@ async def test_malformed_post_review_file_is_reverted_to_pre_review_content(tmp_
     with caplog.at_level(logging.WARNING):
         result = await run_draft_phases(cfg)
 
-    phase_path = cfg.plan.phase_dir / "01-only-leaf.md"
+    phase_path = cfg.require_plan().phase_dir / "01-only-leaf.md"
     # The corrupted file must have been reverted: it parses again and still carries the
     # exact pre-review '## Scope' header (not the '## Scopes' the review introduced).
     parse_phase_file(phase_path)
@@ -318,7 +318,7 @@ async def test_valid_post_review_file_is_kept(tmp_path, monkeypatch):
 
     await run_draft_phases(cfg)
 
-    text = (cfg.plan.phase_dir / "01-only-leaf.md").read_text()
+    text = (cfg.require_plan().phase_dir / "01-only-leaf.md").read_text()
     assert "Only goal, done well." in text  # reviewed content kept, not reverted
 
 
@@ -412,16 +412,16 @@ async def test_invalid_rendered_output_raises_and_writes_nothing(tmp_path, monke
     with pytest.raises(DraftPhasesError, match=r"01-only-leaf\.md"):
         await run_draft_phases(cfg)
 
-    assert not (cfg.plan.phase_dir / "01-only-leaf.md").exists()
+    assert not (cfg.require_plan().phase_dir / "01-only-leaf.md").exists()
 
 
 async def test_source_sections_cover_every_requirements_heading(tmp_path):
     cfg = _make_cfg(tmp_path)
-    cfg.plan.workspace_dir.mkdir(parents=True, exist_ok=True)
+    cfg.require_plan().workspace_dir.mkdir(parents=True, exist_ok=True)
     requirements = (
         "# Req\n## 1. Purpose\nwhy\n## 2. Widgets\nw\n## 3. Gadgets\ng\n### 3.1. Gadget detail\nd\n## 4. Next step\nn\n"
     )
-    (cfg.plan.workspace_dir / "requirements.md").write_text(requirements)
+    (cfg.require_plan().workspace_dir / "requirements.md").write_text(requirements)
     chunk_1 = Chunk("A-1", "widgets", ["a.py"], "## 2. Widgets\nw", 1)
     chunk_2 = Chunk("A-2", "gadgets", ["b.py"], "## 3. Gadgets\ng\n### 3.1. Gadget detail\nd", 1)
     _write_tree(
@@ -469,8 +469,8 @@ async def test_produced_corpus_matches_sisyphus_contract(tmp_path, monkeypatch):
     cfg = _make_cfg(tmp_path)
     brief = tmp_path / "brief.md"
     brief.write_text("brief")
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / "requirements.md").write_text("root requirements")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / "requirements.md").write_text("root requirements")
     monkeypatch.setattr(decompose.handoff, "wait_for_confirmation", lambda prompt: None)
     leaf_doc = _goals_doc("Do it.")
     monkeypatch.setattr(
@@ -485,7 +485,7 @@ async def test_produced_corpus_matches_sisyphus_contract(tmp_path, monkeypatch):
     decompose.run_decompose(cfg)
     await run_draft_phases(cfg)
 
-    phase_dir = cfg.plan.phase_dir
+    phase_dir = cfg.require_plan().phase_dir
     leaf_names = sorted(p.name for p in phase_dir.glob("*-leaf.md"))
     assert leaf_names == ["01-one-leaf.md", "02-two-leaf.md"]
     assert all(re.fullmatch(r"\d{2,}-[a-z0-9-]+-leaf\.md", name) for name in leaf_names)

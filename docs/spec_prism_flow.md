@@ -11,6 +11,85 @@ fallback for plan execution. In `sisyphus`, `plan` and `build` choose their back
 `.spec-prism-flow.toml`. A malformed `build.commands`, or
 `review.enabled = true` without `harness_config`, no longer fails in `spec_prism_flow`.
 
+## `plan refine-work-item`
+
+```
+spec_prism_flow plan refine-work-item [NUMBER] [--config PATH] [--dry-run]
+```
+
+Rewrites the body of a work item (an issue on the code host) into a requirements document, unattended. The
+command never prompts and never starts a handoff. It needs a `[work_items]` section in `.spec-prism-flow.toml`
+(`label`, `repository`, optional `checkout_path` and `[work_items.host]`; see the
+[config format](spec_prism_flow/config-format-recommendation.md)). The agent backend is `[agent] backend`. The
+requirements template is read from `<knowledge_dir>/spec-prism-flow/`.
+
+### Two modes
+
+- **Named item:** `plan refine-work-item 42` refines item 42. The selection label is not needed.
+- **Selection:** `plan refine-work-item` (no number) refines every open item that carries the `[work_items]`
+  `label`, one after another.
+
+### What happens to each item
+
+1. Fetch the item and its comments.
+2. Skip it if its body has the processed marker, or if a comment has the failure marker.
+3. Run the agent and validate the output (sections 1 to 12, with the "Open decisions log" as section 11).
+4. Check the new body, with the processed marker, against the host body limit.
+5. Post a backup comment with the original body.
+6. Replace the body. The new body ends with the processed marker.
+7. Remove the selection label (best effort).
+
+The backup comment is always posted before the body is replaced. A failure before step 5 writes nothing except
+the failure marker comment. The command prints one line per item: `#N: refined`, `#N: skipped (already processed)`,
+`#N: skipped (failure marker present)`, `#N: failed (<reason>)` or `#N: dry-run ok`.
+
+### Markers
+
+All three markers are HTML comments, so they are invisible when the item is rendered.
+
+| Marker | Where | Text |
+|---|---|---|
+| Processed marker | end of the item body | `<!-- spec-prism-flow:refine-work-item:processed -->` |
+| Backup comment | comment, starts with the marker, then the original body verbatim | `<!-- spec-prism-flow:refine-work-item:backup -->` |
+| Failure marker | comment on an item that failed | `<!-- spec-prism-flow:refine-work-item:failed -->` |
+
+A second run over the same item does nothing: no agent run and no second backup comment. A failed item is not
+retried on its own. To retry, delete the failure marker comment by hand, then run the command again. The backup
+and failure comments are not shown to the agent as discussion. Anyone who can comment on the item can create a
+failure marker, and so stop the item from being refined.
+
+### Dry run
+
+`--dry-run` fetches, runs the agent and validates, but writes nothing to the host: no comment, no body change, no
+label change, and no failure marker. The agent run still costs time and tokens.
+
+### Lock
+
+One lock covers each repository and label, so two runs for the same repository and label cannot overlap. No clone
+is needed. The lock file is in `~/.local/share/dotharness/spec_prism_flow/locks`. If another run holds the lock,
+the command prints nothing and exits 0.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | all items refined or skipped; nothing selected; or another run holds the lock |
+| 1 | configuration or usage error: no `[work_items]` section, template not found, or (not in dry run) the host cannot post comments or update bodies |
+| 2 | at least one item failed, or a host error occurred while listing or resolving |
+
+### Risk and limitations
+
+- **Untrusted input (residual risk).** The title, body and comments of the item are untrusted text. The prompt
+  marks them as data, the agent has no shell, and the output structure is validated. Even so, a
+  prompt-injected item can steer the content of the document inside a valid structure. Review the result.
+- **Bounded selection.** Selection mode reads the host list of open items, which has a limit. Items past that
+  limit are not seen in that run. Later runs pick up the rest, because refined items lose the label.
+- **One repository.** One config names one repository. There is no multi-repository support.
+- **No automatic revert.** A poor rewrite is preserved only by the backup comment. To go back, copy the original
+  text from that comment into the body by hand.
+- **Label removal.** A host that cannot remove labels, or a failed removal, logs a warning. The item still
+  counts as refined, and the processed marker stops a second run.
+
 ## Pages
 
 - [Overview](spec_prism_flow/overview.md): install, the `plan` commands and configuration notes

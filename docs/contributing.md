@@ -48,7 +48,8 @@ registered in a registry. `ai_backend.launch`, `select_backend`, the config vali
 4. Add a `PROFILES` entry in `vibe_heal/ai_tools/profiles.py` (display name, launcher options,
    output parsing). Also add a profile (the options each tool passes) to the profile table of each
    consumer: `PR_REVIEW_PROFILES` in
-   `pr_review/backend.py`, `PROSE_REVIEW_PROFILES` in `spec_prism_flow/prose_review.py`,
+   `pr_review/backend.py`, `PROSE_REVIEW_PROFILES`, `READ_ONLY_PROFILES` and `NO_TOOLS_PROFILES` in
+   `spec_prism_flow/prose_review.py`,
    `AGENT_PROFILES` in `sisyphus/agent.py`, `PRESENT_PROFILES` in `sisyphus/present.py`.
    `tests/backends/test_backend_profiles.py` fails until every table has an entry for the new name.
 5. Run the conformance suite, `tests/backends/test_backend_conformance.py`

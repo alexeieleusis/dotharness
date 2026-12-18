@@ -102,7 +102,7 @@ def _render_report(report: ReviewReport) -> str:
 
 
 def run_review(cfg: SpecPrismFlowConfig) -> ReviewReport:
-    phase_dir = cfg.plan.phase_dir
+    phase_dir = cfg.require_plan().phase_dir
     phase_paths = sorted(phase_dir.glob("*-leaf.md"))
     if not phase_paths:
         raise ReviewError(f"No phase files found in {phase_dir}; run 'plan draft-phases' first")  # noqa: TRY003
@@ -119,14 +119,14 @@ def run_review(cfg: SpecPrismFlowConfig) -> ReviewReport:
     except graph_module.GraphError as e:
         raise ReviewError(str(e)) from e
 
-    requirements_path = cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    requirements_path = cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     if not requirements_path.exists():
         raise ReviewError(  # noqa: TRY003
             f"Requirements doc not found: {requirements_path}; run 'plan draft-requirements' first"
         )
     requirements_text = requirements_path.read_text()
 
-    open_questions_path = cfg.plan.workspace_dir / OPEN_QUESTIONS_FILENAME
+    open_questions_path = cfg.require_plan().workspace_dir / OPEN_QUESTIONS_FILENAME
     open_questions_text = open_questions_path.read_text() if open_questions_path.exists() else None
 
     checks = [
@@ -137,7 +137,7 @@ def run_review(cfg: SpecPrismFlowConfig) -> ReviewReport:
     ]
     report = ReviewReport(checks=checks)
 
-    log_path = cfg.plan.workspace_dir / REVIEW_LOG_FILENAME
+    log_path = cfg.require_plan().workspace_dir / REVIEW_LOG_FILENAME
     log_path.write_text(_render_report(report))
 
     return report

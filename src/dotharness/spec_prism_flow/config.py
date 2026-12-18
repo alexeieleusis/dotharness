@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from dotharness import backends
 from dotharness.backends.phases import resolve_phase
+from dotharness.code_host.factory import HostSelection
 from dotharness.fileio import TOMLDecodeError, load_toml
 from dotharness.language import DEFAULT_LANGUAGE, resolve_target_language
 from dotharness.paths import default_knowledge_dir
@@ -29,7 +31,7 @@ def resolve_config_path(config_path_str: str | None) -> Path:
 
 @dataclass
 class AgentConfig:
-    # Accepted and validated but unused (D6).
+    # Validated against the known backends. The refine-work-item command uses it to run its agent.
     backend: str = DEFAULT_AGENT_BACKEND
 
 
@@ -38,6 +40,16 @@ class PlanConfig:
     workspace_dir: Path
     phase_dir: Path
     conventions_path: Path | None = None
+
+
+@dataclass
+class WorkItemsConfig:
+    """The ``[work_items]`` table: which work items to refine, where, and which code host to ask."""
+
+    label: str
+    repository: str
+    host: HostSelection
+    checkout_path: Path | None = None
 
 
 @dataclass
@@ -55,10 +67,28 @@ class HarnessSection:
 @dataclass
 class SpecPrismFlowConfig:
     agent: AgentConfig
-    plan: PlanConfig
+    plan: PlanConfig | None
     harness: HarnessSection
     prose_review: ProseReviewConfig = field(default_factory=ProseReviewConfig)
     target_language: str = DEFAULT_LANGUAGE
+    work_items: WorkItemsConfig | None = None
+
+    def require_plan(self) -> PlanConfig:
+        """Return the ``[plan]`` config, or raise ``ConfigError`` when the table is absent."""
+        if self.plan is None:
+            raise ConfigError(_PLAN_REQUIRED)
+        return self.plan
+
+    def require_work_items(self) -> WorkItemsConfig:
+        """Return the ``[work_items]`` config, or raise ``ConfigError`` when the table is absent."""
+        if self.work_items is None:
+            raise ConfigError(_WORK_ITEMS_REQUIRED)
+        return self.work_items
+
+
+_PLAN_REQUIRED = "[plan] section is required"
+_WORK_ITEMS_REQUIRED = "[work_items] section is required"
+_HOST_SETTING = "[work_items.host] name"
 
 
 def _expand_optional(raw: str | None) -> Path | None:
@@ -68,6 +98,58 @@ def _expand_optional(raw: str | None) -> Path | None:
 def _parse_agent(data: dict) -> AgentConfig:
     a = data.get("agent", {})
     return AgentConfig(backend=parse_backend(a.get("backend", DEFAULT_AGENT_BACKEND), "agent.backend"))
+
+
+def _required_str(table: dict, key: str) -> str:
+    value = table.get(key)
+    if value is None or value == "":
+        raise ConfigError(f"work_items.{key} is required")  # noqa: TRY003
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"work_items.{key} must be a non-empty string")  # noqa: TRY003
+    return value
+
+
+def _parse_host(table: dict, working_directory: Path | None) -> HostSelection:
+    raw = table.get("host", {})
+    if not isinstance(raw, dict):
+        raise ConfigError(f"[work_items.host] must be a table, got {type(raw).__name__}")  # noqa: TRY003
+    name: Any = raw.get("name")
+    if name is not None and (not isinstance(name, str) or not name.strip()):
+        raise ConfigError("work_items.host.name must be a non-empty string")  # noqa: TRY003
+    options = raw.get("options", {})
+    if not isinstance(options, dict):
+        raise ConfigError(f"[work_items.host] options must be a table, got {type(options).__name__}")  # noqa: TRY003
+    if options and name is None:
+        raise ConfigError("work_items.host.options requires work_items.host.name")  # noqa: TRY003
+    token_cmd = raw.get("token_cmd")
+    if token_cmd is not None and not isinstance(token_cmd, str):
+        raise ConfigError("work_items.host.token_cmd must be a string")  # noqa: TRY003
+    return HostSelection(
+        setting=_HOST_SETTING,
+        name=name,
+        options=dict(options),
+        token_cmd=token_cmd or None,
+        working_directory=working_directory,
+    )
+
+
+def _parse_work_items(data: dict) -> WorkItemsConfig:
+    """Parse ``[work_items]``. Raises ``ConfigError`` when the table or a required key is missing."""
+    w = data.get("work_items")
+    if w is None:
+        raise ConfigError(_WORK_ITEMS_REQUIRED)
+    if not isinstance(w, dict):
+        raise ConfigError(f"[work_items] must be a table, got {type(w).__name__}")  # noqa: TRY003
+    checkout_raw = w.get("checkout_path")
+    if checkout_raw is not None and not isinstance(checkout_raw, str):
+        raise ConfigError("work_items.checkout_path must be a string")  # noqa: TRY003
+    checkout_path = _expand_optional(checkout_raw)
+    return WorkItemsConfig(
+        label=_required_str(w, "label"),
+        repository=_required_str(w, "repository"),
+        host=_parse_host(w, checkout_path),
+        checkout_path=checkout_path,
+    )
 
 
 def _parse_plan(data: dict) -> PlanConfig:
@@ -118,6 +200,7 @@ def _config_from_data(data: dict) -> SpecPrismFlowConfig:
     return SpecPrismFlowConfig(
         agent=_parse_agent(data),
         plan=_parse_plan(data),
+        work_items=_parse_work_items(data) if "work_items" in data else None,
         harness=_parse_harness(data),
         prose_review=_parse_prose_review(data),
         target_language=_parse_target_language(data),

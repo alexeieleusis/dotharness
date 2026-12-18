@@ -622,6 +622,15 @@ When records exist but every one is hidden, `status` prints `no items needing at
 The digest is always attempted when anything ran, even if the run failed early. The failure is recorded in
 its Deviations section.
 
+## Related: `spec_prism_flow plan refine-work-item`
+
+`spec_prism_flow plan refine-work-item [NUMBER] [--config PATH] [--dry-run]` is a separate tool, not a `sisyphus`
+command. It rewrites work item bodies into requirements documents, so that `sisyphus` has a better ticket to pick up.
+It is unattended and can run from cron like `sisyphus`. It keeps its own lock (per repository and label, in
+`~/.local/share/dotharness/spec_prism_flow/locks`), so it does not conflict with a `sisyphus` clone lock. Exit codes
+are 0 (done, nothing to do, or lock held), 1 (config or usage error) and 2 (an item failed). Markers, dry run and
+limitations are in [spec_prism_flow](../spec_prism_flow.md#plan-refine-work-item).
+
 ## Scheduling
 
 Run it with an absolute config path and an explicit base. Output is empty when there is nothing to do, so a

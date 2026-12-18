@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from dotharness.code_host import CodeHost, RepositoryRef
+from dotharness.code_host.ticket import HostRepository
 from dotharness.sisyphus.config import SisyphusConfig, WorkItemSource, uses_host_items
 from dotharness.sisyphus.runrecord import fold_item, record_path
 from dotharness.sisyphus.ticketfile import (
@@ -240,19 +240,6 @@ async def _take_unstarted(
 # | pr_state in branch cleanup                             | ChangeRequests | degrade (branch kept with a note)         |
 # | ``status --check-prs`` state lookup                    | ChangeRequests | warn (``warning:`` line, item shown)      |
 # | default-branch lookup for intake                       | Repository     | degrade (any failure returns ``None``)    |
-
-
-class HostRepository:
-    """One lazily resolved :class:`RepositoryRef` for the clone; the consumer contracts below take no ref."""
-
-    def __init__(self, host: CodeHost) -> None:
-        self.host = host
-        self._ref: RepositoryRef | None = None
-
-    async def ref(self) -> RepositoryRef:
-        if self._ref is None:
-            self._ref = await self.host.repository.current()
-        return self._ref
 
 
 class LabelRemover(Protocol):

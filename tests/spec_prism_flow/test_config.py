@@ -21,9 +21,9 @@ def _write(tmp_path: Path, content: str) -> Path:
 def test_load_minimal(tmp_path):
     cfg = load_config(_write(tmp_path, MINIMAL_TOML))
 
-    assert cfg.plan.workspace_dir == Path("docs")
-    assert cfg.plan.phase_dir == Path("docs/phases")
-    assert cfg.plan.conventions_path is None
+    assert cfg.require_plan().workspace_dir == Path("docs")
+    assert cfg.require_plan().phase_dir == Path("docs/phases")
+    assert cfg.require_plan().conventions_path is None
     assert cfg.agent.backend == "claude"
 
 
@@ -78,7 +78,7 @@ conventions_path = "docs/CONVENTIONS.md"
 
     cfg = load_config(p)
 
-    assert cfg.plan.conventions_path == Path("docs/CONVENTIONS.md")
+    assert cfg.require_plan().conventions_path == Path("docs/CONVENTIONS.md")
 
 
 def test_agent_backend_defaults_to_claude_when_section_absent(tmp_path):
@@ -268,8 +268,8 @@ x = 1
 
     cfg = load_config(p)
 
-    assert cfg.plan.workspace_dir == Path("docs")
-    assert cfg.plan.phase_dir == Path("docs/phases")
+    assert cfg.require_plan().workspace_dir == Path("docs")
+    assert cfg.require_plan().phase_dir == Path("docs/phases")
     assert not hasattr(cfg, "build")
     assert not hasattr(cfg, "review")
     assert not hasattr(cfg, "vibe_heal")
@@ -308,3 +308,100 @@ def test_target_language_invalid_falls_back_with_one_warning(tmp_path, line, cap
 
     assert cfg.target_language == "en"
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+WORK_ITEMS_TOML = """
+[plan]
+workspace_dir = "~/ws"
+phase_dir = "~/ph"
+
+[work_items]
+label = "refine"
+repository = "owner/repo"
+"""
+
+
+def test_work_items_valid_section_with_defaults(tmp_path):
+    cfg = load_config(_write(tmp_path, WORK_ITEMS_TOML))
+    wi = cfg.work_items
+    assert wi is not None
+    assert (wi.label, wi.repository, wi.checkout_path) == ("refine", "owner/repo", None)
+    assert wi.host.name is None
+    assert dict(wi.host.options) == {}
+    assert wi.host.token_cmd is None
+    assert wi.host.disclaimer is True
+    assert cfg.require_work_items() is wi
+
+
+def test_work_items_without_plan_raises(tmp_path):
+    body = '[work_items]\nlabel = "refine"\nrepository = "owner/repo"\n'
+    with pytest.raises(ConfigError, match=r"plan\.workspace_dir is required"):
+        load_config(_write(tmp_path, body))
+
+
+def test_work_items_with_partial_plan_still_raises(tmp_path):
+    body = '[plan]\nphase_dir = "x"\n[work_items]\nlabel = "refine"\nrepository = "owner/repo"\n'
+    p = _write(tmp_path, body)
+    with pytest.raises(ConfigError, match=r"plan\.workspace_dir"):
+        load_config(p)
+
+
+def test_plan_only_config_has_no_work_items(tmp_path):
+    cfg = load_config(_write(tmp_path, MINIMAL_TOML))
+    assert cfg.work_items is None
+    with pytest.raises(ConfigError, match=r"\[work_items\]"):
+        cfg.require_work_items()
+
+
+@pytest.mark.parametrize("missing", ["label", "repository"])
+def test_work_items_missing_required_key_raises(tmp_path, missing):
+    body = "\n".join(line for line in WORK_ITEMS_TOML.splitlines() if not line.startswith(missing))
+    with pytest.raises(ConfigError, match=rf"work_items\.{missing} is required"):
+        load_config(_write(tmp_path, body))
+
+
+def test_work_items_non_string_label_raises(tmp_path):
+    body = '[plan]\nworkspace_dir = "w"\nphase_dir = "p"\n[work_items]\nlabel = 3\nrepository = "o/r"\n'
+    with pytest.raises(ConfigError, match=r"work_items\.label must be a non-empty string"):
+        load_config(_write(tmp_path, body))
+
+
+def test_work_items_checkout_path_expanded(tmp_path):
+    cfg = load_config(_write(tmp_path, WORK_ITEMS_TOML + 'checkout_path = "~/clone"\n'))
+    assert cfg.work_items is not None
+    assert cfg.work_items.checkout_path == Path("~/clone").expanduser()
+    assert cfg.work_items.host.working_directory == cfg.work_items.checkout_path
+
+
+def test_work_items_host_selection_parsed(tmp_path):
+    body = (
+        WORK_ITEMS_TOML
+        + '[work_items.host]\nname = "mod:attr"\ntoken_cmd = "echo secret"\n[work_items.host.options]\nk = "v"\n'
+    )
+    host = load_config(_write(tmp_path, body)).work_items.host  # ty: ignore[missing-union-attribute]
+    assert host.name == "mod:attr"
+    assert dict(host.options) == {"k": "v"}
+    assert host.token_cmd == "echo secret"  # noqa: S105
+    assert host.disclaimer is True
+
+
+@pytest.mark.parametrize(
+    ("host_body", "message"),
+    [
+        ('name = ""', r"host\.name must be a non-empty string"),
+        ("name = 3", r"host\.name must be a non-empty string"),
+        ('options = "x"', r"options must be a table"),
+        ("[work_items.host.options]\nk = 1", r"options requires work_items\.host\.name"),
+        ("token_cmd = 3", r"token_cmd must be a string"),
+    ],
+)
+def test_work_items_host_invalid_raises(tmp_path, host_body, message):
+    body = WORK_ITEMS_TOML + "[work_items.host]\n" + host_body + "\n"
+    with pytest.raises(ConfigError, match=message):
+        load_config(_write(tmp_path, body))
+
+
+def test_agent_backend_comment_no_longer_says_unused():
+    from dotharness.spec_prism_flow import config
+
+    assert "unused (D6)" not in Path(config.__file__).read_text(encoding="utf-8")

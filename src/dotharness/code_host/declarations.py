@@ -16,6 +16,8 @@ class Capability(StrEnum):
 
 
 REMOVE_LABEL = "WorkItems.remove_label"  # ``Interface.method`` key of ``WorkItems.remove_label``
+UPDATE_BODY = "WorkItems.update_body"  # ``Interface.method`` key of ``WorkItems.update_body``
+WORK_ITEM_POST_COMMENT = "WorkItems.post_comment"  # key of ``WorkItems.post_comment`` (not ``Discussion.post_comment``)
 
 
 @dataclass(frozen=True)
@@ -58,6 +60,8 @@ class HostLimits:
     max_review_body_chars: int
     # Unicode code points (Python `len(str)`). A host that counts UTF-16 units or bytes declares a limit safe under its own rule.
     max_change_request_body_chars: int
+    # Unicode code points. The most ``WorkItems.update_body`` accepts; the disclaimer is not counted. A longer body is rejected.
+    max_work_item_body_chars: int
     timeouts: OperationTimeouts
     list_bounds: ListBounds
     page_attempts: int = 3  # tries per page of a paged read, first try included

@@ -387,6 +387,46 @@ class TestWorkItemBehavior:
         await items.remove_label(repo, item.number, "x")  # the repository still has the label: a no-op
         assert fake.work_items[repo][0].labels == ()
 
+    async def test_update_body_and_work_item_post_comment_declared_unsupported(self) -> None:
+        keys = frozenset({"WorkItems.update_body", "WorkItems.post_comment"})
+        base = InMemoryCodeHost().code_host().declaration
+        fake = InMemoryCodeHost(declaration=replace(base, unsupported_operations=keys))
+        repo = RepositoryRef("o/a")
+        item = fake.add_work_item(repo, title="t", body="old")
+        items = fake.code_host().work_items
+        with pytest.raises(UnsupportedCapabilityError):
+            await items.update_body(repo, item.number, "new")
+        with pytest.raises(UnsupportedCapabilityError):
+            await items.post_comment(repo, item.number, "hi")
+        assert fake.work_items[repo][0].body == "old"
+
+    async def test_update_body_limit_and_missing_item(self) -> None:
+        fake = InMemoryCodeHost()
+        repo = RepositoryRef("o/a")
+        item = fake.add_work_item(repo, title="t", body="old")
+        items = fake.code_host().work_items
+        limit = fake.code_host().declaration.limits.max_work_item_body_chars
+        assert limit == 60000
+        with pytest.raises(CodeHostError, match="over the limit"):
+            await items.update_body(repo, item.number, "x" * (limit + 1))
+        assert fake.work_items[repo][0].body == "old"
+        with pytest.raises(CodeHostError, match="not found"):
+            await items.update_body(repo, 99, "x")
+        await items.update_body(repo, item.number, "é" * limit)  # code points, not bytes
+        assert fake.work_items[repo][0].body == "é" * limit
+
+    async def test_work_item_post_comment_decorates_and_records_a_write(self) -> None:
+        fake = InMemoryCodeHost()
+        repo = RepositoryRef("o/a")
+        item = fake.add_work_item(repo, title="t")
+        host = fake.code_host()
+        comment = await host.work_items.post_comment(repo, item.number, "hi")
+        assert comment.body == "hi" + DISCLAIMER_SEPARATOR + DISCLAIMER
+        assert list(await host.discussion.comments(repo, item.number)) == [comment]
+        with pytest.raises(CodeHostError, match="not found"):
+            await host.work_items.post_comment(repo, 99, "hi")
+        assert [c.operation for c in fake.writes] == ["WorkItems.post_comment"]
+
     async def test_get_and_state_of_missing_change_request(self) -> None:
         host = InMemoryCodeHost().code_host()
         repo = RepositoryRef("o/a")

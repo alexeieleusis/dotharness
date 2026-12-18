@@ -281,7 +281,7 @@ def test_working_directory_reaches_registration_factory(monkeypatch: pytest.Monk
 
 def test_version_3_registration_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     """A host built for version 3 lacks ``Repository.origin_matches`` and fails the version check (no fallback)."""
-    assert CODE_HOST_INTERFACE_VERSION == 4
+    assert CODE_HOST_INTERFACE_VERSION == 5
     fake_eps(monkeypatch, FakeEP("v3", V3_HOST))
     message = str(fail(sel("v3")))
     assert (
@@ -335,5 +335,5 @@ def test_registration_opt_out_defaults_to_false() -> None:
     assert reg().supports_disclaimer_opt_out is False
 
 
-def test_interface_version_stays_4() -> None:
-    assert CODE_HOST_INTERFACE_VERSION == 4
+def test_interface_version_is_5() -> None:
+    assert CODE_HOST_INTERFACE_VERSION == 5

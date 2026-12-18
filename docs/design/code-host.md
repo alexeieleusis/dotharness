@@ -1,6 +1,6 @@
 # Code host: capability interfaces and direct gh user inventory
 
-Status: Phase 4 (#196) is implemented. The package `src/dotharness/code_host/` holds the interfaces, the reference host (`reference.py`, `reference_gh.py`), the in-memory fake and the conformance suite. Vibe-heal (Phase 1, #193), sisyphus (Phase 2, #194) and pr-review (Phase 3, #195) call only the capability interfaces. The interface version is 4: Phase 4 added `Discussion.comments_script()` (version 3, see "Phase 4 outcome" below) and #242 added the required `Repository.origin_matches` (version 4). `gh` and `GITHUB_TOKEN`/`GH_TOKEN` occur in `src/` only inside the reference implementation (`code_host/reference.py`, `code_host/reference_gh.py`, `code_host/scripts/pr-comments.py`) and its test double. All `GitHub*` rename aliases and the `gh_token_cmd` key are removed. The Inventory and Decision log below describe the code as audited before each phase and are kept as the record.
+Status: Phase 4 (#196) is implemented. The package `src/dotharness/code_host/` holds the interfaces, the reference host (`reference.py`, `reference_gh.py`), the in-memory fake and the conformance suite. Vibe-heal (Phase 1, #193), sisyphus (Phase 2, #194) and pr-review (Phase 3, #195) call only the capability interfaces. The interface version is 5: Phase 4 added `Discussion.comments_script()` (version 3, see "Phase 4 outcome" below), #242 added the required `Repository.origin_matches` (version 4) and #362 added `WorkItems.update_body`, `WorkItems.post_comment` and `HostLimits.max_work_item_body_chars` (version 5). Ticket fetch and render (`make_ticket_fetcher`, `render_ticket`, `parse_host_number`, `HostRepository`, `HostTicketError`) live in `code_host/ticket.py` and use capabilities only; `sisyphus/hostticket.py` and `sisyphus/pick.py` re-export them. `gh` and `GITHUB_TOKEN`/`GH_TOKEN` occur in `src/` only inside the reference implementation (`code_host/reference.py`, `code_host/reference_gh.py`, `code_host/scripts/pr-comments.py`) and its test double. All `GitHub*` rename aliases and the `gh_token_cmd` key are removed. The Inventory and Decision log below describe the code as audited before each phase and are kept as the record.
 
 This page is the contract for Phases 1 to 4 (#193 to #196). Sections: Inventory, Phase split, Rename plan, Interfaces,
 Models, Error model, Declarations, Factory and selection, Conformance suite and in-memory fake, and the Decision log
@@ -969,6 +969,14 @@ class WorkItems(Protocol):
 
     async def remove_label(self, repo: RepositoryRef, number: int, label: str) -> None: ...
 
+    async def update_body(self, repo: RepositoryRef, number: int, body: str) -> None:
+        """Replace the work item description. Optional. A body over `max_work_item_body_chars` raises CodeHostError."""
+        ...
+
+    async def post_comment(self, repo: RepositoryRef, number: int, body: str) -> Comment:
+        """Comment on a work item. Optional. The host appends the disclaimer when enabled."""
+        ...
+
     async def closing_change_requests(self, repo: RepositoryRef, number: int) -> Sequence[ChangeRequest]:
         """Change requests the host records as closing the work item (reference lookup plus per-reference view)."""
         ...
@@ -987,6 +995,8 @@ class WorkItems(Protocol):
 | `get` | `issue view` | INV-PR-08 |
 | `list_open` | `issue list --state open --assignee --label --limit 100` | INV-SY-03 |
 | `remove_label` | `issue edit --remove-label`. A host may declare `WorkItems.remove_label` unsupported (Declarations, `unsupported_operations`). B-ERR-4 covers the key | INV-SY-02 |
+| `update_body` | `issue edit N --body` (added in interface version 5, #362). Optional like `remove_label`: a host may declare `WorkItems.update_body` unsupported, and the call then raises `UnsupportedCapabilityError`. A body over `max_work_item_body_chars` raises a plain `CodeHostError` before any call and is never truncated. No disclaimer is added. B-ERR-4 covers the key | none (added after the inventory) |
+| `post_comment` | `issue comment N --body` (added in interface version 5, #362). Its own operation with its own key `WorkItems.post_comment`, separate from `Discussion.post_comment` (change requests; `gh pr comment`, which is not changed here). The host appends the disclaimer when enabled, so a caller never does. The comment appears in `Discussion.comments` for the number. Optional: a host may declare it unsupported. B-ERR-4 covers the key | none (added after the inventory) |
 | `closing_change_requests` | reference lookup, R-INV-2 (a) and (b) | INV-SY-04 |
 | `open_change_request_bodies` | repo-wide body scan, R-INV-2 (c). Stays a separate operation | INV-SY-05 |
 | `linked_work_items` | closing-issue references of a change request | INV-PR-09 |
@@ -1673,6 +1683,7 @@ class HostLimits:
     max_inline_comments_per_review: int
     max_review_body_chars: int
     max_change_request_body_chars: int  # Unicode code points (Python `len(str)`)
+    max_work_item_body_chars: int  # Unicode code points; enforced by `WorkItems.update_body`
     timeouts: OperationTimeouts
     list_bounds: ListBounds
     page_attempts: int = 3  # tries for each page of a paged read
@@ -1689,6 +1700,9 @@ class HostLimits:
     reads it through `PullRequestClient` via the optional `max_body_chars` member (declared on the sub-Protocol
     `BodyLimitedPullRequestClient` and read with a `getattr` fallback to its default). Sisyphus is the only party that
     truncates a change request body.
+  - `max_work_item_body_chars` (added in interface version 5, #362): the consumer of `WorkItems.update_body`. The host
+    rejects a longer body with `CodeHostError` and never truncates it (same rule as the change request body). The disclaimer is
+    not counted: `update_body` adds none. The unit is Unicode code points.
   - `timeouts`: the host implementation, which applies them to its own calls. A consumer never passes a timeout.
   - `list_bounds`: the host implementation of every list-returning operation, which returns at most that many items. A bound of `None` means the host returns every item. A host never
     truncates silently: if it cannot return the whole result under the bound that applies, it raises `CodeHostError` instead.
@@ -1724,6 +1738,9 @@ means the default applies).
 | `max_inline_comments_per_review` | 50 | | `_MAX_INLINE_COMMENTS` in `vibe_heal/review/github.py` |
 | `max_review_body_chars` | 60 000 | | `_MAX_REVIEW_BODY_CHARS` in the same file (the host's real limit is about 65 536. Headroom kept) |
 | `max_change_request_body_chars` | 60 000 | | `DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS` in `code_host/limits.py` (`sisyphus/prbody.py` re-exports it as `MAX_BODY_CHARS`) |
+| `max_work_item_body_chars` | 60 000 | | `DEFAULT_MAX_WORK_ITEM_BODY_CHARS` in `code_host/limits.py` |
+| timeout, work item body update | 10.0 | `WorkItems.update_body` | #362. A timeout is `CodeHostTimeoutError(write=True)` |
+| timeout, work item comment | 10.0 | `WorkItems.post_comment` | #362. A timeout is `CodeHostTimeoutError(write=True)` |
 | `timeouts.default_seconds` | 30 | | `TIMEOUT_GH` in `pr_review/runners/common.py` |
 | timeout, CR state lookup (INV-SY-09) | 10.0 | `ChangeRequests.state` | `PR_STATE_TIMEOUT` in `sisyphus/cli.py` (removed in Phase 2) |
 | timeout, label removal (INV-SY-02) | 10.0 | `WorkItems.remove_label` | `GhTimeboundLabelRemover` in `sisyphus/cli.py` (removed in Phase 2). A timeout is `CodeHostTimeoutError(write=True)` |
@@ -2162,6 +2179,8 @@ model says consumers must not retry after `write=True` and defines no idempotenc
 | B-WI-3 | When the target lists `WorkItems.remove_label` as unsupported, the suite asserts it raises `UnsupportedCapabilityError` and returns. Otherwise `remove_label` removes the label, and removing an absent label is a no-op (DEC-42). |
 | B-WI-4 | `closing_change_requests` returns the change requests the seeder linked. `linked_work_items` is the reverse relation. With no link both are empty. |
 | B-WI-5 | `open_change_request_bodies` returns open change requests with their descriptions, separate from B-WI-4 (Interfaces: the two lookups are not merged). Each returned `ChangeRequest.body` is the whole body, as `ChangeRequests.get` returns it, not a shortened list-view form. |
+| B-WI-6 | When the target lists `WorkItems.update_body` as unsupported, the suite asserts it raises `UnsupportedCapabilityError` and returns. Otherwise `update_body` replaces the body (`get` returns it), a body of exactly `max_work_item_body_chars` is accepted, one code point more raises a plain `CodeHostError` and leaves the body unchanged (no truncation), and an unknown number raises `CodeHostError`. |
+| B-WI-7 | When the target lists `WorkItems.post_comment` as unsupported, the suite asserts it raises `UnsupportedCapabilityError` and returns. Otherwise a comment posted to a work item number appears in `Discussion.comments` for that number and not for another. This is the check of whether `gh pr comment` would serve issue numbers; the work-item operation does not rely on it. |
 
 Conformance groups built in Phase 2: B-SES-3, B-REP-3, B-CR-1, B-CR-2, B-CR-5 and B-WI-1 to B-WI-5, run against the reference
 host (with a stubbed `gh`) and the fake. A-1 adds B-SES-2, B-SES-4, B-REP-1, B-CR-3, B-CR-4, B-CR-6 to B-CR-8, B-DIS-1 to

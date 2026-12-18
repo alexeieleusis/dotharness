@@ -58,6 +58,33 @@ PROSE_REVIEW_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
 }
 
 
+# Profiles for an unattended agent that only answers on stdout (refine-work-item). Neither profile allows a shell
+# where the backend can express that. ``READ_ONLY_PROFILES`` is for a configured checkout (the argument is its
+# path); ``NO_TOOLS_PROFILES`` is for an ungrounded run in an empty scratch directory.
+# Claude profiles remove tools with ``--tools`` (``--allowedTools`` only pre-approves, so host settings could
+# otherwise let a default tool run); ``--disallowedTools`` is defence in depth.
+# Opencode has no tool restriction flag: without ``auto`` its unattended run cannot approve a shell command.
+# Pi cannot express "read tools only" through ``PiOptions``, so its read-only profile also disables every tool.
+READ_ONLY_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
+    BackendName.OPENCODE: lambda checkout: OpencodeOptions(standalone=True, opencode_dir=checkout),
+    BackendName.PI: lambda _checkout: PiOptions(no_session=True, no_tools=True),
+    BackendName.CLAUDE: lambda _checkout: ClaudeOptions(
+        tools="Read,Grep,Glob",
+        permission_mode="default",
+        disallowed_tools="Bash,Write,Edit,WebFetch",
+        disable_slash_commands=True,
+    ),
+}
+
+NO_TOOLS_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
+    BackendName.OPENCODE: lambda scratch: OpencodeOptions(standalone=True, opencode_dir=scratch),
+    BackendName.PI: lambda _scratch: PiOptions(no_session=True, no_tools=True, no_context_files=True),
+    BackendName.CLAUDE: lambda _scratch: ClaudeOptions(
+        tools="", permission_mode="default", disallowed_tools="Bash,Write,Edit,WebFetch", disable_slash_commands=True
+    ),
+}
+
+
 def _backend_options(backend: str, target_toplevel: Path) -> BackendOptions:
     return PROSE_REVIEW_PROFILES[BackendName(backend)](target_toplevel)
 
@@ -73,11 +100,16 @@ def _phase_label(cfg: ProseReviewConfig) -> str:
         return line if cfg.model is None else f"{line} [model {cfg.model}]"
 
 
-def _failure_reasons(timed_out: bool, not_found: bool, returncode: int) -> list[str]:
+def failure_reasons(
+    timed_out: bool,
+    not_found: bool,
+    returncode: int,
+    timeout_seconds: float = DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS,
+) -> list[str]:
     """Describe each way a finished backend run failed, in report order; empty when it succeeded."""
     reasons: list[str] = []
     if timed_out:
-        reasons.append(f"timed out after {DEFAULT_PROSE_REVIEW_TIMEOUT_SECONDS}s")
+        reasons.append(f"timed out after {timeout_seconds:g}s")
     if not_found:
         reasons.append("backend executable not found")
     if returncode != 0:
@@ -121,7 +153,7 @@ async def review_document(
             backend_options=options,
             target_language=target_language,
         )
-        for reason in _failure_reasons(result.timed_out, result.not_found, result.returncode):
+        for reason in failure_reasons(result.timed_out, result.not_found, result.returncode):
             logger.warning("prose review of %s failed (%s): %s", target_path, label, reason)
     except Exception as exc:
         logger.warning("prose review of %s failed (%s): %s", target_path, label, exc)

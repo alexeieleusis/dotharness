@@ -38,7 +38,11 @@ from dotharness.code_host.errors import (
 )
 from dotharness.code_host.factory import HostRegistration, TokenCmd
 from dotharness.code_host.interfaces import CodeHost
-from dotharness.code_host.limits import DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS, DISCLAIMER
+from dotharness.code_host.limits import (
+    DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS,
+    DEFAULT_MAX_WORK_ITEM_BODY_CHARS,
+    DISCLAIMER,
+)
 from dotharness.code_host.models import (
     ChangeRequest,
     ChangeRequestState,
@@ -185,13 +189,18 @@ async def _run_gh(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
     write: bool = False,
+    stdin: str | None = None,
 ) -> _Outcome:
     """Run a command under a caller-chosen deadline. The deadline kills the child process group on expiry.
 
     ``cwd`` defaults to the process directory. ``env`` replaces the child environment (``None`` inherits it).
+    ``stdin`` is written to the child's standard input, so long text stays off the argument list.
     """
     async with _deadline(cmd, seconds, write=write):
-        result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf)
+        if stdin is None:
+            result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf)
+        else:
+            result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf, stdin=stdin)
     if result.not_found:
         raise FileNotFoundError(result.stderr)
     return _Outcome(result.returncode == 0, result.stdout, result.stderr, result.returncode)
@@ -383,7 +392,13 @@ class _Gh:
         return {**os.environ, "GH_TOKEN": (await self.credential()).token}
 
     async def run(
-        self, args: Sequence[str], operation: str, *, write: bool = False, seconds: float | None = None
+        self,
+        args: Sequence[str],
+        operation: str,
+        *,
+        write: bool = False,
+        seconds: float | None = None,
+        stdin: str | None = None,
     ) -> _Outcome:
         """Run ``gh <args>`` under the declared timeout of ``operation`` (``Interface.method``)."""
         return await _run_gh(
@@ -392,6 +407,7 @@ class _Gh:
             cwd=self.cwd,
             env=await self._env(),
             write=write,
+            stdin=stdin,
         )
 
     def failure(self, args: Sequence[str], outcome: _Outcome) -> CodeHostError:
@@ -406,9 +422,11 @@ class _Gh:
             return AuthenticationError(msg)
         return CodeHostError(msg)
 
-    async def ok(self, args: Sequence[str], operation: str, *, write: bool = False) -> _Outcome:
+    async def ok(
+        self, args: Sequence[str], operation: str, *, write: bool = False, stdin: str | None = None
+    ) -> _Outcome:
         """Run and raise on a non-zero exit."""
-        outcome = await self.run(args, operation, write=write)
+        outcome = await self.run(args, operation, write=write, stdin=stdin)
         if not outcome.success:
             raise self.failure(args, outcome)
         return outcome
@@ -1215,8 +1233,9 @@ class _Checks:
 
 
 class _WorkItems:
-    def __init__(self, gh: _Gh) -> None:
+    def __init__(self, gh: _Gh, *, disclaimer: bool = True) -> None:
         self._gh = gh
+        self._disclaimer = disclaimer
 
     async def get(self, repo: RepositoryRef, number: int) -> WorkItem | None:
         """The work item, ``None`` for a confirmed absence (the number is no issue). Any other failure raises."""
@@ -1261,6 +1280,44 @@ class _WorkItems:
             ("issue", "edit", str(number), "--repo", repo.value, "--remove-label", label),
             "WorkItems.remove_label",
             write=True,
+        )
+
+    async def update_body(self, repo: RepositoryRef, number: int, body: str) -> None:
+        """Replace the description (``gh issue edit N --repo R --body B``). The body is sent as given: no disclaimer.
+
+        A body over ``max_work_item_body_chars`` raises ``CodeHostError`` before any call. It is never truncated.
+        """
+        limit = DECLARATION.limits.max_work_item_body_chars
+        if len(body) > limit:
+            msg = f"work item body is {len(body)} characters, over the limit of {limit}"
+            raise CodeHostError(msg)
+        await self._gh.ok(
+            ("issue", "edit", str(number), "--repo", repo.value, "--body-file", "-"),
+            "WorkItems.update_body",
+            write=True,
+            stdin=body,
+        )
+
+    async def post_comment(self, repo: RepositoryRef, number: int, body: str) -> Comment:
+        """Post a comment on a work item (``gh issue comment N --repo R --body B``). The id comes from the URL.
+
+        The disclaimer is appended here when enabled. ``Discussion.post_comment`` is a separate operation.
+        """
+        body = _decorate(body, disclaimer=self._disclaimer)
+        outcome = await self._gh.ok(
+            ("issue", "comment", str(number), "--repo", repo.value, "--body-file", "-"),
+            "WorkItems.post_comment",
+            write=True,
+            stdin=body,
+        )
+        url = outcome.stdout.strip().splitlines()[-1] if outcome.stdout.strip() else None
+        match = _ISSUE_COMMENT_ID.search(url or "")
+        return Comment(
+            id=match.group(1) if match else "",
+            author=None,
+            body=body,
+            created_at=_parse_time(None),
+            url=url,
         )
 
     async def closing_change_requests(self, repo: RepositoryRef, number: int) -> Sequence[ChangeRequest]:
@@ -1332,6 +1389,7 @@ DECLARATION = HostDeclaration(
         max_inline_comments_per_review=_MAX_INLINE_COMMENTS,
         max_review_body_chars=_MAX_REVIEW_BODY_CHARS,
         max_change_request_body_chars=DEFAULT_MAX_CHANGE_REQUEST_BODY_CHARS,
+        max_work_item_body_chars=DEFAULT_MAX_WORK_ITEM_BODY_CHARS,
         timeouts=OperationTimeouts(
             default_seconds=30,
             per_operation={
@@ -1339,6 +1397,8 @@ DECLARATION = HostDeclaration(
                 "Session.available": 10,
                 _FIND_BY_BRANCH_OP: 30,
                 "WorkItems.remove_label": 10.0,
+                "WorkItems.update_body": 10.0,
+                "WorkItems.post_comment": 10.0,
                 "Discussion.post_review": _POST_TIMEOUT_SECONDS,
                 "ChangeRequests.create_draft": _SLOW_REPO_TIMEOUT_SECONDS,
                 _LIST_OPEN_OP: _SLOW_REPO_TIMEOUT_SECONDS,
@@ -1398,7 +1458,7 @@ def _create(
         change_requests=_ChangeRequests(gh),
         discussion=_Discussion(gh, disclaimer=disclaimer),
         checks=_Checks(gh),
-        work_items=_WorkItems(gh),
+        work_items=_WorkItems(gh, disclaimer=disclaimer),
         declaration=DECLARATION,
     )
 
