@@ -94,8 +94,8 @@ def _setup(tmp_path, monkeypatch, confirmations=None):
     cfg = _make_cfg(tmp_path)
     brief = tmp_path / "brief.md"
     brief.write_text("brief")
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / "requirements.md").write_text("root requirements")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / "requirements.md").write_text("root requirements")
     monkeypatch.setattr(decompose.handoff, "wait_for_confirmation", lambda prompt: None)
     return cfg
 
@@ -132,7 +132,7 @@ def test_resume_skips_recorded_generator_calls(tmp_path, monkeypatch):
     assert second_calls == ["A-2"]
     assert graph_path.exists()
     assert [c.chunk.path for c in load_tree(tree_path).children or []] == ["A-1", "A-2"]
-    assert not (cfg.plan.workspace_dir / JOURNAL_FILENAME).exists()
+    assert not (cfg.require_plan().workspace_dir / JOURNAL_FILENAME).exists()
 
 
 def test_without_resume_discards_journal_and_regenerates(tmp_path, monkeypatch):
@@ -183,7 +183,7 @@ def test_resume_does_not_duplicate_log_entries(tmp_path, monkeypatch):
 
     entries = [
         json.loads(line)
-        for line in (cfg.plan.workspace_dir / decompose.DECOMPOSE_LOG_FILENAME).read_text().splitlines()
+        for line in (cfg.require_plan().workspace_dir / decompose.DECOMPOSE_LOG_FILENAME).read_text().splitlines()
     ]
     assert [(e["chunk_path"], e["event"]) for e in entries] == [("A-1", "retry")]
 
@@ -199,7 +199,7 @@ def test_resume_after_tree_written_keeps_hand_edited_tree(tmp_path, monkeypatch)
     with contextlib.suppress(KeyboardInterrupt):
         decompose.run_decompose(cfg)
 
-    tree_path = cfg.plan.workspace_dir / decompose.TREE_FILENAME
+    tree_path = cfg.require_plan().workspace_dir / decompose.TREE_FILENAME
     data = json.loads(tree_path.read_text())
     data["children"].reverse()
     tree_path.write_text(json.dumps(data))
@@ -224,7 +224,7 @@ def test_resume_rebuilds_tree_when_requirements_edited_after_tree_written(tmp_pa
     with contextlib.suppress(KeyboardInterrupt):
         decompose.run_decompose(cfg)
 
-    requirements_path = cfg.plan.workspace_dir / decompose.REQUIREMENTS_FILENAME
+    requirements_path = cfg.require_plan().workspace_dir / decompose.REQUIREMENTS_FILENAME
     requirements_path.write_text(requirements_path.read_text() + "\nA new requirement.\n")
 
     calls: list[str] = []
@@ -246,12 +246,12 @@ def test_resume_rebuilds_tree_when_depth_cap_changed(tmp_path, monkeypatch):
     with contextlib.suppress(KeyboardInterrupt):
         decompose.run_decompose(cfg, depth_cap=4)
 
-    journal = DecomposeJournal(cfg.plan.workspace_dir / JOURNAL_FILENAME)
+    journal = DecomposeJournal(cfg.require_plan().workspace_dir / JOURNAL_FILENAME)
     root = Chunk(
         path="A",
         name="root",
         file_scope_estimate=[],
-        requirements_slice=(cfg.plan.workspace_dir / decompose.REQUIREMENTS_FILENAME).read_text(),
+        requirements_slice=(cfg.require_plan().workspace_dir / decompose.REQUIREMENTS_FILENAME).read_text(),
         depth=0,
     )
     assert journal.tree_matches(root, 4)

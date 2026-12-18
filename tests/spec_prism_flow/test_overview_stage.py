@@ -59,7 +59,7 @@ def test_build_overview_prompt_handles_no_optional_inputs(tmp_path):
 
 def test_run_draft_overview_raises_when_manifest_missing(tmp_path):
     cfg = _make_cfg(tmp_path)
-    cfg.plan.workspace_dir.mkdir(parents=True)
+    cfg.require_plan().workspace_dir.mkdir(parents=True)
 
     with pytest.raises(OverviewError, match="Manifest not found"):
         run_draft_overview(cfg)
@@ -69,7 +69,7 @@ def test_run_draft_overview_writes_output_and_reports_open_questions(tmp_path, m
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
 
     def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         assert stage_name == "draft_overview"
@@ -81,15 +81,15 @@ def test_run_draft_overview_writes_output_and_reports_open_questions(tmp_path, m
 
     overview_path, open_questions_path = run_draft_overview(cfg)
 
-    assert overview_path == cfg.plan.workspace_dir / OVERVIEW_FILENAME
-    assert open_questions_path == cfg.plan.workspace_dir / OPEN_QUESTIONS_FILENAME
+    assert overview_path == cfg.require_plan().workspace_dir / OVERVIEW_FILENAME
+    assert open_questions_path == cfg.require_plan().workspace_dir / OPEN_QUESTIONS_FILENAME
 
 
 def test_run_draft_overview_open_questions_absent_is_not_an_error(tmp_path, monkeypatch):
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
 
     def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).write_text("overview")
@@ -106,8 +106,8 @@ def test_run_draft_overview_raises_when_output_is_stale(tmp_path, monkeypatch):
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("stale overview")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("stale overview")
 
     def _fake_run_handoff(prompt_text, workspace_dir, stage_name, output_filename=None, target_language="en"):
         (workspace_dir / OVERVIEW_FILENAME).unlink()
@@ -117,14 +117,14 @@ def test_run_draft_overview_raises_when_output_is_stale(tmp_path, monkeypatch):
     with pytest.raises(OverviewError, match=OVERVIEW_FILENAME):
         run_draft_overview(cfg)
 
-    assert not (cfg.plan.workspace_dir / OVERVIEW_FILENAME).exists()
+    assert not (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).exists()
 
 
 def test_run_draft_overview_translates_real_handoff_error_cleanly(tmp_path, monkeypatch):
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
 
     def _raise_handoff_error(*a, **k):
         raise handoff.HandoffError("Expected output file not found: /nowhere")  # noqa: TRY003

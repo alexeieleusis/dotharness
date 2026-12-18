@@ -51,14 +51,14 @@ def _write_phase(phase_dir, phase: PhaseFile) -> None:
 
 
 def _write_corpus(cfg, phases, graph: Graph, requirements_text=REQUIREMENTS_TEXT, open_questions_text=None) -> None:
-    cfg.plan.workspace_dir.mkdir(parents=True, exist_ok=True)
-    cfg.plan.phase_dir.mkdir(parents=True, exist_ok=True)
+    cfg.require_plan().workspace_dir.mkdir(parents=True, exist_ok=True)
+    cfg.require_plan().phase_dir.mkdir(parents=True, exist_ok=True)
     for phase in phases:
-        _write_phase(cfg.plan.phase_dir, phase)
-    write_graph(graph, cfg.plan.phase_dir / GRAPH_FILENAME)
-    (cfg.plan.workspace_dir / REQUIREMENTS_FILENAME).write_text(requirements_text)
+        _write_phase(cfg.require_plan().phase_dir, phase)
+    write_graph(graph, cfg.require_plan().phase_dir / GRAPH_FILENAME)
+    (cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME).write_text(requirements_text)
     if open_questions_text is not None:
-        (cfg.plan.workspace_dir / OPEN_QUESTIONS_FILENAME).write_text(open_questions_text)
+        (cfg.require_plan().workspace_dir / OPEN_QUESTIONS_FILENAME).write_text(open_questions_text)
 
 
 def _well_formed_phases() -> list[PhaseFile]:
@@ -192,9 +192,9 @@ def test_all_four_broken_conditions_reported_in_a_single_run(tmp_path):
 def test_review_never_modifies_inspected_files(tmp_path):
     cfg = _make_cfg(tmp_path)
     _write_corpus(cfg, _well_formed_phases(), _well_formed_graph())
-    phase_path = cfg.plan.phase_dir / "01-a-leaf.md"
-    graph_path = cfg.plan.phase_dir / GRAPH_FILENAME
-    requirements_path = cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    phase_path = cfg.require_plan().phase_dir / "01-a-leaf.md"
+    graph_path = cfg.require_plan().phase_dir / GRAPH_FILENAME
+    requirements_path = cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     before = {
         phase_path: phase_path.read_bytes(),
         graph_path: graph_path.read_bytes(),
@@ -213,7 +213,7 @@ def test_review_writes_report_to_console_and_log_file(tmp_path):
 
     report = run_review(cfg)
 
-    log_path = cfg.plan.workspace_dir / REVIEW_LOG_FILENAME
+    log_path = cfg.require_plan().workspace_dir / REVIEW_LOG_FILENAME
     assert log_path.exists()
     log_text = log_path.read_text()
     for check in report.checks:
@@ -225,8 +225,8 @@ def test_review_writes_report_to_console_and_log_file(tmp_path):
 
 def test_missing_phase_files_raises_review_error(tmp_path):
     cfg = _make_cfg(tmp_path)
-    cfg.plan.phase_dir.mkdir(parents=True)
-    cfg.plan.workspace_dir.mkdir(parents=True)
+    cfg.require_plan().phase_dir.mkdir(parents=True)
+    cfg.require_plan().workspace_dir.mkdir(parents=True)
 
     with pytest.raises(ReviewError, match="plan draft-phases"):
         run_review(cfg)
@@ -234,7 +234,7 @@ def test_missing_phase_files_raises_review_error(tmp_path):
 
 def test_missing_graph_raises_review_error(tmp_path):
     cfg = _make_cfg(tmp_path)
-    _write_phase(cfg.plan.phase_dir, _well_formed_phases()[0])
+    _write_phase(cfg.require_plan().phase_dir, _well_formed_phases()[0])
 
     with pytest.raises(ReviewError, match="plan decompose"):
         run_review(cfg)
@@ -244,8 +244,8 @@ def test_missing_requirements_raises_review_error(tmp_path):
     cfg = _make_cfg(tmp_path)
     phases = _well_formed_phases()
     for phase in phases:
-        _write_phase(cfg.plan.phase_dir, phase)
-    write_graph(_well_formed_graph(), cfg.plan.phase_dir / GRAPH_FILENAME)
+        _write_phase(cfg.require_plan().phase_dir, phase)
+    write_graph(_well_formed_graph(), cfg.require_plan().phase_dir / GRAPH_FILENAME)
 
     with pytest.raises(ReviewError, match="plan draft-requirements"):
         run_review(cfg)

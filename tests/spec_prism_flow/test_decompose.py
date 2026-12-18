@@ -268,16 +268,16 @@ def test_resolve_chunk_processes_split_children_left_to_right_to_completion(tmp_
 
 
 def _init_workspace_with_requirements(cfg, requirements_text="full requirements text") -> None:
-    brief = cfg.plan.workspace_dir.parent / "brief.md"
+    brief = cfg.require_plan().workspace_dir.parent / "brief.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text("brief content")
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / "requirements.md").write_text(requirements_text)
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / "requirements.md").write_text(requirements_text)
 
 
 def test_run_decompose_raises_when_manifest_missing(tmp_path):
     cfg = _make_cfg(tmp_path)
-    cfg.plan.workspace_dir.mkdir(parents=True)
+    cfg.require_plan().workspace_dir.mkdir(parents=True)
 
     with pytest.raises(DecomposeError, match="Manifest not found"):
         decompose.run_decompose(cfg)
@@ -287,7 +287,7 @@ def test_run_decompose_raises_when_requirements_missing(tmp_path):
     cfg = _make_cfg(tmp_path)
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
 
     with pytest.raises(DecomposeError, match="Requirements doc not found"):
         decompose.run_decompose(cfg)
@@ -364,7 +364,7 @@ def test_run_decompose_reads_tree_from_disk_after_checkpoint_honoring_hand_edits
     monkeypatch.setattr(decompose.generator, "run_generator", _fake)
 
     def _fake_confirm(*a, **k):
-        tree_path = cfg.plan.workspace_dir / decompose.TREE_FILENAME
+        tree_path = cfg.require_plan().workspace_dir / decompose.TREE_FILENAME
         data = json.loads(tree_path.read_text())
         data["children"] = list(reversed(data["children"]))
         tree_path.write_text(json.dumps(data))
@@ -472,8 +472,8 @@ def test_graph_json_is_byte_identical_to_legacy_output(tmp_path, monkeypatch):
     cfg = _make_cfg(tmp_path)
     brief = tmp_path / "brief.md"
     brief.write_text("brief")
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / "requirements.md").write_text("root requirements")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / "requirements.md").write_text("root requirements")
     monkeypatch.setattr(decompose.handoff, "wait_for_confirmation", lambda prompt: None)
 
     def _fake(chunk, cfg_arg, *, forced_split=False):

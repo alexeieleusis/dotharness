@@ -62,7 +62,7 @@ def test_build_requirements_prompt_omits_optional_sections_when_absent():
 
 async def test_run_draft_requirements_raises_when_manifest_missing(tmp_path):
     cfg = _make_cfg(tmp_path)
-    cfg.plan.workspace_dir.mkdir(parents=True)
+    cfg.require_plan().workspace_dir.mkdir(parents=True)
 
     with pytest.raises(RequirementsError, match="Manifest not found"):
         await run_draft_requirements(cfg)
@@ -72,7 +72,7 @@ async def test_run_draft_requirements_raises_when_overview_missing(tmp_path):
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
 
     with pytest.raises(RequirementsError, match="Overview not found"):
         await run_draft_requirements(cfg)
@@ -82,8 +82,8 @@ async def test_run_draft_requirements_raises_when_template_missing(tmp_path):
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("overview")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("overview")
 
     with pytest.raises(RequirementsError, match="template not found"):
         await run_draft_requirements(cfg)
@@ -94,8 +94,8 @@ async def test_run_draft_requirements_raises_when_conventions_path_invalid(tmp_p
     brief.write_text("brief content")
     conventions = tmp_path / "CONVENTIONS.md"
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, conventions, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("overview")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, conventions, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("overview")
     _write_template(cfg)
 
     with pytest.raises(RequirementsError, match="Conventions file not found"):
@@ -108,9 +108,9 @@ async def test_run_draft_requirements_writes_output_using_full_prompt(tmp_path, 
     conventions = tmp_path / "CONVENTIONS.md"
     conventions.write_text("convention rules")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, conventions, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("overview body")
-    (cfg.plan.workspace_dir / OPEN_QUESTIONS_FILENAME).write_text("unresolved question")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, conventions, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("overview body")
+    (cfg.require_plan().workspace_dir / OPEN_QUESTIONS_FILENAME).write_text("unresolved question")
     _write_template(cfg)
 
     captured = {}
@@ -125,7 +125,7 @@ async def test_run_draft_requirements_writes_output_using_full_prompt(tmp_path, 
 
     requirements_path = await run_draft_requirements(cfg)
 
-    assert requirements_path == cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    assert requirements_path == cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     assert TEMPLATE_TEXT in captured["prompt_text"]
     assert "overview body" in captured["prompt_text"]
     assert "unresolved question" in captured["prompt_text"]
@@ -136,8 +136,8 @@ async def test_run_draft_requirements_translates_real_handoff_error_cleanly(tmp_
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("overview")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("overview")
     _write_template(cfg)
 
     def _raise_handoff_error(*a, **k):
@@ -156,8 +156,8 @@ async def test_run_draft_requirements_warns_when_prose_review_blanks_the_documen
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("overview body")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("overview body")
     _write_template(cfg)
     cfg.prose_review.enabled = True
 
@@ -175,7 +175,7 @@ async def test_run_draft_requirements_warns_when_prose_review_blanks_the_documen
         requirements_path = await run_draft_requirements(cfg)
 
     # The stage is not blocked: it still returns the path even though the doc is now corrupted.
-    assert requirements_path == cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    assert requirements_path == cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     assert "left the requirements document empty or missing" in caplog.text
 
 
@@ -183,8 +183,8 @@ async def test_run_draft_requirements_logs_no_warning_when_review_preserves_docu
     brief = tmp_path / "brief.md"
     brief.write_text("brief content")
     cfg = _make_cfg(tmp_path)
-    init_workspace(cfg.plan.workspace_dir, brief, None, None, [])
-    (cfg.plan.workspace_dir / OVERVIEW_FILENAME).write_text("overview body")
+    init_workspace(cfg.require_plan().workspace_dir, brief, None, None, [])
+    (cfg.require_plan().workspace_dir / OVERVIEW_FILENAME).write_text("overview body")
     _write_template(cfg)
     cfg.prose_review.enabled = True
 

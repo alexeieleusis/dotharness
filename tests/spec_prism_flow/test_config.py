@@ -21,9 +21,9 @@ def _write(tmp_path: Path, content: str) -> Path:
 def test_load_minimal(tmp_path):
     cfg = load_config(_write(tmp_path, MINIMAL_TOML))
 
-    assert cfg.plan.workspace_dir == Path("docs")
-    assert cfg.plan.phase_dir == Path("docs/phases")
-    assert cfg.plan.conventions_path is None
+    assert cfg.require_plan().workspace_dir == Path("docs")
+    assert cfg.require_plan().phase_dir == Path("docs/phases")
+    assert cfg.require_plan().conventions_path is None
     assert cfg.agent.backend == "claude"
 
 
@@ -78,7 +78,7 @@ conventions_path = "docs/CONVENTIONS.md"
 
     cfg = load_config(p)
 
-    assert cfg.plan.conventions_path == Path("docs/CONVENTIONS.md")
+    assert cfg.require_plan().conventions_path == Path("docs/CONVENTIONS.md")
 
 
 def test_agent_backend_defaults_to_claude_when_section_absent(tmp_path):
@@ -268,8 +268,8 @@ x = 1
 
     cfg = load_config(p)
 
-    assert cfg.plan.workspace_dir == Path("docs")
-    assert cfg.plan.phase_dir == Path("docs/phases")
+    assert cfg.require_plan().workspace_dir == Path("docs")
+    assert cfg.require_plan().phase_dir == Path("docs/phases")
     assert not hasattr(cfg, "build")
     assert not hasattr(cfg, "review")
     assert not hasattr(cfg, "vibe_heal")
