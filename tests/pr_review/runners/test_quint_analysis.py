@@ -1067,3 +1067,40 @@ def test_substitute_import_needs_a_module_in_the_contract(tmp_path):
     callee, contract, _, text = _mutation_dir(tmp_path)
     contract.write_text("// no module here\n")
     assert qa.substitute_import(text, callee, contract) is None
+
+
+def test_raising_last_module_does_not_mask_earlier_result(tmp_path):
+    def script(name, n):
+        if name == "b.qnt":
+            msg = "boom"
+            raise RuntimeError(msg)
+        return _module_result(invariants=[name])
+
+    res = qa.analyse_modules(
+        [tmp_path / "a.qnt", tmp_path / "b.qnt"],
+        None,
+        QuintConfig(),
+        analyse_fn=_fake_analyse(script, []),
+        discover=_discover,
+    )
+    assert res.typecheck.passed and [i.name for i in res.invariants] == ["a.qnt"]
+    assert res.modules[1].error == "analysis raised"
+
+
+def test_each_module_gets_a_share_of_the_deadline(tmp_path):
+    limits = []
+
+    def analyse_fn(spec, cfg, **kwargs):
+        limits.append(cfg.step_timeout_minutes)
+        return _module_result()
+
+    cfg = QuintConfig(step_timeout_minutes=10)
+    qa.analyse_modules(
+        [tmp_path / "a.qnt", tmp_path / "b.qnt"],
+        None,
+        cfg,
+        analyse_fn=analyse_fn,
+        discover=_discover,
+        clock=lambda: 0.0,
+    )
+    assert limits == [5, 5]

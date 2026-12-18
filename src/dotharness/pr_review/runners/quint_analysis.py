@@ -578,27 +578,33 @@ def analyse_modules(
     A module that is defective, raises, or has checks that do not finish never stops the next module (R-1.2). An
     init-violation gets exactly one repair round through ``repair_init`` and a second full run (R-1.10); its time
     counts against the shared deadline. The returned result keeps the existing fields' meaning (R-1.4): they come
-    from the integration model when there is one, else from the last module, except ``timed_out``, which is true when
+    from the integration model when there is one, else from the last module, skipping modules that raised or whose
+    typecheck did not finish (the last module if none ran), except ``timed_out``, which is true when
     any module hit the deadline or a check cap. All modules are in ``modules``.
     """
     deadline = _Deadline(cfg.step_timeout_minutes * 60, clock)
     records: list[ModuleRecord] = []
     jobs = [(s, False) for s in specs] + ([(integration, True)] if integration is not None else [])
-    for spec, is_integration in jobs:
+    for index, (spec, is_integration) in enumerate(jobs):
+        # A module gets an equal share of what is left, so one slow module cannot starve the rest (R-1.2).
+        share = max(deadline.remaining(), 0) / (len(jobs) - index)
         records.append(
             _analyse_module(
-                spec, is_integration, cfg, deadline, analyse_fn, discover, repair_init, clock, analyse_kwargs
+                spec, is_integration, cfg, deadline, analyse_fn, discover, repair_init, clock, analyse_kwargs, share
             )
         )
     if not records:
         return AnalysisResult(typecheck=TypecheckResult(True))
-    combined = replace(records[-1].result, modules=records)
+    # Top-level fields come from the last module that actually ran, so a starved or raising module does not mask
+    # the others as a typecheck failure; if none ran, from the last module.
+    ran = [r for r in records if r.error is None and not r.result.typecheck.timed_out]
+    combined = replace((ran or records)[-1].result, modules=records)
     combined.timed_out = any(r.result.timed_out for r in records)
     return combined
 
 
-def _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs) -> AnalysisResult:
-    remaining = deadline.remaining()
+def _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs, share=float("inf")) -> AnalysisResult:
+    remaining = min(deadline.remaining(), share)
     if remaining <= 0:  # the deadline wins: did not finish, not error
         return AnalysisResult(typecheck=TypecheckResult(False, timed_out=True), timed_out=True)
     invariants, observations = discover(spec)
@@ -608,9 +614,11 @@ def _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs) -> Analys
     )
 
 
-def _analyse_module(spec, is_integration, cfg, deadline, analyse_fn, discover, repair_init, clock, kwargs):
+def _analyse_module(
+    spec, is_integration, cfg, deadline, analyse_fn, discover, repair_init, clock, kwargs, share=float("inf")
+):
     try:
-        first = _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs)
+        first = _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs, share)
     except Exception:
         logger.exception("quint: analysis of a module raised; continuing with the next")
         failed = AnalysisResult(typecheck=TypecheckResult(False))
@@ -621,7 +629,7 @@ def _analyse_module(spec, is_integration, cfg, deadline, analyse_fn, discover, r
         return ModuleRecord(spec, is_integration, first, limit=True)
     try:
         repair_init(spec, first)
-        second = _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs)
+        second = _run_one(spec, cfg, deadline, analyse_fn, discover, clock, kwargs, share)
     except Exception:
         logger.exception("quint: init-violation repair failed; keeping the first analysis")
         return ModuleRecord(spec, is_integration, first, repair_rounds=1, limit=True, error="repair failed")
