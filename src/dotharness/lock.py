@@ -24,6 +24,15 @@ def working_dir_lock_key(prefix: str, working_dir: Path) -> str:
     return hashlib.sha256(str(working_dir.resolve()).encode()).hexdigest()[:12]
 
 
+def _lock_file_path(lock_dir: Path, lock_key: str) -> Path:
+    """Path of the lock file for ``lock_key`` inside ``lock_dir``; raises ValueError
+    if the key would place the file outside ``lock_dir``."""
+    lock_file = lock_dir / f"{lock_key}.lock"
+    if not str(lock_file.resolve()).startswith(str(lock_dir.resolve())):
+        raise ValueError(f"Invalid lock_key: {lock_key!r}")  # noqa: TRY003
+    return lock_file
+
+
 @contextmanager
 def acquire_lock(lock_key: str, *, blocking: bool = False):
     """Lock shared by every runner (address-comments, review-prs, review-requested,
@@ -43,9 +52,7 @@ def acquire_lock(lock_key: str, *, blocking: bool = False):
     the entire run instead of just the one operation."""
     lock_dir = XDG_RUNTIME / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
-    lock_file = lock_dir / f"{lock_key}.lock"
-    if not str(lock_file.resolve()).startswith(str(lock_dir.resolve())):
-        raise ValueError(f"Invalid lock_key: {lock_key!r}")  # noqa: TRY003
+    lock_file = _lock_file_path(lock_dir, lock_key)
     try:
         with file_lock(lock_file, blocking=blocking):
             yield

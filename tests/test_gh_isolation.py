@@ -14,7 +14,10 @@ SRC = Path(dotharness.__file__).parent
 EXEMPT_PATHS = frozenset({"code_host/reference.py", "code_host/reference_gh.py", "code_host/scripts/pr-comments.py"})
 # The fake host may name the credential variables it stands in for, but nothing else: every other pattern still
 # applies to it.
-CREDENTIAL_ONLY_EXEMPT = {"code_host/testing.py": "a credential variable"}
+CREDENTIAL_ONLY_EXEMPT = {
+    "code_host/testing.py": "a credential variable",
+    "code_host/testing_conformance.py": "a credential variable",
+}
 FORBIDDEN = {
     "the old module": re.compile(r"dotharness\.gh\b|from dotharness import gh\b"),
     "gh_argv": re.compile(r"\bgh_argv\b"),
