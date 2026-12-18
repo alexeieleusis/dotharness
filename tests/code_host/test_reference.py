@@ -1286,7 +1286,8 @@ class TestRemoveLabel:
     async def test_update_body_argv_and_limit(self, mocker) -> None:
         mock_run = _recorder(mocker, (0, "", ""))
         await _host().work_items.update_body(REPO, 12, "new")
-        assert _argv(mock_run) == ["gh", "issue", "edit", "12", "--repo", R, "--body", "new"]
+        assert _argv(mock_run) == ["gh", "issue", "edit", "12", "--repo", R, "--body-file", "-"]
+        assert mock_run.call_args_list[0].kwargs["stdin"] == "new"
         limit = DECLARATION.limits.max_work_item_body_chars
         mock_run.reset_mock()
         with pytest.raises(CodeHostError, match="over the limit"):
@@ -1298,7 +1299,8 @@ class TestRemoveLabel:
         comment = await _host().work_items.post_comment(REPO, 12, "hi")
         argv = _argv(mock_run)
         assert argv[:6] == ["gh", "issue", "comment", "12", "--repo", R]
-        assert argv[argv.index("--body") + 1] == comment.body
+        assert argv[6:] == ["--body-file", "-"]
+        assert mock_run.call_args_list[0].kwargs["stdin"] == comment.body
         assert comment.body.startswith("hi") and comment.body.endswith(DISCLAIMER)
         assert comment.id == "55"
 

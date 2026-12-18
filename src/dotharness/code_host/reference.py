@@ -189,13 +189,15 @@ async def _run_gh(
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
     write: bool = False,
+    stdin: str | None = None,
 ) -> _Outcome:
     """Run a command under a caller-chosen deadline. The deadline kills the child process group on expiry.
 
     ``cwd`` defaults to the process directory. ``env`` replaces the child environment (``None`` inherits it).
+    ``stdin`` is written to the child's standard input, so long text stays off the argument list.
     """
     async with _deadline(cmd, seconds, write=write):
-        result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf)
+        result = await run(cmd, cwd=cwd or Path.cwd(), env=env, timeout=math.inf, stdin=stdin)
     if result.not_found:
         raise FileNotFoundError(result.stderr)
     return _Outcome(result.returncode == 0, result.stdout, result.stderr, result.returncode)
@@ -387,7 +389,13 @@ class _Gh:
         return {**os.environ, "GH_TOKEN": (await self.credential()).token}
 
     async def run(
-        self, args: Sequence[str], operation: str, *, write: bool = False, seconds: float | None = None
+        self,
+        args: Sequence[str],
+        operation: str,
+        *,
+        write: bool = False,
+        seconds: float | None = None,
+        stdin: str | None = None,
     ) -> _Outcome:
         """Run ``gh <args>`` under the declared timeout of ``operation`` (``Interface.method``)."""
         return await _run_gh(
@@ -396,6 +404,7 @@ class _Gh:
             cwd=self.cwd,
             env=await self._env(),
             write=write,
+            stdin=stdin,
         )
 
     def failure(self, args: Sequence[str], outcome: _Outcome) -> CodeHostError:
@@ -410,9 +419,11 @@ class _Gh:
             return AuthenticationError(msg)
         return CodeHostError(msg)
 
-    async def ok(self, args: Sequence[str], operation: str, *, write: bool = False) -> _Outcome:
+    async def ok(
+        self, args: Sequence[str], operation: str, *, write: bool = False, stdin: str | None = None
+    ) -> _Outcome:
         """Run and raise on a non-zero exit."""
-        outcome = await self.run(args, operation, write=write)
+        outcome = await self.run(args, operation, write=write, stdin=stdin)
         if not outcome.success:
             raise self.failure(args, outcome)
         return outcome
@@ -1278,7 +1289,10 @@ class _WorkItems:
             msg = f"work item body is {len(body)} characters, over the limit of {limit}"
             raise CodeHostError(msg)
         await self._gh.ok(
-            ("issue", "edit", str(number), "--repo", repo.value, "--body", body), "WorkItems.update_body", write=True
+            ("issue", "edit", str(number), "--repo", repo.value, "--body-file", "-"),
+            "WorkItems.update_body",
+            write=True,
+            stdin=body,
         )
 
     async def post_comment(self, repo: RepositoryRef, number: int, body: str) -> Comment:
@@ -1288,9 +1302,10 @@ class _WorkItems:
         """
         body = _decorate(body, disclaimer=self._disclaimer)
         outcome = await self._gh.ok(
-            ("issue", "comment", str(number), "--repo", repo.value, "--body", body),
+            ("issue", "comment", str(number), "--repo", repo.value, "--body-file", "-"),
             "WorkItems.post_comment",
             write=True,
+            stdin=body,
         )
         url = outcome.stdout.strip().splitlines()[-1] if outcome.stdout.strip() else None
         match = _ISSUE_COMMENT_ID.search(url or "")
