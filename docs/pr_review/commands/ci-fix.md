@@ -20,14 +20,14 @@ The CLI name is `pr_review`. The config file names (`.harness*.toml`) keep the o
 
 
 - `--config PATH` — Path to the `.harness.toml` config file. Defaults to
-  `./.harness.toml`. It belongs to the `run` group, so it must precede
+  `./.harness.toml`. This option belongs to the `run` group, so it must precede
   `ci-fix`.
 - `--verbose` — Enables DEBUG-level logging. Mirrors log output to stdout.
   Logs always go to `~/.local/share/dotharness/logs/ci-fix/<date>.log`.
 - `--dry-run` — Does every read and runs the failing-check commands locally.
   Makes no commit and no push. It leaves the attempt counters unchanged. For
   a PR with merge conflicts it only logs that a rebase would run. It does not
-  check out or rebase, and writes no digest line for it.
+  check out or rebase, and writes no digest line for that PR.
 - `--pr N` — Processes only PR number `N`. This is how Sisyphus calls it.
 
 When `[ci_fix].enabled` is `false` (the default), the command does nothing and
@@ -40,7 +40,7 @@ exits 0. It does not even take the lock.
    immediately.
 2. Lists the PRs in scope: open, not a draft, authored by the current `gh`
    account, in this repository.
-3. Reads each PR's check status with `gh pr checks`. Only the latest run of each check counts, as in [auto-approve](auto-approve.md#safety-conditions). So it ignores a failure that a rerun has already fixed. The stack-root rule of auto-approve does not apply here. For a stacked PR whose base has no required checks, every failing check is a candidate. This includes checks that are not required at the stack root. ci-fix runs only after the safety check blocks the PR. So it can only fix more, never approve.
+3. Reads each PR's check status with `gh pr checks`. Only the latest run of each check counts, as in [auto-approve](auto-approve.md#safety-conditions). So it ignores a failure that a rerun has already fixed. The stack-root rule of auto-approve does not apply here. For a stacked PR whose base has no required checks, every failing check is a candidate. This includes checks that are not required at the stack root. ci-fix runs only after the safety check blocks the PR. So ci-fix can only make fixes. It never approves.
 4. For a failed required check, reads the failing job's log with
    `gh run view --log-failed`.
 5. Finds the command that job ran in the workflow file under
@@ -80,8 +80,8 @@ state is unknown either. It retries that PR on the next run.
 6. Writes the recovery ref `refs/harness-recovery/<branch>-<sha12>` (the old
    head) and pushes with
    `git push --force-with-lease=<branch>:<pre-rebase-sha> origin <branch>`.
-   This push ends the PR for the run. A later run fixes a failing check that
-   remains.
+   This push ends the processing of that PR for the run. A later run fixes a
+   failing check that remains.
 7. Restores state with `git_restore`. It also aborts a rebase left in
    progress.
 
@@ -91,12 +91,13 @@ commands. The command comes from the workflow file each time.
 ## Bounds
 
 - At most `max_fix_attempts` counted agent runs per PR (default 3). A run
-  counts when it changes the branch, or crashes or times out. A branch change
-  is a new commit or any change to the working tree. It counts whether or not
-  the fix then passes or the command pushes it. A run that leaves HEAD and
-  the working tree exactly as it found them does not count. The count persists
-  across runs until ci-fix finds the PR's CI green. That resets the count, so
-  a later unrelated failure gets a full budget again. Dry runs never reset it.
+  counts when it changes the branch, crashes, or times out. A branch change
+  is a new commit or any change to the working tree. The run counts whether
+  or not the fix then passes or the command pushes it. A run that leaves HEAD
+  and the working tree exactly as it found them does not count. The count
+  persists across runs. When ci-fix finds the PR's CI green, it resets the
+  count, so a later unrelated failure gets a full budget again. Dry runs never
+  reset the count.
 - A failure that does not reproduce locally, or that still fails once the cap
   is reached, becomes a digest entry. The command pushes nothing more for
   that failure.

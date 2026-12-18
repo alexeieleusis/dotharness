@@ -56,13 +56,14 @@ Judge every candidate on the question above, and nothing else:
   its own PR, or still possible to act on today. Only its predicted failure
   mode matters.
 - Be conservative. Answer `YES` only when the connection is clear: the comment
-  predicted this specific failure — the same defect, in the same code region, by
-  a causal path someone who addressed the comment back then would have taken to
-  prevent this bug. Answer `NO` when the comment is about something adjacent but
-  different: a different edge case, a style point, or a concern this fix does
-  not touch. Answer `NO` when the bug's root cause is one the comment does not
-  anticipate. Answer `NO` when you cannot see how addressing it back then would
-  have prevented this bug. When in doubt, answer `NO`.
+  predicted this specific failure — the same defect, in the same code region.
+  It predicted this by a causal path that someone who addressed the comment
+  back then would have taken to prevent this bug. Answer `NO` when the comment
+  is about something adjacent but different: a different edge case, a style
+  point, or a concern this fix does not touch. Answer `NO` when the bug's root
+  cause is one the comment does not anticipate. Answer `NO` when you cannot see
+  how addressing it back then would have prevented this bug. When in doubt,
+  answer `NO`.
 
 ## Output
 

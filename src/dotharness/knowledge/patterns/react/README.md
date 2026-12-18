@@ -61,7 +61,7 @@ These quick references extract the main patterns from the [Component Organizatio
 3. **Main hook is boring** (just wiring)
 4. **Container is boring** (calls hook, renders presentation)
 5. **Domain tests are highest priority** (then hooks, then integration, then component/interaction/screenshot)
-6. **Storybook is optional** (skip if mocking is complex). Use Storybook as a **manual verification/QA catalog** for components, not as an automated test suite. Automated interaction coverage lives in `.component.spec.tsx` files, and pixel-level regression coverage lives in `.screenshot.spec.tsx` files. See [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy).
+6. **Storybook is optional** (skip if mocking is complex). Use Storybook as a **manual verification/QA catalog** for components, not as an automated test suite. Automated interaction coverage lives in `.component.spec.tsx` files. Pixel-level regression coverage lives in `.screenshot.spec.tsx` files. See [COMPONENT_ORGANIZATION_CONVENTION.md § Testing Strategy](./COMPONENT_ORGANIZATION_CONVENTION.md#testing-strategy).
 
 **Remember:** If you know these 6 principles, you can derive the rest.
 

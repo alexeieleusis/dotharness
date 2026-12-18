@@ -171,8 +171,8 @@ def build_integrate_repair_prompt(model: Path, error_text: str) -> str:
 def build_init_repair_prompt(spec: Path) -> str:
     """The repair prompt for a model whose initial state is not valid (R-1.10). No tool output is included."""
     return (
-        f"The Quint model at {spec} has an initial state that is not valid: its `init` action cannot run, or it "
-        f"starts in a state that already breaks an invariant. Fix `init` in place so that it establishes a valid "
+        f"The Quint model at {spec} has an initial state that is not valid. Either its `init` action cannot run, "
+        f"or it starts in a state that already breaks an invariant. Fix `init` in place so that it establishes a valid "
         f"state. Edit only that file. Change nothing else. Do not ask questions. Keep every `// ASSUMPTION:` "
         f"comment and every invariant and observation name.\n"
     )
@@ -196,11 +196,11 @@ def _describe_invariants(result: AnalysisResult) -> list[str]:
 
 
 # OD-8 (OPEN): provisional wording for an unreached observation that the exhaustive check did not settle.
-WITNESS_UNKNOWN_WORDING = "unknown (not seen in simulation; the exhaustive check could not settle it)"
+WITNESS_UNKNOWN_WORDING = "unknown (not seen in simulation. The exhaustive check could not settle it)"
 
 # OD-4/OD-7 (OPEN): provisional report wording per model class. Init-violation is not a limit of the model.
 MODEL_CLASS_WORDING = {
-    quint_analysis.MODEL_INIT_VIOLATION: "the model's initial state is not valid; the results below say nothing about the code",
+    quint_analysis.MODEL_INIT_VIOLATION: "the model's initial state is not valid. The results below say nothing about the code",
     quint_analysis.MODEL_DEADLOCK: "limit of the model: it reaches a state where no action is enabled",
     quint_analysis.MODEL_DEAD_OBSERVATION: "limit of the model: a scenario can never happen in it",
     quint_analysis.MODEL_SOLVER_REFUSAL: "limit of the model: the exhaustive checker refuses a construct in it",

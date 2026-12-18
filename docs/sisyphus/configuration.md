@@ -12,8 +12,8 @@ Each target repository declares its Sisyphus settings in a `.sisyphus.toml` file
 
 ## Path rule
 
-Path values (`repo_dir`, `workspace_dir`, `brief_path_template`, `[source.work_item]` `dir`,
-`digest.path_template`, `[archive]` `dir` and the `[knowledge]` paths) are returned exactly as written.
+The loader returns path values (`repo_dir`, `workspace_dir`, `brief_path_template`, `[source.work_item]` `dir`,
+`digest.path_template`, `[archive]` `dir` and the `[knowledge]` paths) exactly as written.
 Relative paths resolve against the invoking working directory, not the directory that holds the config file.
 The loader never touches the filesystem for them. The one exception is `[archive] dir`, which commands resolve
 against `[project].workspace_dir` (see [`[archive]`](#archive)). When validating `[refactor] pattern_set`, the loader lists the packaged `knowledge/patterns/`
@@ -32,7 +32,7 @@ not read environment variables.
 |---|---|---|
 | `target_language` | string | `en` |
 
-A top-level key: put it before the first `[table]` header. Values are `en` and `es` (lowercase ISO 639-1; the input is lowercased and stripped, so `" ES "` means `es`).
+A top-level key: put it before the first `[table]` header. Values are `en` and `es` (lowercase ISO 639-1). The input is lowercased and stripped, so `" ES "` means `es`.
 With `en`, or no key, every prompt and every `<stage>_prompt.md` is byte-identical to before.
 With `es`, `launch` adds a Spanish directive to every prompt Sisyphus launches: each agent stage (`plan`, `build` and the others) and the presentation call.
 Protected tokens (code, identifiers, file paths, shell commands, CLI flags, JSON keys, schema and heading markers the harness parses, URLs, quoted source text, commit messages and PR titles) stay unchanged.
@@ -61,8 +61,8 @@ default is listed.
 
 `base_branch` is the PR base branch, also the branch the intake clone starts from. Precedence: `sisyphus run --base <branch>`,
 then `[project].base_branch`, then the repository default branch as the code host declares it. The final fallback is
-`main`, used when the host cannot be read. A repository whose default branch is `main` and that sets
-no key behaves as before. A repository whose default is `develop` now gets `develop` with no configuration.
+`main`, used when the host cannot be read. A repository whose default branch is `main` and that does not set
+this key behaves as before. A repository whose default is `develop` now gets `develop` with no configuration.
 
 Set the key explicitly when the host default may not be your integration branch. The hazard is a stale
 legacy `main` that is still the host default while the team works on another branch: Sisyphus would
@@ -76,9 +76,9 @@ not shared. For a repository that uses several tools, set the same short name (f
 `code_host = false` declares that the project has no code host. Sisyphus then builds no host client and
 makes no code-host call. The open-PR stage and the pre-work PR step are skipped, with one digest line:
 `no code host configured: pull request skipped`. An absent key or `true` keeps the host. The key needs a tracker that
-does not live on the host (`kind = "linear"` or `"file"`): `kind = "host"` or `"github"`, or no `[source.work_item]`,
-is a config error, and so is a `[source.host]` table next to `code_host = false` (it would configure a host that is
-never used). Pushing to `origin` still works as before: an `origin` that accepts pushes remains a precondition. See
+does not live on the host (`kind = "linear"` or `"file"`). Using `kind = "host"` or `"github"`, or no
+`[source.work_item]`, is a config error. A `[source.host]` table next to `code_host = false` is also a config
+error, because it would configure a host that is never used. Pushing to `origin` still works as before: an `origin` that accepts pushes remains a precondition. See
 [No code host](usage.md#no-code-host).
 
 In `brief_path_template`, `<item-id>` is the folded stem of the work-item reference: the reference is
@@ -96,7 +96,7 @@ Declares the single tracker. Exactly one tracker is allowed.
 | `instruction` | string | none |
 | `assignee` | string | none |
 | `pick_state` | string (linear, or the producer for `file`) | none |
-| `pick_label` | string, a label or tag (host, or the producer for `file`). For host Sisyphus reads it to pick and writes it: it removes the label or tag when the item settles | `sisyphus` when `kind = "host"` (or `"github"`), else none |
+| `pick_label` | string, a label or tag (host, or the producer for `file`). For host, Sisyphus reads it to pick and writes it: it removes the label or tag when the item settles | `sisyphus` when `kind = "host"` (or `"github"`), else none |
 | `remove_label_when_settled` | bool, removes the label or tag when the item settles (host only, needs `pick_label`. Rejected for `linear`, ignored for `file`) | depends on the host: on for `kind = "host"` (or `"github"`) when the host can remove a label, off when it cannot, else none |
 | `dir` | string (file only, required for `file`) | none |
 
@@ -107,14 +107,14 @@ mixed-tracker keys. `kind = "file"` accepts both, because the producer prompt re
 For `kind = "file"`, `dir` is required and names the directory of ticket files (`<dir>/<ref>.md`). Sisyphus
 expands `~` in it. Sisyphus itself ignores `assignee`, `pick_state` and `pick_label` for `file`. These are parameters of the producer prompt
 (`knowledge/sisyphus/linear-feed-prompt.md`). The prompt reads them from this table to choose the Linear ticket to export.
-`assignee` and `pick_state` are required by the producer. `pick_label` is optional. `dir` is rejected for any other kind.
+The producer requires `assignee` and `pick_state`. `pick_label` is optional. `dir` is rejected for any other kind.
 
 For a host-backed kind, intake fetches the ticket through the code host and writes `<workspace_dir>/tickets/<enc>.md`
 before the agent runs. The brief is redrafted when the ticket changes (comments, body, labels, state). A fetch failure
 leaves the item retryable (no checkpoint, no fallback to agent-side retrieval). Comments need the code host's
 `Capability.DISCUSSION`. It is not checked at startup, and a code host without it fails the intake mid-run. `147` and
 `#147` are the same item (canonical `#147`). `linear` stays agent-fetched through MCP. `dir` for `file` has no default
-and must not be `<workspace_dir>/tickets`: if the workspace later switches to a host-backed kind, the `_23147.md`
+and must not be `<workspace_dir>/tickets`. If the workspace later switches to a host-backed kind, the `_23147.md`
 stems would pass the file tracker's reference check and be listed. The code does not guard against this. The commands
 that take a reference are `intake`, `resume` and `abandon`. `run` takes none.
 
@@ -164,7 +164,7 @@ the command stops before any host call with exit code 1. This message names the 
 #### Timeouts
 
 The reference host applies the limits it declares: 30 seconds by default, and 10 seconds for the PR state lookup
-and for label removal. Earlier, other Sisyphus calls to the code host CLI had a 3600 second limit. They now have 30 seconds.
+and for label removal. Earlier, other Sisyphus calls to the code host CLI had a 3600-second limit. They now have 30 seconds.
 This is a documented deviation from the design goal G1. A read timeout raises `CodeHostTimeoutError` with
 `write=False`. A label removal timeout raises it with `write=True`.
 
@@ -255,7 +255,7 @@ shown by `status` and the digest.
 
 ### Ignored sections
 
-`[source.ci]` and `[merge]` are read by harness (pr-review) and ignored by Sisyphus. They are accepted
+The harness (pr-review) reads `[source.ci]` and `[merge]`. Sisyphus ignores them. They are accepted
 in the file and have no effect.
 
 ### `[digest]`
@@ -288,9 +288,9 @@ Optional.
   `.env.vibeheal.example` default is 300. Sisyphus does not check it).
 - `pattern_set` names a directory under `knowledge/patterns/`. The packaged sets are `generic`, `fastapi` and
   `react`.
-- An unknown `pattern_set` name is a `ConfigError` at load time, and the message lists the valid names (the
+- An unknown `pattern_set` name is a `ConfigError` at load time. The message lists the valid names: the
   directories present under `knowledge/patterns/`, so the three packaged sets are the current ones, not a fixed
-  list).
+  list.
 - With `pattern_set` set, all candidates (added or heavily modified source files) get that one set.
 - The 50% modified-share threshold for existing files is a constant (`MODIFIED_SHARE_MIN` in `sisyphus/stack.py`),
   not a config key. There is no flag or gate for it.
@@ -444,8 +444,8 @@ Optional.
 `sisyphus archive --config F` moves the files of settled items from `[project].workspace_dir` into the archive
 directory (see [`sisyphus archive`](usage.md#sisyphus-archive)). A recorded gate failure does not keep an item from being moved. The layout is flat and keeps the original
 names, for example `<archive>/_23147.json`, `<archive>/_23147.md` (the code host ticket file of a host-backed item) and
-`<archive>/plan-147/`. A brief named `<enc>.md` whose content differs from that ticket file refuses the item. The
-directory is created on first use.
+`<archive>/plan-147/`. The command refuses the item when a brief named `<enc>.md` has content that differs from that
+ticket file. The directory is created on first use.
 
 - A relative `dir` resolves against `[project].workspace_dir`, not the invoking working directory, so the
   default is `<workspace_dir>/archive`. This is an exception to the Path rule above. A relative `dir` needs

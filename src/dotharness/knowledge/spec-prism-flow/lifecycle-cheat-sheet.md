@@ -1,8 +1,8 @@
 # Lifecycle cheat sheet: idea → phase corpus
 
 `plan` turns a rough idea into an agent-sized phase corpus. The build side
-(`build run`, `build status`) is not migrated into `dotharness`. The corpus is built by
-sisyphus, or by a coding agent that follows `build-execution-prompt.md`. Everything below
+(`build run`, `build status`) is not migrated into `dotharness`. sisyphus, or a coding agent
+that follows `build-execution-prompt.md`, builds the corpus. Everything below
 assumes a `.spec-prism-flow.toml` already exists for the target project. `plan.workspace_dir`
 and `plan.phase_dir` are required. See [requirements.md §10](../../../../docs/spec_prism_flow/requirements.md#10-tool-shape).
 
@@ -21,7 +21,7 @@ Ask a coding agent to do these steps:
 
 You answer the remaining open questions. The agent adds each answer to the brief as a
 numbered decision. If the agent cannot find the code or a referenced document, it asks you
-once, in one message, and continues with what it has if you do not answer. Run `plan init`
+once, in one message. If you do not answer, it continues with what it has. Run `plan init`
 when you confirm that no open question blocks the requirements document.
 
 ## Drive this yourself
@@ -46,8 +46,8 @@ stage.
 
 Use `plan-generation-prompt.md` (packaged at `src/dotharness/knowledge/spec-prism-flow/`)
 to run this without pre-filled parameters. Point a coding-agent session at that file
-directly — it resolves the project, its config, and its brief on its own, and asks the
-human only when it cannot.
+directly. It resolves the project, its config, and its brief on its own. It asks the human
+only when it cannot resolve them.
 
 The build side is not part of `spec_prism_flow`. To implement the phase corpus, use
 `build-execution-prompt.md` (packaged at `src/dotharness/knowledge/spec-prism-flow/`): it
@@ -61,7 +61,8 @@ sub-agent its prompt file and the project's config or `BRIEF.md`.
 
 - **Plan sub-agent.** It drives `plan` with `plan-generation-prompt.md`. It returns to you at
   the three checkpoints, and only there: the brief, the review of `00-overview.md`, and
-  `OPEN_QUESTIONS.md`. (You normally finish the brief in step 0, before it starts.)
+  `OPEN_QUESTIONS.md`. (You normally finish the brief in step 0, before the sub-agent
+  starts.)
 - **Build sub-agent.** It drives the build with `build-execution-prompt.md`. It launches its own
   sub-agents, one per phase. It runs them strictly in sequence, never in parallel.
 - **Context between phases.** Each phase sub-agent ends its report with a handoff summary.
@@ -69,7 +70,7 @@ sub-agent its prompt file and the project's config or `BRIEF.md`.
   phases, and open questions. The build sub-agent saves each summary to
   `handoffs/NN-<leaf name>.md` in the workspace directory (`plan.workspace_dir`), which is per item. It gives the paths of all earlier
   summaries to the next phase sub-agent. The template is in `build-execution-prompt.md`,
-  under "Handoff summary". Tell the build sub-agent to require it.
+  under "Handoff summary". Tell the build sub-agent to require a handoff summary.
 - **Open questions.** A phase can raise an open question. A phase can also raise a deviation
   that changes a later phase. In both cases, the build sub-agent stops and returns to you. It
   does not guess. If it cannot tell whether a deviation affects a later phase, it asks. When

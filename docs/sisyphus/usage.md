@@ -53,7 +53,7 @@ stdout.
 `--base <branch>` is the PR base branch. Precedence: `--base`, then `[project].base_branch` in the config,
 then the repository default branch as the code host declares it, then `main` (the final fallback, used when the
 host cannot be read). The same base is where the intake clone starts. If none of `origin/<base>`, local `<base>`
-and `origin/main` exists, the run stops at C8 and the message names those candidates and which link
+and `origin/main` exists, the run stops at C8. The message names those candidates and which link
 (`--base` flag, `[project].base_branch`, host default branch, final fallback) chose `<base>`.
 
 If the host default may be a stale legacy `main` while work happens on another branch, set
@@ -99,7 +99,7 @@ that earlier value.
 The agent's working directory is the dedicated clone (see the safety rails), but that is not a
 sandbox. `claude --dangerously-skip-permissions` can read and write anywhere the invoking user can, and Sisyphus
 does not scrub the environment: the agent inherits the full environment of the `sisyphus` process, including
-`LINEAR_API_KEY` or `GH_TOKEN` if they are exported there. (A token produced by `token_cmd` is added only to the
+`LINEAR_API_KEY` or `GH_TOKEN` if they are exported there. (Sisyphus adds a token produced by `token_cmd` only to the
 code host CLI calls Sisyphus makes itself, not to the agent command.) Intake feeds ticket and issue text to the agent, so
 a prompt injection in that text could try to exfiltrate those credentials or push elsewhere. Mitigate it by:
 
@@ -108,8 +108,8 @@ a prompt injection in that text could try to exfiltrate those credentials or pus
 - preferring `token_cmd` over exporting tracker credentials in the environment, and keeping them out of the
   crontab/plist environment.
 
-Real `claude`/`opencode`,
-Code host CLI, Linear and `git push` calls are built from subprocess and `urllib` and are covered by tests with fakes
+Calls to the real `claude`/`opencode`,
+code host CLI, Linear and `git push` use subprocess and `urllib`. Tests cover these calls with fakes
 only. They have not been exercised against the real services.
 
 ## `sisyphus intake`
@@ -209,11 +209,13 @@ rewrite of each. It writes the rewrite to `<workspace_dir>/<enc>.stopped.md` (`<
 example `_23204`), next to the run record. The rewrite replaces the raw text in the terminal, the digest "Needs you"
 entry (which names the stop record path), the `Awaiting you.` entries of items still waiting, and `sisyphus status`
 (which prints the file under `question:`, indented, and stays read-only: no lock, no agent). The stop record
-itself is never changed. A `.stopped.md` that exists is used as is and is never regenerated on a later run. Items that
+itself is never changed. Sisyphus uses an existing `.stopped.md` as is and never regenerates it on a later run. Items that
 end clean, are abandoned or stop on an unexpected error get no rewrite and no backend call. Stop lines now print at
-the end of the invocation, after this step. If the call fails (timeout, non-zero exit, empty or unusable output), one
-line naming the cause goes to stderr, the raw text is shown everywhere, no `.stopped.md` is written, and the exit
-code does not change. `--raw` on `run` or `resume` (or `[presentation] present_stops = false`, see
+the end of the invocation, after this step.
+
+If the call fails (timeout, non-zero exit, empty or unusable output), one
+line naming the cause goes to stderr. The raw text is shown everywhere, no `.stopped.md` is written, and the
+exit code does not change. `--raw` on `run` or `resume` (or `[presentation] present_stops = false`, see
 [configuration](configuration.md)) skips the call and shows the raw text. `[limits] presentation_timeout_minutes`
 sets the call timeout.
 
@@ -226,13 +228,13 @@ out the item's own branch first (or, if it was already deleted after a clean fin
 detached). Committed work is never redone.
 
 **Local branch cleanup.** After a clean finish (every wanted stage complete, no checkpoint, no error, no stop or
-abandoned mark, and the branch was created by Sisyphus) the local branch is deleted so the clone does not collect
-stale branches. It is kept, with a `Branch kept: REF <branch> ...` note in the digest's Deviations, unless the
-clone is clean, base can be switched to and fast-forwarded from `origin/<base>`, and one proof holds (checked in this
-order, cheapest first): (1) the head is an ancestor of `origin/<branch>`. (2) the head is an ancestor of
+abandoned mark, and the branch was created by Sisyphus) Sisyphus deletes the local branch so the clone does not collect
+stale branches. Sisyphus keeps the branch, with a `Branch kept: REF <branch> ...` note in the digest's Deviations,
+unless the clone is clean, base can be switched to and fast-forwarded from `origin/<base>`, and one proof holds.
+Sisyphus checks the proofs in this order, cheapest first: (1) the head is an ancestor of `origin/<branch>`. (2) the head is an ancestor of
 `origin/<base>` (a merge-commit or rebase merge, even after GitHub deleted the remote branch). (3) `gh pr view`
-says the PR is MERGED with a head equal to the local head. After (1) or (2) `git branch -d` must agree (a refusal keeps the branch). A squash-merged branch is proven by (3)
-and deleted with `git branch -D`, which is used on that path only (never `--force`, no recovery ref. The reflog is
+says the PR is MERGED with a head equal to the local head. After (1) or (2) `git branch -d` must agree (a refusal keeps the branch). Proof (3) proves
+a squash-merged branch, and Sisyphus deletes it with `git branch -D`, which is used on that path only (never `--force`, no recovery ref. The reflog is
 the last resort). When nothing is proven the note lists each proof tried and why it failed. When the code host
 lookup of the PR fails, the reason reads `code host lookup of <ref> failed (<ErrorType>): <detail>`. When no code
 host client is available, it reads `no code host client available`. A failed lookup always keeps the branch.
@@ -248,17 +250,17 @@ agent gets the answer text with its next prompt and the file is renamed `*.answe
 Before the rename, one JSON line with the question and the answer is appended to
 `<workspace_dir>/<item-encoded>.answers.jsonl`, which is archived with the item. Its fields are `item`,
 `checkpoint`, `stage`, `stage_status`, `leaf`, `questions`, `detail`, `stopped_at`, `answer`, `answered_at`. A
-crash between the write and the rename can duplicate a line (consumers may dedupe on `item` + `stopped_at` +
-`answer`. `answered_at` differs between the retry and the original), and readers must tolerate a truncated last line. C1 answers are not logged because they live in the
-brief.
+crash between the write and the rename can duplicate a line. Consumers may dedupe on `item` + `stopped_at` +
+`answer` (`answered_at` differs between the retry and the original). Readers must tolerate a truncated last line.
+C1 answers are not logged because they live in the brief.
 
 **Automatic or explicit.** Each `run` first resumes the stopped items that are cleared, with no agent call
 needed to decide: C1 when the brief no longer has blocking open decisions, C2..C4 when the answer file is
 non-empty, C8 after 30 minutes since the stop, at most 3 automatic retries. Everything else (C5, C6, C7, errors)
 needs `sisyphus resume`. `sisyphus resume REF --config F [--base B]` also works for any stopped item at any time
 (for a not yet answered one it simply stops again with the same question). It also continues a parked record (see "`sisyphus intake`"). It errors (exit 1) when there is no
-run record or the item is neither stopped, abandoned (with `--again`) nor a parked record, with the message
-`<item> is not stopped (stage <stage>, <status>); nothing to resume`, and exits 0 quietly if another invocation holds the lock.
+run record or the item is neither stopped, abandoned (with `--again`) nor a parked record. The message is
+`<item> is not stopped (stage <stage>, <status>); nothing to resume`. It exits 0 quietly if another invocation holds the lock.
 
 A parked record is listed in the digest's "Needs you" section as ``ITEM: Waiting to be continued after a clean intake. Resume: `sisyphus resume ITEM --config F` ``
 (no `[checkpoint]` prefix and no `Action:`). The line repeats on every `run` that gets the lock, until the item is
@@ -320,7 +322,7 @@ previous value) and is shown by `sisyphus status` and under Deviations in the di
 ## Prework stage
 
 The `prework` stage runs between `plan` and `build`. It cleans the existing source files the plan will modify, so
-those cleanups do not end up mixed into the feature PR. Turn it off with `[prework] enabled = false` (see
+those cleanups do not end up mixed into the feature PR. Disable it with `[prework] enabled = false` (see
 [Configuration](configuration.md#prework)). The stage is then recorded as skipped.
 
 What it does, in order:
@@ -377,7 +379,7 @@ abandons or archives. Remove it by hand when the stack is done.
 
 Prework edits files that leaf `Scope` sections name, so a build leaf can find its files already changed, moved or
 split. To keep that from looking like a scope violation, the build stage computes, for each leaf, a list of
-prework-changed files the leaf may also edit, and the build orchestration prompt gives the orchestrator each
+prework-changed files the leaf may also edit. The build orchestration prompt gives the orchestrator each
 leaf's list under the heading `Files prework changed that this leaf may also edit: <leaf>`. The prompt also says to
 give a leaf's sub-agent only its own section, and the build execution prompt lets the leaf edit those files in
 addition to its declared `Scope`.
@@ -429,9 +431,9 @@ what makes variant names such as `.env.vibeheal.self` usable: the tool itself on
 ### Resume
 
 The stage's inputs (the set and the detection) are computed each time the stage is about to run, from the tree at
-`origin/<resolved base>`. After a stop inside the stage, a resume runs the whole stage again: `vibe_heal` runs again on
-every file (a clean file gives exit 0 and no commit), a group whose `prework-<set>.md` handoff exists and whose clone
-is clean is not given to the agent again, and the gate and the PR step run once more. A completed stage is skipped,
+`origin/<resolved base>`. After a stop inside the stage, a resume runs the whole stage again. `vibe_heal` runs again on
+every file (a clean file gives exit 0 and no commit). A group whose `prework-<set>.md` handoff exists and whose clone
+is clean is not given to the agent again. The gate and the PR step run once more. A completed stage is skipped,
 and the effective base in the run record carries the stack into the build. `sisyphus resume REF --config F
 --reset-retries` at a stopped prework gives that stage a fresh budget of 3. To force a fresh agent pass for a group,
 delete its `prework-<set>.md` file, as for the refactor stage.
@@ -600,13 +602,17 @@ exists.
 
 ## `sisyphus status`
 
-`sisyphus status [REF] --config F` is read-only (no lock, no agent) and needs no network. For each item (all items without REF) it prints `stage`, `stage_status`, `checkpoint` and `awaiting`. For an abandoned item, `checkpoint` shows `state: abandoned` plus `abandoned_at` and `re-enable`. `awaiting` is `you` for a checkpoint, `error`, or `none` otherwise (including an abandoned item and a parked record). For a parked record it prints a line `  next: sisyphus resume REF --config F` after the `awaiting:` line. For a stopped item it prints the question, action, resume command and auto-resume rule (with whether it is cleared now), plus every recorded `Retry reset:` line. When `<enc>.stopped.md` exists, `status` prints it (indented under `question:`) instead of the raw detail. Without it the raw text shows as before. Output order is unchanged (file-name order). Without `--check-prs` it makes no network call and no PR lookup.
+`sisyphus status [REF] --config F` is read-only (no lock, no agent) and needs no network. For each item (all items without REF) it prints `stage`, `stage_status`, `checkpoint` and `awaiting`. For an abandoned item, `checkpoint` shows `state: abandoned` plus `abandoned_at` and `re-enable`. `awaiting` is `you` for a checkpoint, `error`, or `none` otherwise (including an abandoned item and a parked record).
+
+For a parked record it prints a line `  next: sisyphus resume REF --config F` after the `awaiting:` line. For a stopped item it prints the question, action, resume command and auto-resume rule (with whether it is cleared now), plus every recorded `Retry reset:` line. When `<enc>.stopped.md` exists, `status` prints it (indented under `question:`) instead of the raw detail. Without it the raw text shows as before. Output order is unchanged (file-name order). Without `--check-prs` it makes no network call and no PR lookup.
 
 By default `sisyphus status` hides settled items: abandoned items, and finished items (stage `open-pr` with `stage_status` `complete`, i.e. a draft PR is open and the item is handed to the human) that have no checkpoint and no non-abandoned stop record. A recorded gate failure does not keep an item visible: a finished item whose gate failed is hidden too, and its failure stays visible in the digest and the PR. Records with the legacy stage `ci-fix` (no longer a stage since #129, but still loaded from old run records) are hidden too when they have `stage_status` `complete`, no checkpoint and no non-abandoned stop record. The following are never hidden by default: any item with a checkpoint set (`awaiting: you`) or a non-abandoned stop record (`awaiting: error`), and any item with `stage_status: in_progress`, no checkpoint and no stop record, because it may be running now or be a hard crash. `in_progress` is a per-stage status, not an item state: a stage stopped at a checkpoint or on a runner error stays `in_progress`.
 
 `--all` is a boolean flag that shows every item. The output is identical to the previous behavior. An explicit REF always prints that item, even if settled, without `--all`. An unknown REF exits 1 with `no run record for <ref>`.
 
-`--check-prs` is an opt-in flag (off by default. There is no config-file setting). It queries the code host for each record that would otherwise be shown and has a recorded PR number (`retries["pr-number"]`), asking the code host for the PR state once per record (10 second limit), one after another. An item whose PR is `MERGED` or `CLOSED` is hidden, even with a checkpoint or stop record and whatever its stage, and counts in the hidden total N. Items that may need you keep showing: an open PR, a checkpoint with an open or unknown PR, and an `in_progress` item with no checkpoint and no stop record (never looked up). If a lookup fails (offline, host CLI missing, PR deleted, timeout), the item is shown, one `warning:` line goes to stderr and the exit code stays 0. The line reads `warning: cannot check PR #<n> for <item>: <host error text>`. `--all` and an explicit REF skip the lookup. `status` never writes run records or sidecars.
+`--check-prs` is an opt-in flag (off by default. There is no config-file setting). It queries the code host for each record that would otherwise be shown and has a recorded PR number (`retries["pr-number"]`). It asks the code host for the PR state once per record (10 second limit), one after another. An item whose PR is `MERGED` or `CLOSED` is hidden, even with a checkpoint or stop record and whatever its stage, and counts in the hidden total N.
+
+Items that may need you keep showing: an open PR, a checkpoint with an open or unknown PR, and an `in_progress` item with no checkpoint and no stop record (never looked up). If a lookup fails (offline, host CLI missing, PR deleted, timeout), the item is shown, one `warning:` line goes to stderr and the exit code stays 0. The line reads `warning: cannot check PR #<n> for <item>: <host error text>`. `--all` and an explicit REF skip the lookup. `status` never writes run records or sidecars.
 
 Without `--check-prs`, an item stopped at a checkpoint (for example C5) stays visible even when its PR is already merged. Run `sisyphus abandon <ref>` to hide it, or use `sisyphus status --check-prs`.
 
@@ -625,7 +631,7 @@ its Deviations section.
 ## Related: `spec_prism_flow plan refine-work-item`
 
 `spec_prism_flow plan refine-work-item [NUMBER] [--config PATH] [--dry-run]` is a separate tool, not a `sisyphus`
-command. It rewrites work item bodies into requirements documents, so that `sisyphus` has a better ticket to pick up.
+command. It rewrites work item bodies into requirements documents, so that `sisyphus` has a better ticket to process.
 It is unattended and can run from cron like `sisyphus`. It keeps its own lock (per repository and label, in
 `~/.local/share/dotharness/spec_prism_flow/locks`), so it does not conflict with a `sisyphus` clone lock. Exit codes
 are 0 (done, nothing to do, or lock held), 1 (config or usage error) and 2 (an item failed). Markers, dry run and

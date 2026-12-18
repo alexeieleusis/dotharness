@@ -43,7 +43,7 @@ def build_generator_prompt(chunk: Chunk, template_text: str, *, forced_split: bo
         "\n### Rough brief (this chunk's own requirements slice)\n\n",
         "This is a self-contained sub-scope of the parent requirements document. It deliberately "
         "contains no sibling or parent context. Run this prompt's full elicitation process against "
-        "it exactly as you would against a whole brief.\n\n",
+        "this rough brief exactly as you would against a whole brief.\n\n",
         chunk.requirements_slice,
         "\n\n## Required output format\n\n",
         "Write your output file starting with exactly one marker line, either `LEAF` or `SPLIT`, "

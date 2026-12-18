@@ -1594,7 +1594,7 @@ def test_prompt_references_but_does_not_restate() -> None:
 def test_prompt_states_the_required_behaviours() -> None:
     text = " ".join(PROMPT.read_text().split())
     for needle in (
-        "save it under the phase file's own name with `.md` kept",
+        "save it under the phase file's own name, keeping the `.md` extension",
         "one after the other",
         "never in parallel",
         "C3",
@@ -1616,7 +1616,7 @@ def test_prompts_ask_for_the_long_handoff_name_with_leaf_suffix() -> None:
     build = PROMPT.parents[2] / "knowledge" / "spec-prism-flow" / "build-execution-prompt.md"
     for path in (PROMPT, build):
         text = " ".join(path.read_text().split())
-        assert "phase file's own name with `.md` kept" in text, path
+        assert "phase file's own name, keeping the `.md` extension" in text, path
         assert "05-c-docs-wording-leaf.md" in text, path
 
 

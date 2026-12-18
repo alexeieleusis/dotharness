@@ -106,7 +106,7 @@ When several sources of guidance apply, resolve conflicts in this order:
 3. **A framework-specific pattern set** (e.g. `patterns/react/`)
 4. **These generic patterns**
 
-The generic patterns are a lens, not a mandate. Never go against a codebase's working conventions to satisfy them.
+The generic patterns are a lens, not a mandate. Never violate a codebase's working conventions to satisfy them.
 
 ---
 

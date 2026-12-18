@@ -26,7 +26,7 @@ Before doing anything, check whether this comment warrants a reply, a fix, or ne
 - A bot or automated notification (Linear, Jira, ticket references, CI summaries)
 - A status report with nothing to react to ("SonarQube: no findings", "Build passed", "Deployed to staging")
 - A plain acknowledgment or compliment with nothing else attached ("LGTM", "Looks good!", "Thanks for the fix!", "Great work!", "Happy with this")
-- A congratulatory or closing remark after an issue has already been resolved, that doesn't raise anything new
+- A congratulatory or closing remark after an issue is already resolved, that doesn't raise anything new
 
 Posting a reply to noise creates more noise. If the comment falls into any of these categories, **do nothing and stop**.
 
@@ -63,17 +63,17 @@ If Step 0 classified this comment as **reply-only**, skip straight to Step 4 —
 1. Read the relevant file(s).
 2. Make the smallest change that satisfies the feedback.
 3. Do **not** fix unrelated issues — stay focused on what was asked.
-4. Draft a reply for the comment — what was changed and why, or a respectful pushback if you disagree. Be specific. Avoid generic phrases like "addressed" or "fixed". If the reply links to a commit (`https://github.com/<REPO>/commit/<HASH>`), note that the link resolves only after the runner's final push succeeds, and not at all if that push fails.
+4. Draft a reply for the comment — what was changed and why, or a respectful pushback if you disagree. Be specific. Avoid generic phrases like "addressed" or "fixed". If the reply links to a commit (`https://github.com/<REPO>/commit/<HASH>`), note that the link works only after the runner's final push succeeds, and not at all if that push fails.
 
 If no code change is needed, skip Step 3 and reply directly in Step 4 with your explanation. No change is needed when the comment turns out to be already fixed, or when you disagree after investigating.
 
-**Describe a reply as "Done", "Fixed", or as having made a change only if you actually edited the file(s) and completed Step 3 with a real commit.** If you only worked out what the fix should be but didn't apply and commit it, that is not done. Either go back and actually make the edit and commit it, or write a reply that accurately says what you found without claiming it's applied.
+**Only say a reply is "Done", "Fixed", or that you made a change if you actually edited the file(s) and completed Step 3 with a real commit.** If you only worked out what the fix should be but didn't apply and commit it, that is not done. Either go back and actually make the edit and commit it, or write a reply that accurately says what you found without claiming it's applied.
 
 ---
 
 ## Step 3 — Commit
 
-**Never amend, rebase, or reset existing commits — including ones from earlier comments addressed in this same run, and even if they touch the same file.** Always create a brand new commit on top of the current HEAD. The runner pushes once, after the last comment of this PR has been addressed, so commits made for earlier comments in this run are still local when you address this comment. Local commits not yet on origin are lost if history is rewritten.
+**Never amend, rebase, or reset existing commits — including ones from earlier comments addressed in this same run, and even if they touch the same file.** Always create a new commit on top of the current HEAD. The runner pushes once, after the last comment of this PR has been addressed, so commits made for earlier comments in this run are still local when you address this comment. Local commits not yet on origin are lost if history is rewritten.
 
 Stage only the files you changed (never `git add -A`). Build `<COMMENT_LINK>` from the comment type:
 - **inline**: `https://github.com/<REPO>/pull/<NUMBER>#discussion_r<COMMENT_ID>`

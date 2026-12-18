@@ -182,8 +182,8 @@ def build_main_duplication_prompt(task: MainDuplicationTask) -> str:
     resolved = task.resolved
     size = resolved.main_to_line - resolved.main_from_line + 1
     parts = [
-        f"A duplication that existed in the base branch (main) was modified or removed by this branch. "
-        f"In main it spanned lines {resolved.main_from_line}-{resolved.main_to_line} ({size} lines) "
+        f"A duplication existed in the base branch (main). This branch modified or removed it. "
+        f"In main, the duplication spanned lines {resolved.main_from_line}-{resolved.main_to_line} ({size} lines) "
         f"of {task.repo_relative}.\n",
         "Main-side block (as it exists in main):",
         task.main_block_text,
@@ -203,7 +203,7 @@ def build_main_duplication_prompt(task: MainDuplicationTask) -> str:
 
     parts.append(
         "\n\nDo these steps in order:\n"
-        "1. Refactor the duplication as it exists in main into a shared helper, and update ALL other "
+        "1. Refactor the duplication as it exists in main into a shared helper. Update ALL other "
         "locations listed above to use it.\n"
         "2. Then re-apply the branch's change (the diff above) on top of the shared helper, preserving "
         "the branch's behavior.\n"

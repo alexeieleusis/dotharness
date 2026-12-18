@@ -66,7 +66,7 @@ SONARQUBE_TOKEN=your_token_here
 SONARQUBE_PROJECT_KEY=your_project_key
 
 # Optional - AI tool will be auto-detected if not specified
-AI_TOOL=claude  # or "opencode" or "pi"; "claude-code" is accepted as an alias of "claude"
+AI_TOOL=claude  # or "opencode" or "pi". "claude-code" is accepted as an alias of "claude"
 
 # Optional - pre-commit hook behaviour (see Pre-commit Hook Compatibility below)
 # PRE_COMMIT_COMMAND=            # empty string = disabled
@@ -382,7 +382,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 # Fix issues and duplications on lines changed by the current branch
 vibe_heal cleanup-pr
 
-# Preview in-scope fixes (the AI tool is invoked; nothing is committed)
+# Preview in-scope fixes (the AI tool is invoked. Nothing is committed)
 vibe_heal cleanup-pr --dry-run
 
 # Compare against another base, only Python files, only MAJOR and above issues
@@ -773,8 +773,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # On pull_request events the default checkout is a detached merge ref;
-          # check out the PR branch so commits can be pushed back to it
+          # On pull_request events the default checkout is a detached merge ref.
+          # Check out the PR branch so commits can be pushed back to it
           ref: ${{ github.head_ref }}
           fetch-depth: 0  # Need full history for branch comparison
 

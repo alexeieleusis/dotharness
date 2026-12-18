@@ -122,5 +122,5 @@ def test_render_block() -> None:
     block = render_leaf_scope_block({"a-leaf": ("src/x.py",), "b-leaf": ()})
     assert "Files prework changed that this leaf may also edit" in block
     assert "a-leaf" in block and "- src/x.py" in block and "b-leaf" not in block
-    assert "remain a stop" in block
+    assert "remains a stop" in block
     assert render_leaf_scope_block({"a": (), "b": ()}) == ""

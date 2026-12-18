@@ -278,7 +278,7 @@ def build_test_layer_section(enabled: bool, summary: str | None) -> str:
             "\n\n## Test Layers\n"
             "The separate test-layer pass could NOT run (backend failure or timeout), so its result is "
             "unknown. Do not say it found no issues. Include a `## Test Layers` subsection in your "
-            "PR-level comment. The subsection must state that the test-layer review did not complete "
+            "PR-level comment. The subsection must state that the test-layer pass did not complete "
             "and needs a re-run."
         )
     return (

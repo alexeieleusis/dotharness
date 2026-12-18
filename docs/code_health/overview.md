@@ -16,7 +16,7 @@ code_health hotspots [--root src] [--since "12 months ago"] [--top 25] [--min-co
 | `--root` | `src` | Directory to scan, relative to the current directory. |
 | `--since` | `12 months ago` | Git `--since` value for churn. |
 | `--top` | `25` | Number of units listed. |
-| `--min-commits` | `2` | Own commits that always qualify a unit under the ownership filter. |
+| `--min-commits` | `2` | Number of own commits that always qualify a unit under the ownership filter. |
 | `--ownership` | `0.25` | Own-commit ratio that qualifies a unit. |
 | `--all` | off | Rank everyone's units instead of only yours. |
 | `--author` | `git config user.email` | Author email used for "mine". |
@@ -24,7 +24,7 @@ code_health hotspots [--root src] [--since "12 months ago"] [--top 25] [--min-co
 | `--unit-strategy` | `react-component` | Unit strategy, `default` or `react-component`. |
 | `--smells` | `react-hooks` | Comma-separated smell provider names. |
 
-Errors (unknown strategy or provider, missing root, not a git repository) print `Error: <message>` and exit 1.
+On errors (unknown strategy or provider, missing root, or not a git repository), the command prints `Error: <message>` and exits 1.
 
 ## Units
 
@@ -64,7 +64,7 @@ The patterns behind these checks live in `src/dotharness/knowledge/patterns/reac
 
 `--json <path>` writes an object with a top-level `schema_version` (currently `1`) and a ranked `units` list.
 Each unit has `key`, `dir`, `slug`, `loc`, `smells`, `smellScore`, `commitsAll`, `commitsMine`, `fixCommits`,
-`churnScore` and `finalScore`. The output does not include per-file contents. The additive fields `ownership`, `blast_radius`
+`churnScore` and `finalScore`. The output does not include per-file contents. The additional fields `ownership`, `blast_radius`
 and `rubber_stamp` appear only when a provider reports them.
 
 ## Parity with the TypeScript script

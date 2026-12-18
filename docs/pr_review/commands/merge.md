@@ -23,10 +23,10 @@ The command merges a PR only when all of these hold. It checks them in this orde
 
 1. The PR was authored by the acting user (a literal login comparison. A blank acting user never matches.)
 2. The PR is open, not a draft, has no conflict, and has no auto-merge request.
-3. Required checks pass (or all checks when none are required). For a stacked PR the required checks are those of the stack root, as in [auto-approve](auto-approve.md#safety-conditions). A required check with no run on the PR does not pass. Only the latest run of each check counts, as in [auto-approve](auto-approve.md#safety-conditions). A PR with no checks passes only when the repo has no active workflows.
+3. Required checks pass. If no checks are required, all checks pass. For a stacked PR the required checks are those of the stack root, as in [auto-approve](auto-approve.md#safety-conditions). A required check with no run on the PR does not pass. Only the latest run of each check counts, as in [auto-approve](auto-approve.md#safety-conditions). A PR with no checks passes only when the repo has no active workflows.
 4. The gate record exists and its head SHA equals the PR's current head SHA.
 5. Changed lines (additions plus deletions, from `gh pr view --json additions,deletions`) are at most `max_changed_lines`.
-6. When `require_all_files_viewed`: the file list is non-empty and every file is marked viewed. The command reads the viewed state fresh on every run and never caches it. A push after the last viewed mark clears it on GitHub.
+6. When `require_all_files_viewed`: the file list is non-empty and every file is marked viewed. The command reads the viewed state fresh on every run and never caches it. A push after the last viewed mark clears the viewed state on GitHub.
 
 The runner pins the merge call `gh pr merge N --repo R --squash --match-head-commit <sha>` to the head SHA it evaluated. Squash is the only method. The runner never uses `--admin`, `--auto` or `--delete-branch`, and never approves.
 
@@ -67,7 +67,7 @@ Unknown keys are rejected. See [configuration](../configuration.md).
 
 ## Gate record
 
-The sisyphus gate-record writer (`write_gate_record` in `dotharness.sisyphus.gaterecord`) writes the evidence that `build.commands` passed on the head SHA. The sisyphus orchestrator calls it from `_Run.gate()`. The path comes from `dotharness.paths.build_gate_record_path`, which this reader also uses, so the reader and the writer cannot drift apart:
+The sisyphus gate-record writer (`write_gate_record` in `dotharness.sisyphus.gaterecord`) writes the evidence that `build.commands` passed on the head SHA. The sisyphus orchestrator calls it from `_Run.gate()`. The path comes from `dotharness.paths.build_gate_record_path`, which this reader also uses, so the reader and the writer cannot use different paths:
 
 - File: `~/.local/share/dotharness/state/<repo-slug>/build_gate_<PR number>.json`
 - Content: `{"head_sha": "<sha>"}` (other keys are ignored)

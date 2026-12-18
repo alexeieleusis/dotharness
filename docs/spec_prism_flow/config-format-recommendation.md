@@ -19,7 +19,7 @@ TOML types them directly. TOML is already in use and validated.
 
 | Section | Keys | Recommended format | Change from today |
 |---|---|---|---|
-| `[agent]` | `backend` | TOML table | Kept; currently unused |
+| `[agent]` | `backend` | TOML table | Kept. Currently unused |
 | `[plan]` | `workspace_dir`, `phase_dir`, `conventions_path` | TOML table of paths | No |
 | `[prose_review]` | `enabled`, `backend`, `model`, `phases` | TOML table | No |
 | `[harness]` | `knowledge_dir` | TOML table | No |
@@ -37,7 +37,7 @@ See [Sections no longer validated](#sections-no-longer-validated).
   `claude` and `opencode`. Any other value raises `ConfigError`.
 - **Recommended format:** keep as a TOML table.
 - **Reason:** a single string.
-- **Change from today:** none. The key is validated; the refine-work-item
+- **Change from today:** none. The key is validated. The refine-work-item
   command uses it to pick its agent backend. No `plan` command reads it.
 
 ### `[plan]`
@@ -55,20 +55,20 @@ See [Sections no longer validated](#sections-no-longer-validated).
 
 - **Keys:** `label`, `repository`, `checkout_path`, and a `[work_items.host]` sub-table.
 - **Types:** `label: str` (required), `repository: str` (required),
-  `checkout_path: Path | None` (optional, `~` expanded). It becomes the host's
-  working directory.
-- **`[work_items.host]`:** `name` (string, the code host; absent means the
-  reference host), `options` (table, needs `name`), `token_cmd` (string). The
-  semantics match `[source.host]` in
+  `checkout_path: Path | None` (optional, `~` expanded). `checkout_path` becomes
+  the host's working directory.
+- **`[work_items.host]`:** `name` is a string: the code host. Absent means the
+  reference host. `options` is a table and needs `name`. `token_cmd` is a
+  string. The semantics match `[source.host]` in
   [Sisyphus configuration](../sisyphus/configuration.md#sourcehost). The loader
   checks types only and never runs `token_cmd`. There is no `disclaimer` key:
   the AI disclaimer stays on.
 - **`[plan]` is not needed:** a config with `[work_items]` and no `[plan]`
-  loads (D-15: `plan` stays a required field, filled with a placeholder whose
-  `workspace_dir` and `phase_dir` raise `ConfigError` when read). A partial
-  `[plan]` still fails. A config with `[plan]` and no `[work_items]` loads with
-  `work_items = None`; `require_work_items()` raises `ConfigError`. A config
-  with neither fails to load.
+  loads. D-15: `plan` stays a required field. It is filled with a placeholder.
+  The placeholder's `workspace_dir` and `phase_dir` raise `ConfigError` when
+  read. A partial `[plan]` still fails. A config with `[plan]` and no
+  `[work_items]` loads with `work_items = None`. `require_work_items()` raises
+  `ConfigError`. A config with neither fails to load.
 - **Language:** no new key. `target_language` controls output language.
 
 ### `[prose_review]`
@@ -122,7 +122,7 @@ model = "<model name>"        # optional override
 `spec_prism_flow` no longer validates `[build]`, `[review]` and `[vibe_heal]`.
 The config loader ignores unknown keys and tables, so an existing config file
 that still contains these sections loads without error. The loader does not check their
-contents: a malformed `[build]` or `[review]` table no longer fails
+contents. A malformed `[build]` or `[review]` table no longer fails
 `spec_prism_flow`, and the values have no effect on it.
 
 Sisyphus owns `[build]`. Sisyphus documents and validates the keys under

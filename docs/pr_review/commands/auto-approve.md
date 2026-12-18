@@ -7,7 +7,7 @@ the PR author has answered the reviewer's comments. It is off until you set
 `[auto_approve].enabled = true`.
 
 Every other command only posts findings and leaves the decision to a human.
-This one deliberately does not leave that to a human (see [`review-requested`](review-requested.md)).
+This one deliberately does not leave the decision to a human (see [`review-requested`](review-requested.md)).
 
 ## Usage
 ```
@@ -42,17 +42,17 @@ nothing and exits 0. It does not even take the lock.
 5. Marks each file with fewer than `viewed_max_lines` modified lines as
    viewed. It approves the PR if its total is fewer than `approve_max_lines`.
    It also approves a PR of any size once all of its files are viewed
-   (marked by you in the GitHub UI, or by this command). That waives only the size limit. The timing rule, the safety conditions, the already-approved check and the head-SHA binding still apply. So the PR author must have commented or pushed after the review first.
+   (marked by you in the GitHub UI, or by this command). That waives only the size limit. The timing rule, the safety conditions, the already-approved check and the head-SHA binding still apply. So the PR author must first have commented or pushed after the review.
 
 Comparisons are strictly "less than". A threshold of `0` never matches, so it
-turns that half of the feature off.
+disables that half of the feature.
 
 ## The timing rule
 
 Nothing happens until the PR author has responded to the reviewer. The
 command looks at the account running it. Once that account has left comments, the PR author must comment or push a commit after the newest of them. Until then, it leaves the PR alone and checks it again on the next run. This is why the command
-is separate from the review commands: it needs to run on a later pass than the
-one that posted the comments.
+is separate from the review commands: it needs to run later than the
+run that posted the comments.
 
 ## The zero-findings rule
 
@@ -66,7 +66,7 @@ Before approving, on the PR's current head commit, the command requires:
 
 - the PR is open, not a draft, and has no merge conflicts;
 - auto-merge is not enabled on it;
-- CI is green. It uses the required checks of the PR's base branch when it has them. It reads nothing else. A stacked PR's base is another open PR's
+- CI is green. It uses the required checks of the PR's base branch when the base branch has them. It reads nothing else. A stacked PR's base is another open PR's
   branch, which has no required checks. For such a PR, the command walks up the stack. It finds the open PR whose head branch is the base, matched by branch name only and with no forks. It then uses that PR's base, and so on, until the base is the default branch or no open PR has it as head. It judges only the checks required at that stack root, so a failing check that is not required does not block this PR. A required name with no run on the PR does not pass. If
   the root has no required checks, or there is no stack, all checks are used.
   The walk stops at 10 levels. A deeper stack, two open PRs with the same head branch, a failed or unreadable lookup, or pending required checks on the root count as unreadable. In that case, nothing is approved. Only the latest run of each check counts. Runs are matched by
@@ -102,12 +102,12 @@ approved, so re-running is safe.
 The command logs a `gh` failure (a read of the PR list, the timing rule, the safety checks or the viewed states, or a failed approval or mark-viewed write) as an error, with `gh`'s stderr for the approval. It does not fail the run. A failed read means no writes for that PR. The command checks every PR again on the next run.
 
 If a git error or an unexpected exception occurs, the command logs it and
-keeps going with the other PRs. A git failure while checking out a PR (for
+continues with the other PRs. A git failure while checking out a PR (for
 example a timeout) skips that PR and is logged at ERROR as
 `PR #N skipped: git failure: <first line of git's stderr>`. The command then
 cleans the working directory and probes it with `git status --porcelain`. If
 the cleanup succeeded and the tree is clean, the command identifies the
 failure and continues with the next PR. Otherwise the loop stops. Either way, a
-cycle that skipped a PR for a git failure never exits 0: it exits non-zero at
+run that skipped a PR for a git failure never exits 0: it exits non-zero at
 the end, and the aggregate error lists the skipped PR numbers. In
 `pr_review run all` this makes `all` exit non-zero.

@@ -144,7 +144,7 @@ PREWORK_PROMPT_MODE = {
     "prompt_title": "Clean up existing code that a plan will modify, for one stack group",
     "stage_label": "pre-work cleanup",
     "handoff_prefix": "prework",
-    "share_clause": " (every file of the group is listed; no share is given)",
+    "share_clause": " (every file of the group is listed, and no share is given)",
 }
 
 
@@ -173,9 +173,10 @@ PREWORK_SCOPE_INTRO = (
     "\n\n"
     "The prework stage already refactored files named by leaf Scope sections. Each section below lists, for one "
     "leaf, files prework changed that this leaf may also edit. Give each leaf's sub-agent that leaf's section only, "
-    "together with its `Scope`; it is not a permission for any other leaf. When you stop a leaf (checkpoint `C5`) "
-    "for editing a file outside the declared Scope, test files and its section, the `detail` of the stop report "
-    "must say the file is outside both the declared scope and the prework-expanded scope, and name both.\n\n"
+    "together with its `Scope`. The section is not a permission for any other leaf. When you stop a leaf "
+    "(checkpoint `C5`) for editing a file outside the declared Scope, test files and the leaf's section, the "
+    "`detail` of the stop report must say the file is outside both the declared scope and the "
+    "prework-expanded scope, and name both.\n\n"
 )
 
 PREWORK_INPUT_FILE = "prework-input.json"  # same schema as the refactor input; a refactor stage never reads it

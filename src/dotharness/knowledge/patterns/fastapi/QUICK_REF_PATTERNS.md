@@ -85,7 +85,7 @@ For error mapping and API tests, see [the convention](./FASTAPI_ORGANIZATION_CON
 | Type/range/format of the payload (`gt=0`, `max_length`, enum) | Pydantic schema |
 | Business limits, uniqueness, state transitions, pricing | `domain.py` |
 | Anything needing fetched data | `domain.py`, data passed in by the service |
-| Authorization rule | `domain.py` (takes the principal). Authentication is handled by a `Depends` |
+| Authorization rule | `domain.py` (takes the principal). A `Depends` handles authentication. |
 | Fetch/save, query building, ORM models | adapter |
 | Commit/rollback | unit of work (session dependency), not repositories or domain |
 | `now()`, `uuid4()`, env, settings | injected providers |
@@ -104,7 +104,7 @@ For error mapping and API tests, see [the convention](./FASTAPI_ORGANIZATION_CON
 Does every I/O in this path have an awaitable client (AsyncSession, httpx.AsyncClient)?
   yes -> async def route + async service (await everything)
   no  -> def route + def service (runs in the threadpool)
-Never: blocking call inside async def. Escape hatch: run_in_threadpool.
+Never: blocking call inside async def. Workaround: run_in_threadpool.
 ```
 
 **Schema or domain validation?**

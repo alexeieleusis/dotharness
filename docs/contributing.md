@@ -32,15 +32,15 @@ decisions and the contract for I-3 to I-5 are in
 
 Each coding-agent CLI is one `Backend` (a `Protocol` in `src/dotharness/backends/__init__.py`)
 registered in a registry. `ai_backend.launch`, `select_backend`, the config validators and the
-`vibe_heal` factory all ask the registry, so no consumer branches on a backend name. To add one:
+`vibe_heal` factory all ask the registry. No consumer branches on a backend name. To add one:
 
 1. Add a member to `BackendName` in `backends/__init__.py`. It is a `StrEnum`, the one typed place
    for permitted names. `tests/backends` asserts that the enum and the registry agree.
-2. Create `src/dotharness/backends/<name>.py`. It holds a frozen options dataclass: every flag is
+2. Create `src/dotharness/backends/<name>.py`. It holds a frozen options dataclass. Every flag is
    off by default, and callers choose the flags. It also holds a `build_<name>_command` argv
-   builder and a class that sets
-   `name`, `executable`, `survivor_process_name` (`None` skips the post-timeout `pgrep -x` check),
-   `options_type`, `build_command` and `prompt_reference`. Subclass `BackendBase` to get no-op
+   builder. It also holds a class that sets `name`, `executable`, `survivor_process_name`,
+   `options_type`, `build_command` and `prompt_reference`. Setting `survivor_process_name` to
+   `None` skips the post-timeout `pgrep -x` check. Subclass `BackendBase` to get no-op
    `before_run` and `monitor_cwd` hooks. Override them only when the CLI needs a pre-flight check or
    a cwd monitor. End the module with `register(<Name>Backend())`.
 3. Import the module at the bottom of `backends/__init__.py` so that importing the package

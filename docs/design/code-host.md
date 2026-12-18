@@ -1,6 +1,8 @@
 # Code host: capability interfaces and direct gh user inventory
 
-Status: Phase 4 (#196) is implemented. The package `src/dotharness/code_host/` holds the interfaces, the reference host (`reference.py`, `reference_gh.py`), the in-memory fake and the conformance suite. Vibe-heal (Phase 1, #193), sisyphus (Phase 2, #194) and pr-review (Phase 3, #195) call only the capability interfaces. The interface version is 5: Phase 4 added `Discussion.comments_script()` (version 3, see "Phase 4 outcome" below), #242 added the required `Repository.origin_matches` (version 4) and #362 added `WorkItems.update_body`, `WorkItems.post_comment` and `HostLimits.max_work_item_body_chars` (version 5). Ticket fetch and render (`make_ticket_fetcher`, `render_ticket`, `parse_host_number`, `HostRepository`, `HostTicketError`) live in `code_host/ticket.py` and use capabilities only; `sisyphus/hostticket.py` and `sisyphus/pick.py` re-export them. `gh` and `GITHUB_TOKEN`/`GH_TOKEN` occur in `src/` only inside the reference implementation (`code_host/reference.py`, `code_host/reference_gh.py`, `code_host/scripts/pr-comments.py`) and its test double. All `GitHub*` rename aliases and the `gh_token_cmd` key are removed. The Inventory and Decision log below describe the code as audited before each phase and are kept as the record.
+Status: Phase 4 (#196) is implemented. The package `src/dotharness/code_host/` holds the interfaces, the reference host (`reference.py`, `reference_gh.py`), the in-memory fake and the conformance suite. Vibe-heal (Phase 1, #193), sisyphus (Phase 2, #194) and pr-review (Phase 3, #195) call only the capability interfaces. The interface version is 5. Phase 4 added `Discussion.comments_script()` (version 3, see "Phase 4 outcome" below). #242 added the required `Repository.origin_matches` (version 4). #362 added `WorkItems.update_body`, `WorkItems.post_comment` and `HostLimits.max_work_item_body_chars` (version 5).
+
+Ticket fetch and render (`make_ticket_fetcher`, `render_ticket`, `parse_host_number`, `HostRepository`, `HostTicketError`) live in `code_host/ticket.py` and use capabilities only. `sisyphus/hostticket.py` and `sisyphus/pick.py` re-export them. `gh` and `GITHUB_TOKEN`/`GH_TOKEN` occur in `src/` only inside the reference implementation (`code_host/reference.py`, `code_host/reference_gh.py`, `code_host/scripts/pr-comments.py`) and its test double. All `GitHub*` rename aliases and the `gh_token_cmd` key are removed. The Inventory and Decision log below describe the code as audited before each phase and are kept as the record.
 
 This page is the contract for Phases 1 to 4 (#193 to #196). Sections: Inventory, Phase split, Rename plan, Interfaces,
 Models, Error model, Declarations, Factory and selection, Conformance suite and in-memory fake, and the Decision log
@@ -56,7 +58,7 @@ One id namespace. Every entry is decided. The entry gives the rationale.
 | DEC-41 | B-ERR-2 asserts the error type and `write` flag, not retry-safety. | The model defines no idempotency promise. |
 | DEC-42 | Removing an absent label is a no-op. | The Interfaces section names no error for it. |
 | DEC-43 | Agent child processes receive `GH_TOKEN` as well as `GITHUB_TOKEN` (before Phase 4 only `GITHUB_TOKEN`). This closes open decision OD-3 and is the one accepted exception to the "same names" rule of DEC-6. Host-run `gh` calls get `GH_TOKEN` only. | `gh` reads `GH_TOKEN` before `GITHUB_TOKEN`, so one credential under both names keeps every agent-run `gh` call on the host's token regardless of the inherited environment. The value is the same credential already present under `GITHUB_TOKEN`, so no new secret reaches the child. Cost: code that logs or forwards the environment, or a tool that reads `GH_TOKEN` first, now sees the token under a second name that the previous release did not expose. Operators who forward agent environments must treat both names as secret. |
-| DEC-44 | Superseded in review of #196: a sisyphus (or vibe-heal) run without `[source.host] token_cmd` keeps `gh`'s own authentication, as before Phase 4. The factory supplies `DEFAULT_TOKEN_CMD` (`gh auth token`) to `Session.credential()` only, which pr-review calls for the agent environment. Host-run `gh` calls get `GH_TOKEN` only when a token command is configured. | The ticket and #192 say default behavior must not change. A host whose `gh` authenticates through an environment token or a keyring `gh auth token` cannot read keeps working. The loader still has no default and runs nothing. |
+| DEC-44 | Superseded in review of #196: a sisyphus (or vibe-heal) run without `[source.host] token_cmd` keeps `gh`'s own authentication, as before Phase 4. The factory supplies `DEFAULT_TOKEN_CMD` (`gh auth token`) to `Session.credential()` only, which pr-review calls for the agent environment. Host-run `gh` calls get `GH_TOKEN` only when a token command is configured. | The ticket and #192 say default behavior must not change. A host whose `gh` authenticates through an environment token, or through a keyring that `gh auth token` cannot read, keeps working. The loader still has no default and runs nothing. |
 | DEC-45 | Accepted with a mitigation: the sisyphus `gh` calls move from a 3600 s limit to the 30 s default, except `ChangeRequests.create_draft` and `WorkItems.list_open`, which declare 3600.0 s per operation (`_SLOW_REPO_TIMEOUT_SECONDS` in `code_host/reference.py`). | `pr create` and `issue list` on a large repository can exceed 30 s. A timeout on `create_draft` is `CodeHostTimeoutError(write=True)` for a write that may have taken effect, and consumers must not retry it, so the old limit is kept for exactly the two calls that can be slow. Every other sisyphus call stays on the 30 s default. |
 
 ## Inventory
@@ -113,14 +115,14 @@ must be zero. A row moves between phases only by editing its table.
 | Row id | Operation | Today's gh call | File and function | Owner | Status |
 | --- | --- | --- | --- | --- | --- |
 | INV-SY-01 | gh runner with `GH_TOKEN`, no `--repo`, cwd = dedicated clone | `gh_argv(*args)` with env `{"GH_TOKEN": token}` | `pick.py` `GhCli` (built in `cli.py` `default_services`) | Ses | migrated (Phase 2) |
-| INV-SY-02 | remove label from work item | `issue edit N --remove-label L` (`LabelRemovalError`) | `pick.py` `GhLabelRemover.remove_label`; `cli.py` `GhTimeboundLabelRemover` (10 s subclass) | WI | migrated (Phase 2) |
+| INV-SY-02 | remove label from work item | `issue edit N --remove-label L` (`LabelRemovalError`) | `pick.py` `GhLabelRemover.remove_label` and `cli.py` `GhTimeboundLabelRemover` (10 s subclass) | WI | migrated (Phase 2) |
 | INV-SY-03 | list candidate work items | `issue list --state open --assignee A --label L --limit 100 --json ...` | `pick.py` `GitHubIssueTracker.list_candidates` | WI | migrated (Phase 2) |
 | INV-SY-04 | find CRs that close an issue (reference lookup) | `issue view N --json closedByPullRequestsReferences`, then per reference `pr view R --json number,state` | `pick.py` `GhPullRequestLookup.linked_prs` | WI (see Owner justifications 5, R-INV-2) | migrated (Phase 2) |
 | INV-SY-05 | find CRs that mention an issue (body scan) | repo-wide `pr list --state open --limit 200 --json body` | `pick.py` `GhPullRequestLookup.open_pr_bodies` (`limit=200`) | WI (see Owner justifications 5, R-INV-2) | migrated (Phase 2) |
 | INV-SY-06 | find open CR for a branch | `pr list --head B --state open --json number,url` | `cli.py` `GhPullRequestClient.find_pr` | CR | migrated (Phase 2) |
-| INV-SY-07 | read CR state (number, state, headRefOid) | `pr view <number or branch> --json number,state,headRefOid` | `cli.py` `GhPullRequestClient.pr_state`; consumed by `cleanup.py` `PrInfo` | CR | migrated (Phase 2) |
+| INV-SY-07 | read CR state (number, state, headRefOid) | `pr view <number or branch> --json number,state,headRefOid` | `cli.py` `GhPullRequestClient.pr_state`, consumed by `cleanup.py` `PrInfo` | CR | migrated (Phase 2) |
 | INV-SY-08 | open a draft CR | `pr create --draft --head B --base BASE --title T --body B` (`GitHubError`) | `cli.py` `GhPullRequestClient.open_pr` | CR | migrated (Phase 2) |
-| INV-SY-09 | CR state by number | `pr view N --json state`; `PR_STATE_TIMEOUT = 10.0`; `PickError` on empty | `cli.py` `GhPrStateLookup` | CR | migrated (Phase 2) |
+| INV-SY-09 | CR state by number | `pr view N --json state`. `PR_STATE_TIMEOUT = 10.0`. `PickError` on empty | `cli.py` `GhPrStateLookup` | CR | migrated (Phase 2) |
 | INV-SY-10 | read default branch | `repo view --json defaultBranchRef` | `cli.py` `default_services` (nested default-branch reader) | Repo | migrated (Phase 2) |
 | INV-SY-11 | resolve token via command | `token_cmd`, `shlex.split`, no shell, `TOKEN_CMD_TIMEOUT = 30`, `ConfigError`, no default | `cli.py` `run_token_cmd` (called in `default_services`) | Ses | migrated (Phase 2) |
 | INV-SY-12 | config field `[source.host].token_cmd` | parsed only, never executed | `sisyphus/config.py` `HostSource.token_cmd` | Ses (declares the INV-SY-11 input) | migrated (Phase 2) |
@@ -139,8 +141,8 @@ Consumers: `vibe_heal/review/orchestrator.py`, `vibe_heal/cli.py`.
 | Row id | Operation | Today's gh call | File and function | Owner | Status |
 | --- | --- | --- | --- | --- | --- |
 | INV-VH-01 | check host tool installed | `gh --version` (10 s) | `validate_installed` | Ses | migrated (Phase 1) |
-| INV-VH-02 | read field of current-branch CR | `pr view --json FIELD` (30 s); `NoOpenPrError` | `_view_pr_field` | CR | migrated (Phase 1) |
-| INV-VH-03 | post review with inline comments | `api --method POST /repos/OWNER_REPO/pulls/N/reviews --input -`; `_MAX_INLINE_COMMENTS = 50`, `_MAX_REVIEW_BODY_CHARS = 60_000`; 60 s | `post_review` | Disc | migrated (Phase 1) |
+| INV-VH-02 | read field of current-branch CR | `pr view --json FIELD` (30 s). `NoOpenPrError` | `_view_pr_field` | CR | migrated (Phase 1) |
+| INV-VH-03 | post review with inline comments | `api --method POST /repos/OWNER_REPO/pulls/N/reviews --input -`. `_MAX_INLINE_COMMENTS = 50`, `_MAX_REVIEW_BODY_CHARS = 60_000`. 60 s | `post_review` | Disc | migrated (Phase 1) |
 | INV-VH-04 | fallback top-level comment when review post fails | second `gh_argv` call (line ~204) | `post_review` fallback | Disc | migrated (Phase 1) |
 | INV-VH-05 | resolve owner/repo | `repo view --json owner,name --jq ...` | `_get_owner_repo` | Repo | migrated (Phase 1) |
 | INV-VH-06 | resolve owner/repo fallback | `git remote get-url origin` through `_run_gh`, parsed by `_parse_remote_url` | `_get_owner_repo` | Repo (the git primitive stays in git code, and the identity it yields becomes a RepositoryRef) | migrated (Phase 1) |
@@ -157,13 +159,13 @@ removed in Phase 4: only `host_token_cmd` exists.
 
 | Row id | Operation | Today's gh call | File and function | Owner | Status |
 | --- | --- | --- | --- | --- | --- |
-| INV-PR-01 | resolve token via command | `gh_token_cmd` (default `gh auth token`), `shell=True`, `TIMEOUT_GH = 30`; `RuntimeError` on timeout or empty | `common.py` `get_gh_token` | Ses | migrated (Phase 3) |
+| INV-PR-01 | resolve token via command | `gh_token_cmd` (default `gh auth token`), `shell=True`, `TIMEOUT_GH = 30`. `RuntimeError` on timeout or empty | `common.py` `get_gh_token` | Ses | migrated (Phase 3) |
 | INV-PR-02 | read CR state | `pr view N --repo R --json state --jq .state` | `common.py` `is_pr_open` | CR | migrated (Phase 3) |
 | INV-PR-03 | resolve acting user | `api user --jq .login` (fails open, returns "") | `common.py` `get_current_user` | Ses | migrated (Phase 3) |
 | INV-PR-04 | read CR by number, caller-chosen fields | `pr view N --repo R --json <fields>` | `common.py` `pr_from_url` | CR | migrated (Phase 3) |
 | INV-PR-05 | read requested reviewers | `pr view --json reviewRequests` | `common.py` `get_requested_reviewers` | CR | migrated (Phase 3) |
 | INV-PR-06 | request a reviewer | `pr edit N --add-reviewer L` | `common.py` `add_reviewer` | CR | migrated (Phase 3) |
-| INV-PR-07 | page a list endpoint (transport) | `api --method GET PATH -F per_page=100 -F page=P` | `common.py` `_fetch_page` (used by `fetch_all_pages`) | CR (shared transport; each caller's row owns its semantics) | migrated (Phase 3) |
+| INV-PR-07 | page a list endpoint (transport) | `api --method GET PATH -F per_page=100 -F page=P` | `common.py` `_fetch_page` (used by `fetch_all_pages`) | CR (shared transport. Each caller's row owns its semantics) | migrated (Phase 3) |
 | INV-PR-08 | read work item (title, body) | `issue view N --repo R --json number,title,body` (`_IssueFetchError`) | `common.py` `_fetch_issue` | WI | migrated (Phase 3) |
 | INV-PR-09 | resolve CR's linked work items | per-reference `issue view` over `closingIssuesReferences` | `common.py` `_resolve_native_linked_tickets` (calls `_fetch_issue`) | WI | migrated (Phase 3) |
 | INV-PR-10 | post CR-level comment ("no linked ticket") | `pr comment N --repo R --body B` | `common.py` `post_no_linked_ticket_comment` | Disc | migrated (Phase 3) |
@@ -174,8 +176,8 @@ removed in Phase 4: only `host_token_cmd` exists.
 | INV-PR-15 | read CR head revision | `pr view --json headRefOid --jq` | `common.py` `get_pr_head_sha` | CR | migrated (Phase 3) |
 | INV-PR-16 | read CR description | `pr view --json title,body --jq` | `common.py` `get_pr_description` | CR | migrated (Phase 3) |
 | INV-PR-17 | read review-thread state | `api graphql` (`GRAPHQL_QUERY_REVIEW_THREAD_STATE`, cursor paging) | `common.py` `_fetch_review_threads_page` | Disc | migrated (Phase 3) |
-| INV-PR-18 | fetch CR comments via child process | runs `scripts/pr-comments.py fetch` (`PR_COMMENTS_SCRIPT_PATH`); the script's gh calls are INV-LO-02..03 | `common.py` `fetch_pr_comments`; callers `focused_review.py`, `address_comments.py`, `regret_review.py` | Disc | migrated (Phase 3) |
-| INV-PR-19 | run a gh command with timeout mapping (transport) | `gh_argv(*args)` via `run_cmd`; timeout becomes exit 124 | `ci_checks.py` `gh` (aliased `_gh` in `ci_fix.py`, `merge.py`; imported as `gh` in `auto_approve_github.py`) | Chk (shared transport; rows below own semantics) | migrated (Phase 3) |
+| INV-PR-18 | fetch CR comments via child process | runs `scripts/pr-comments.py fetch` (`PR_COMMENTS_SCRIPT_PATH`). The script's gh calls are INV-LO-02..03 | `common.py` `fetch_pr_comments`, with callers `focused_review.py`, `address_comments.py`, `regret_review.py` | Disc | migrated (Phase 3) |
+| INV-PR-19 | run a gh command with timeout mapping (transport) | `gh_argv(*args)` via `run_cmd`. Timeout becomes exit 124 | `ci_checks.py` `gh` (aliased `_gh` in `ci_fix.py` and `merge.py`, imported as `gh` in `auto_approve_github.py`) | Chk (shared transport. Rows below own semantics) | migrated (Phase 3) |
 | INV-PR-20 | read check buckets of a CR | `pr checks N --repo R --json ... [--required]` | `ci_checks.py` `_read_buckets` | Chk | migrated (Phase 3) |
 | INV-PR-21 | list open CRs by head branch | `pr list --head B` | `ci_checks.py` `_open_prs_with_head` | CR | migrated (Phase 3) |
 | INV-PR-22 | read required check names of stack root | `pr checks ROOT --repo R --required --json name` | `ci_checks.py` `_read_root_required_names` | Chk | migrated (Phase 3) |
@@ -183,12 +185,12 @@ removed in Phase 4: only `host_token_cmd` exists.
 | INV-PR-24 | list workflows | `api repos/R/actions/workflows?per_page=100` | `ci_checks.py` `repo_has_workflows` | Chk | migrated (Phase 3) |
 | INV-PR-25 | read failing-run log | `run view --job ID` or `run view RUN --repo R --log-failed` | `ci_fix.py` `_read_failed_log` (`CiFixError`) | Chk | migrated (Phase 3) |
 | INV-PR-26 | read failing job (step name) | `api repos/R/actions/jobs/ID` | `ci_fix.py` `_failed_step_from_api` | Chk | migrated (Phase 3) |
-| INV-PR-27 | list own open CRs (`run_gh` seam) | `pr list` / `pr view` via the `run_gh` parameter; plus `pr list --search user-review-requested:@me --limit 500` | `auto_approve_github.py` `list_own_open_prs`; `auto_approve.py` `_list_prs` (`AutoApproveError`) | CR | migrated (Phase 3) |
+| INV-PR-27 | list own open CRs (`run_gh` seam) | `pr list` / `pr view` via the `run_gh` parameter. Plus `pr list --search user-review-requested:@me --limit 500` | `auto_approve_github.py` `list_own_open_prs` and `auto_approve.py` `_list_prs` (`AutoApproveError`) | CR | migrated (Phase 3) |
 | INV-PR-28 | read CR commits (commit clock) | `pr view N --repo R --json commits` via `gh_argv` + `run_cmd` | `auto_approve_github.py` `_fetch_pr_commits` | CR | migrated (Phase 3) |
 | INV-PR-29 | read per-file viewed state | `api graphql` (`_FILES_QUERY`, paged) | `auto_approve_github.py` `read_viewed_states` / `_read_files_page` | CR (see Owner justifications 2) | migrated (Phase 3) |
 | INV-PR-30 | mark file viewed (write) | `api graphql` `markFileAsViewed` mutation | `auto_approve_github.py` `_mark_one` | CR (see Owner justifications 2) | migrated (Phase 3) |
 | INV-PR-31 | approve a CR at a head revision | `api --method POST repos/R/pulls/N/reviews -f event=APPROVE -f commit_id=SHA` | `auto_approve_github.py` `_post_approval` | CR (see Owner justifications 1) | migrated (Phase 3) |
-| INV-PR-32 | read CR merge state; read acting user's approval state | `pr view --json mergeable,autoMergeRequest,isDraft,state,headRefOid,baseRefName`; approvals via `fetch_all_pages` reviews (INV-PR-07) | `auto_approve_github.py` `_read_pr_state`; `_read_approval_state`; `_check_approval_safety` | CR (see Owner justifications 3) | migrated (Phase 3) |
+| INV-PR-32 | read CR merge state and the acting user's approval state | `pr view --json mergeable,autoMergeRequest,isDraft,state,headRefOid,baseRefName`. Approvals via `fetch_all_pages` reviews (INV-PR-07) | `auto_approve_github.py` `_read_pr_state`, `_read_approval_state` and `_check_approval_safety` | CR (see Owner justifications 3) | migrated (Phase 3) |
 | INV-PR-33 | read changed-line counts | `pr view --json additions,deletions` via `ci_checks.gh` | `merge.py` `_read_changed_lines` | CR | migrated (Phase 3) |
 | INV-PR-34 | merge a CR (squash, head-pinned) | `pr merge N --repo R --squash --match-head-commit SHA` (`MergeError`) | `merge.py` `_process_pr` | CR | migrated (Phase 3) |
 | INV-PR-35 | commit to CRs lookup | `api repos/R/commits/SHA/pulls` | `regret_review.py` `_resolve_commit_prs` | CR (see Owner justifications 4) | migrated (Phase 3) |
@@ -200,10 +202,10 @@ removed in Phase 4: only `host_token_cmd` exists.
 | INV-PR-41 | list review-requested CRs (author loop) | `pr list --search user-review-requested:@me --json ... --limit` | `review_requested.py` `_get_prs` | CR | migrated (Phase 3) |
 | INV-PR-42 | list reviews, has user approved | `api --method GET repos/R/pulls/N/reviews -F per_page=100 -F page=P` loop | `review_requested.py` `_has_user_approved` | CR (see Owner justifications 3) | migrated (Phase 3) |
 | INV-PR-43 | list own CRs by flag | `pr list <flag> @me --json` (returns None on failure) | `self_review.py` `_list_prs_by_flag` | CR | migrated (Phase 3) |
-| INV-PR-44 | build subprocess env with `GITHUB_TOKEN` | `build_subprocess_env(..., gh_token)` | `focused_review.py`, `review_prs.py`, `auto_approve.py`, `merge.py`, `ci_fix.py`, `self_review.py`, `review_requested.py`, `address_comments.py` (all `_run_locked`); `local_review/review.py`, `local_review/address.py`, `local_review/git.py` (no token passed) | Ses | migrated (Phase 3) |
+| INV-PR-44 | build subprocess env with `GITHUB_TOKEN` | `build_subprocess_env(..., gh_token)` | `focused_review.py`, `review_prs.py`, `auto_approve.py`, `merge.py`, `ci_fix.py`, `self_review.py`, `review_requested.py`, `address_comments.py` (all `_run_locked`). `local_review/review.py`, `local_review/address.py`, `local_review/git.py` (no token passed) | Ses | migrated (Phase 3) |
 | INV-PR-45 | hand-built `{**env, "GITHUB_TOKEN": ...}` dict | env literal | `focused_review.py`, `review_requested.py`, `self_review.py` `_build_backend` (reads `env.get("GITHUB_TOKEN")`, `RuntimeError` if empty), `ci_fix.py` `_agent_fix_and_push`, `address_comments.py` | Ses | migrated (Phase 3) |
 | INV-PR-46 | check gh installed | `shutil.which("gh")` | `pr_review/cli.py` `cmd_validate` | Ses | migrated (Phase 3) |
-| INV-PR-47 | config default / template | `gh_token_cmd = "gh auth token"` | `pr_review/cli.py` `TEMPLATE`; `pr_review/config.py` `gh_token_cmd` field and TOML default | Ses | migrated (Phase 3) |
+| INV-PR-47 | config default / template | `gh_token_cmd = "gh auth token"` | `pr_review/cli.py` `TEMPLATE` and `pr_review/config.py` `gh_token_cmd` field and TOML default | Ses | migrated (Phase 3) |
 
 Error types (error surface of the rows): `_IssueFetchError` (INV-PR-08, `common.py`, deleted in Phase 3. Work-item read failures
 are `CodeHostError`), `MergeError` (INV-PR-34),
@@ -215,10 +217,10 @@ exists at the audited commit. Consumers of INV-PR-07 that are not direct gh call
 
 | Row id | Operation | Today's gh call | File and function | Owner | Status |
 | --- | --- | --- | --- | --- | --- |
-| INV-LO-01 | shared argv/env helpers | `GH = "gh"`, `gh_argv`, `build_subprocess_env` (sets `GITHUB_TOKEN`) | `gh.py`; moved to `code_host/reference_gh.py` (`GH`, `gh_argv`; the token branch of `build_subprocess_env` was dropped) | Ses | migrated (Phase 4) |
+| INV-LO-01 | shared argv/env helpers | `GH = "gh"`, `gh_argv`, `build_subprocess_env` (sets `GITHUB_TOKEN`) | `gh.py`, moved to `code_host/reference_gh.py` (`GH`, `gh_argv`. The token branch of `build_subprocess_env` was dropped) | Ses | migrated (Phase 4) |
 | INV-LO-02 | script: resolve CR for current branch | `run(["gh","pr","view","--json","number"])` | `scripts/pr-comments.py` `get_pr_number` | CR | migrated (Phase 4) |
 | INV-LO-03 | script: read comments, paginated | `run(["gh", *args])` in `gh_json` / `gh_json_paginated` | `scripts/pr-comments.py` | Disc | migrated (Phase 4) |
-| INV-LO-04 | script: post comment / reply | `gh api PATH -X POST -F body=@-` | `scripts/pr-comments.py` `_post_reply` (line ~243) | Disc | migrated (Phase 4). `reply` now appends the disclaimer itself (see "Disclaimer" under Discussion; `--no-disclaimer` or `PR_COMMENTS_NO_DISCLAIMER` opts out) |
+| INV-LO-04 | script: post comment / reply | `gh api PATH -X POST -F body=@-` | `scripts/pr-comments.py` `_post_reply` (line ~243) | Disc | migrated (Phase 4). `reply` now appends the disclaimer itself (see "Disclaimer" under Discussion. `--no-disclaimer` or `PR_COMMENTS_NO_DISCLAIMER` opts out) |
 | INV-LO-05 | script: add reviewer | `gh pr edit N --add-reviewer a,b` | `scripts/pr-comments.py` `_request_re_review` (line ~305) | CR | migrated (Phase 4) |
 | INV-LO-06 | docs copy: same operations, `gh_paginated(endpoint)` | as INV-LO-02..05 | `docs/pr_review/scripts/pr-comments.py` (outside `src/dotharness/`. First-line note: "Historical: describes the pre-migration tools/pr-review (harness) tool. Not maintained.") | Disc (dominant operation, and the copy is not migrated) | none: deleted in Phase 4 |
 
@@ -332,9 +334,9 @@ commit: 12 + 7 + 47 + 6 = 72 rows).
 | Phase | Issue | Rows | Users (file and symbol) |
 | --- | --- | --- | --- |
 | 1 | #193 | `INV-VH-01` .. `INV-VH-07` | `vibe_heal/review/github.py` (`GitHubReviewClient`) |
-| 2 | #194 | `INV-SY-01` .. `INV-SY-12` | `sisyphus/pick.py` (`GhCli`, `GhLabelRemover`, `GhPullRequestLookup`, candidate lister); `sisyphus/cli.py` (`GhPullRequestClient`, `GhPrStateLookup`, `run_token_cmd` and its env); `sisyphus/config.py` `HostSource.token_cmd` (INV-SY-12, same package as `run_token_cmd`) |
+| 2 | #194 | `INV-SY-01` .. `INV-SY-12` | `sisyphus/pick.py` (`GhCli`, `GhLabelRemover`, `GhPullRequestLookup`, candidate lister). `sisyphus/cli.py` (`GhPullRequestClient`, `GhPrStateLookup`, `run_token_cmd` and its env). `sisyphus/config.py` `HostSource.token_cmd` (INV-SY-12, same package as `run_token_cmd`) |
 | 3 | #195 | `INV-PR-01` .. `INV-PR-47` | `pr_review/runners/*` (`common.py`, `ci_checks.py`, `ci_fix.py`, `auto_approve.py`, `auto_approve_github.py`, `merge.py`, `regret_review.py`, `address_comments.py`, `review_requested.py`, `self_review.py`, `focused_review.py`, `review_prs.py`), `pr_review/cli.py`, `pr_review/config.py` |
-| 4 | #196 | `INV-LO-01` .. `INV-LO-05` | `gh.py` (`GH`, `gh_argv`; now `code_host/reference_gh.py`); `pr-comments.py` (now `code_host/scripts/pr-comments.py`); removal of the rename aliases; final grep check |
+| 4 | #196 | `INV-LO-01` .. `INV-LO-05` | `gh.py` (`GH`, `gh_argv`, now `code_host/reference_gh.py`). `pr-comments.py` (now `code_host/scripts/pr-comments.py`). Removal of the rename aliases. Final grep check |
 | none | filed in #196 (DEC-2) | `INV-LO-06` | `docs/pr_review/scripts/pr-comments.py`: inventoried only, never migrated. Deleted in Phase 4. Its Inventory cell reads "none: not migrated". This is the single allowed exception to "one removing phase per row". |
 
 INV-LO-06 sits in the `leftovers` table of the Inventory for grouping only. Its removing phase is "none", so it is excluded
@@ -474,14 +476,14 @@ and new names never name a third-party host. The "Old name" column quotes existi
 | --- | --- | --- | --- | --- | --- | --- |
 | REN-01 | module `dotharness.gh` | `src/dotharness/gh.py` | `dotharness.code_host.reference` (module path fixed by Phase 1) | 1 | Old module stays a re-export shim until Phase 4 (R3). INV-LO-01 | Package location is `src/dotharness/code_host/`. **Phase 4:** `dotharness.gh` was moved to `dotharness.code_host.reference_gh` and the shim is removed. |
 | REN-02 | `GH = "gh"` | `gh.py` | `REFERENCE_CLI = "gh"` in the reference module | 1 | Alias `GH` (R3) | The string `"gh"` is the executable name and does not change. The `GH` in `tests/sisyphus/test_pick.py` is a different object (REN-25). **Phase 4:** the alias `GH` is removed. `GH` lives in `code_host/reference_gh.py`. |
-| REN-03 | `gh_argv(*args)` | `gh.py`; callers in `vibe_heal/review/github.py`, `sisyphus/pick.py`, `pr_review/runners/*` and tests (49 grep hits) | `reference_argv(*args)` (reference module only) | 1 (defined). Consumers stop in 1 (vibe-heal), 2 (sisyphus), 3 (pr-review) | Alias `gh_argv` (R3) | Returns `[REFERENCE_CLI, *args]`. Semantics unchanged. Consumers call capability interfaces and stop building argv. **Phase 4:** the alias `gh_argv` is removed. `gh_argv` is defined in `code_host/reference_gh.py` and used only inside the reference implementation. |
+| REN-03 | `gh_argv(*args)` | `gh.py`, callers in `vibe_heal/review/github.py`, `sisyphus/pick.py`, `pr_review/runners/*` and tests (49 grep hits) | `reference_argv(*args)` (reference module only) | 1 (defined). Consumers stop in 1 (vibe-heal), 2 (sisyphus), 3 (pr-review) | Alias `gh_argv` (R3) | Returns `[REFERENCE_CLI, *args]`. Semantics unchanged. Consumers call capability interfaces and stop building argv. **Phase 4:** the alias `gh_argv` is removed. `gh_argv` is defined in `code_host/reference_gh.py` and used only inside the reference implementation. |
 | REN-04 | `build_subprocess_env(path_prepend, env_vars, gh_token=None)` | `gh.py` | Function name KEEPS. Parameter `gh_token` becomes `host_token`. | 3 | During transition the function accepts both `gh_token=` and `host_token=`. If both are given, `host_token` wins. Removal of the `gh_token=` keyword: R3 on `gh_token=` | Sets `env["GITHUB_TOKEN"]` when the token is truthy (variable name: Child-agent environment). All `pr_review` runners pass it positionally. `local_review/review.py`, `local_review/address.py` and `local_review/git.py` pass no token. Only the parameter name changes. **Phase 4:** `build_subprocess_env` and its token branch are removed with `gh.py`. Runners use `common.build_agent_base_env`, and the host adds credential variables (`Session.agent_environment`). |
 | REN-05 | local variable `gh_token` | `pr_review/runners/*.py` (`focused_review`, `ci_fix`, `self_review`, `auto_approve`, `review_requested`, `address_comments`, `review_prs`, `merge`) | `host_token` | 3 | none (local name, not importable) | Internal rename. |
-| REN-06 | `get_gh_token(gh_token_cmd)` | `pr_review/runners/common.py` | `get_host_token(token_cmd)` | 3 | Alias `get_gh_token` (R3). R5 applies | Phase 3 ran the command with `shell=True`; Phase 4 runs it through `shlex.split` with no shell (DEV-6). The default string `gh auth token` is not moved or changed (REN-31). Imported by 8 runner modules and patched in tests. **Phase 4:** the alias `get_gh_token` is removed. |
-| REN-07 | `PR_COMMENTS_SCRIPT_PATH` | `pr_review/runners/common.py`; used by `focused_review`, `address_comments`, `regret_review` | KEEP | n/a | n/a | It names a script path, not a host. The script is stdlib only, runs as a child process and must not import `dotharness` (F-DUP-8 in `docs/design/shared-async-layer.md`). **Phase 4:** the value is derived from the reference host (`src/dotharness/code_host/scripts/pr-comments.py`). Runners call `Discussion.comments_script()` (DEC-8). |
+| REN-06 | `get_gh_token(gh_token_cmd)` | `pr_review/runners/common.py` | `get_host_token(token_cmd)` | 3 | Alias `get_gh_token` (R3). R5 applies | Phase 3 ran the command with `shell=True`. Phase 4 runs it through `shlex.split` with no shell (DEV-6). The default string `gh auth token` is not moved or changed (REN-31). Imported by 8 runner modules and patched in tests. **Phase 4:** the alias `get_gh_token` is removed. |
+| REN-07 | `PR_COMMENTS_SCRIPT_PATH` | `pr_review/runners/common.py`, used by `focused_review`, `address_comments`, `regret_review` | KEEP | n/a | n/a | It names a script path, not a host. The script is stdlib only, runs as a child process and must not import `dotharness` (F-DUP-8 in `docs/design/shared-async-layer.md`). **Phase 4:** the value is derived from the reference host (`src/dotharness/code_host/scripts/pr-comments.py`). Runners call `Discussion.comments_script()` (DEC-8). |
 | REN-08 | `gh_json`, `gh_json_paginated` | `scripts/pr-comments.py` (both copies) | KEEP | n/a | n/a | Script-local helpers, never imported by `dotharness` code (the file name is not a valid module name). The file must stay dependency-free. Their gh calls are INV-LO-02..06. **Phase 4:** the file is `src/dotharness/code_host/scripts/pr-comments.py`. The docs copy is deleted. |
-| REN-09 | `ci_checks.gh` (`async def gh(args, env)`), imported as `_gh` by `merge.py` and `ci_fix.py` | `pr_review/runners/ci_checks.py` | `run_host_cli(args, env)` in `ci_checks.py`. Consumers move to the Checks capability | 3 | Alias `gh`; the `_gh` import alias is local to each importer and disappears when that importer is migrated (R3 covers `ci_checks.gh`) | 14 `_gh` grep hits. `merge.py`, `ci_fix.py` and `ci_checks.py` move together (R-SPLIT-5). |
-| REN-10 | `GitHubReviewClient` | `vibe_heal/review/github.py`; used in `vibe_heal/review/orchestrator.py`, `vibe_heal/cli.py` and tests (55 hits) | `ChangeRequestReviewClient` (reference module); consumers depend on the ChangeRequests and Discussion interfaces | 1 | Alias `GitHubReviewClient` (R3) | `vibe_heal/review/github.py` becomes a shim under the same alias rule. **Phase 4:** `vibe_heal/review/github.py` and the alias `GitHubReviewClient` are removed. |
+| REN-09 | `ci_checks.gh` (`async def gh(args, env)`), imported as `_gh` by `merge.py` and `ci_fix.py` | `pr_review/runners/ci_checks.py` | `run_host_cli(args, env)` in `ci_checks.py`. Consumers move to the Checks capability | 3 | Alias `gh`. The `_gh` import alias is local to each importer and disappears when that importer is migrated (R3 covers `ci_checks.gh`) | 14 `_gh` grep hits. `merge.py`, `ci_fix.py` and `ci_checks.py` move together (R-SPLIT-5). |
+| REN-10 | `GitHubReviewClient` | `vibe_heal/review/github.py`, used in `vibe_heal/review/orchestrator.py`, `vibe_heal/cli.py` and tests (55 hits) | `ChangeRequestReviewClient` (reference module). Consumers depend on the ChangeRequests and Discussion interfaces | 1 | Alias `GitHubReviewClient` (R3) | `vibe_heal/review/github.py` becomes a shim under the same alias rule. **Phase 4:** `vibe_heal/review/github.py` and the alias `GitHubReviewClient` are removed. |
 | REN-11 | `GitHubReviewError` | `vibe_heal/review/github.py` | `CodeHostError` (in `code_host`. Error model, 6.1 note 1) | 1 | Alias `GitHubReviewError` (R3). Subclass relation preserved: the aliases of REN-12 and REN-13 stay subclasses, so `except GitHubReviewError` still catches them | Existing catches must keep working without edit. **Phase 4:** the alias `GitHubReviewError` is removed. |
 | REN-12 | `NoOpenPrError(GitHubReviewError)` | same | `NoChangeRequestError` | 1 | Alias `NoOpenPrError` (R3) | R1. Also re-exported from `vibe_heal/review/__init__.py` and imported by `vibe_heal/cli.py`. Both keep working through the alias. **Phase 4:** the alias `NoOpenPrError` and its re-export from `vibe_heal/review/__init__.py` are removed. |
 | REN-13 | `GitHubTimeoutError(GitHubReviewError)` | same | `CodeHostTimeoutError` | 1 | Alias `GitHubTimeoutError` (R3) | **Phase 4:** the alias `GitHubTimeoutError` is removed. |
@@ -501,7 +503,7 @@ and new names never name a third-party host. The "Old name" column quotes existi
 | REN-27 | `MergeError`, `AutoApproveError`, `CiFixError` | `pr_review/runners/merge.py`, `auto_approve.py`, `ci_fix.py` | KEEP | n/a | n/a | Named for the command. Whether Phase 3 wraps `CodeHostError` into them is a Phase 3 design point (DEC-9). |
 | REN-28 | `_IssueFetchError` | `pr_review/runners/common.py` | KEEP | n/a | n/a | Private (underscore), no host pattern, not importable by external code. |
 | REN-29 | `gh_ops` | only the ledger row `spec_prism_flow.build.gh_ops` in `tests/data/ledger_modules.tsv` (path `tools/spec-prism-flow/spec_prism_flow/build/gh_ops.py`, not under `src/dotharness`) | KEEP | n/a | n/a | The ledger is frozen. |
-| REN-30 | `GitHub` alone (about 151 hits) and the footer text | prose in docstrings, comments, user-facing text | KEEP | n/a | n/a | Not an identifier; no import or config contract depends on it. |
+| REN-30 | `GitHub` alone (about 151 hits) and the footer text | prose in docstrings, comments, user-facing text | KEEP | n/a | n/a | Not an identifier. No import or config contract depends on it. |
 
 ### Configuration keys and values
 
@@ -509,7 +511,7 @@ Keys are renamed only additively. "Gh" in the config key column is quoted from e
 
 | Id | Old key | File / section | New key | Precedence and behavior | Alias / removal |
 | --- | --- | --- | --- | --- | --- |
-| REN-31 | `gh_token_cmd` | `[harness]` of the `pr_review` config; field `gh_token_cmd: str = "gh auth token"` in `pr_review/config.py`; the template written by `pr_review/cli.py`; docs `docs/pr_review/configuration.md`, `commands/address-comments.md`, `commands/self-review.md`, `commands/local-review.md` | `host_token_cmd` (additive) | If only `gh_token_cmd` is set, behavior is exactly today's. If only `host_token_cmd` is set, its value is used. Phase 4 changed the execution model (see below). If both are set, `host_token_cmd` wins, the old key is ignored and no error is raised (DEC-10). Neither key set: the effective value is `gh auth token`, same as today. In Phase 3 the command string ran with `shell=True` exactly as in `get_gh_token`. | Introduced in Phase 3. The old key is accepted until Phase 4. Removal: R3 on `gh_token_cmd`, docs mention only the new key. Users' config files that still use the old key break at Phase 4, so the Phase 4 release notes MUST say so. **Phase 4:** the key is removed. The loader raises `ConfigError("harness.gh_token_cmd was removed; use harness.host_token_cmd (the command is no longer run through a shell: pipes, redirects and variable expansion are not interpreted)")` and the tool exits non-zero. The default command `gh auth token` is `DEFAULT_TOKEN_CMD` in `code_host/reference.py`, applied by the reference host factory when no token command is configured (also for sisyphus, which passes none when `[source.host] token_cmd` is unset). |
+| REN-31 | `gh_token_cmd` | `[harness]` of the `pr_review` config. Field `gh_token_cmd: str = "gh auth token"` in `pr_review/config.py`. The template written by `pr_review/cli.py`. Docs `docs/pr_review/configuration.md`, `commands/address-comments.md`, `commands/self-review.md`, `commands/local-review.md` | `host_token_cmd` (additive) | If only `gh_token_cmd` is set, behavior is exactly today's. If only `host_token_cmd` is set, its value is used. Phase 4 changed the execution model (see below). If both are set, `host_token_cmd` wins, the old key is ignored and no error is raised (DEC-10). Neither key set: the effective value is `gh auth token`, same as today. In Phase 3 the command string ran with `shell=True` exactly as in `get_gh_token`. | Introduced in Phase 3. The old key is accepted until Phase 4. Removal: R3 on `gh_token_cmd`, docs mention only the new key. Users' config files that still use the old key break at Phase 4, so the Phase 4 release notes MUST say so. **Phase 4:** the key is removed. The loader raises `ConfigError("harness.gh_token_cmd was removed; use harness.host_token_cmd (the command is no longer run through a shell: pipes, redirects and variable expansion are not interpreted)")` and the tool exits non-zero. The default command `gh auth token` is `DEFAULT_TOKEN_CMD` in `code_host/reference.py`, applied by the reference host factory when no token command is configured (also for sisyphus, which passes none when `[source.host] token_cmd` is unset). |
 | REN-32 | `token_cmd` | `[source.host]` of the sisyphus config (`token_cmd: str \| None = None` in `sisyphus/config.py`, `run_token_cmd` in `sisyphus/cli.py`, removed in Phase 2: the reference host `Session.credential()` runs the command at startup) | KEEP, no new key | Unchanged: default `None`, split with `shlex.split`, no shell. The loader has no default. When the key is unset, `gh` keeps its own authentication for host-run calls (DEC-44). The key is already neutral. | n/a |
 | REN-33 | `kind = "github"` | `[source.work_item]` of the sisyphus config, `TRACKER_KINDS` in `sisyphus/config.py` | KEEP the value `"github"`. A neutral spelling would be additive and is chosen when the WorkItems capability is designed. | Existing configs must load unchanged. User-visible error messages (for example "mixed tracker") are unchanged. | n/a (DEC-11) |
 | REN-34 | `[harness] env` passthrough (`config.harness.env`) | `pr_review/config.py` | KEEP | Used as `{**config.harness.env, "GITHUB_TOKEN": token}` in `focused_review.py`, `address_comments.py`, `review_requested.py`, `self_review.py` and `ci_fix.py`: the explicit variable overrides a same-named `env` entry. This order is preserved. | n/a |
@@ -524,7 +526,7 @@ Owned by Session. This section states the rule and the table only.
 
 | Id | Variable | Set by | Decision |
 | --- | --- | --- | --- |
-| REN-35 | `GITHUB_TOKEN` | `gh.py` `build_subprocess_env` (when the token is truthy); hand-built dicts in `focused_review.py`, `address_comments.py`, `review_requested.py`, `self_review.py`, `ci_fix.py` (the last three read it back from `env`) | KEEP the name for the reference implementation. |
+| REN-35 | `GITHUB_TOKEN` | `gh.py` `build_subprocess_env` (when the token is truthy). Hand-built dicts in `focused_review.py`, `address_comments.py`, `review_requested.py`, `self_review.py`, `ci_fix.py` (the last three read it back from `env`) | KEEP the name for the reference implementation. |
 | REN-36 | `GH_TOKEN` | `sisyphus/pick.py` `GhCli` | KEEP the name for the reference implementation. Phase 4 also sets it in agent children next to `GITHUB_TOKEN` (DEC-43). |
 
 Rule (DEC-6, with the exception DEC-43): with the default config the child process receives the same variable names and values as today, plus `GH_TOKEN` in agent children. A
@@ -755,7 +757,7 @@ class ChangeRequests(Protocol):
         assignee: str | None = None,
         requested_reviewer: str | None = None,
     ) -> Sequence[ChangeRequest]:
-        """Filters are logins; the consumer resolves "me" with Session.current_user()."""
+        """Filters are logins. The consumer resolves "me" with Session.current_user()."""
         ...
 
     async def find_by_commit(self, repo: RepositoryRef, revision: str) -> Sequence[ChangeRequest]:
@@ -844,12 +846,12 @@ class Discussion(Protocol):
     ) -> ReviewPostResult:
         """Post a review. If the host rejects the review or its anchors, post a top-level comment instead.
 
-        The host owns this single fallback; the consumer does not catch and re-post, it reads `ReviewPostResult.fell_back`
+        The host owns this single fallback. The consumer does not catch and re-post. It reads `ReviewPostResult.fell_back`
         and `ReviewPostResult.reason`. The caller renders all text: `body`, the inline comments and `fallback_body`. The host
         applies only its declared size limits (it truncates the bodies with a notice and drops inline comments over the cap),
         the anchor rules and the fallback. The fallback comment is `fallback_body`, or `body` when that is None.
         The host never falls back after `CodeHostTimeoutError` (the review may already exist), `AuthenticationError` or
-        `UnsupportedCapabilityError`; those propagate as raised. It falls back at most once: if the top-level post also
+        `UnsupportedCapabilityError`. Those propagate as raised. It falls back at most once: if the top-level post also
         fails, that error propagates (`CodeHostError`) and nothing else is posted.
         Size limits and anchor rules are declared (Declarations section), not parameters.
         May raise OSError when the host client is unavailable.
@@ -857,13 +859,13 @@ class Discussion(Protocol):
         ...
 
     async def reply(self, repo: RepositoryRef, number: int, thread_id: str, body: str) -> Comment:
-        """Reply in a review thread; `thread_id` is the opaque id from ReviewThread."""
+        """Reply in a review thread. `thread_id` is the opaque id from ReviewThread."""
         ...
 
     async def comments_script(self) -> Path:
         """Path of the host's stdlib-only comments script (`fetch` and `reply` subcommands). Added in interface version 3.
 
-        The file exists and `python3` can read it. It must not import `dotharness`; its host calls live in the script.
+        The file exists and `python3` can read it. It must not import `dotharness`. Its host calls live in the script.
         Never raises for a declared host."""
         ...
 ```
@@ -939,7 +941,7 @@ class Checks(Protocol):
         ...
 
     async def get_job(self, repo: RepositoryRef, job_id: str) -> Job:
-        """A job with its failing step name; `job_id` is the opaque id from Check."""
+        """A job with its failing step name. `job_id` is the opaque id from Check."""
         ...
 ```
 
@@ -959,7 +961,7 @@ Not every host supports work items. The capability is declared (Declarations sec
 ```python
 class WorkItems(Protocol):
     async def get(self, repo: RepositoryRef, number: int) -> WorkItem | None:
-        """Title and body. None when the work item is confirmed absent (deleted, transferred); raises CodeHostError
+        """Title and body. None when the work item is confirmed absent (deleted, transferred). Raises CodeHostError
         (`transient=True`) only for an inconclusive failure."""
         ...
 
@@ -996,7 +998,7 @@ class WorkItems(Protocol):
 | `list_open` | `issue list --state open --assignee --label --limit 100` | INV-SY-03 |
 | `remove_label` | `issue edit --remove-label`. A host may declare `WorkItems.remove_label` unsupported (Declarations, `unsupported_operations`). B-ERR-4 covers the key | INV-SY-02 |
 | `update_body` | `issue edit N --body` (added in interface version 5, #362). Optional like `remove_label`: a host may declare `WorkItems.update_body` unsupported, and the call then raises `UnsupportedCapabilityError`. A body over `max_work_item_body_chars` raises a plain `CodeHostError` before any call and is never truncated. No disclaimer is added. B-ERR-4 covers the key | none (added after the inventory) |
-| `post_comment` | `issue comment N --body` (added in interface version 5, #362). Its own operation with its own key `WorkItems.post_comment`, separate from `Discussion.post_comment` (change requests; `gh pr comment`, which is not changed here). The host appends the disclaimer when enabled, so a caller never does. The comment appears in `Discussion.comments` for the number. Optional: a host may declare it unsupported. B-ERR-4 covers the key | none (added after the inventory) |
+| `post_comment` | `issue comment N --body` (added in interface version 5, #362). Its own operation with its own key `WorkItems.post_comment`, separate from `Discussion.post_comment` for change requests. `gh pr comment` is not changed here. The host appends the disclaimer when enabled, so a caller never does. The comment appears in `Discussion.comments` for the number. Optional: a host may declare it unsupported. B-ERR-4 covers the key | none (added after the inventory) |
 | `closing_change_requests` | reference lookup, R-INV-2 (a) and (b) | INV-SY-04 |
 | `open_change_request_bodies` | repo-wide body scan, R-INV-2 (c). Stays a separate operation | INV-SY-05 |
 | `linked_work_items` | closing-issue references of a change request | INV-PR-09 |
@@ -1099,14 +1101,14 @@ class WorkItemState(Enum):
 
 @dataclass(frozen=True)
 class RepositoryRef:
-    """Opaque, host-defined repository identity. Consumers pass it through, compare it and hash it; only the host reads value."""
+    """Opaque, host-defined repository identity. Consumers pass it through, compare it and hash it. Only the host reads value."""
 
     value: str
 
 
 @dataclass(frozen=True)
 class Credential:
-    """Resolved host credential. The token is never shown by repr; examples write it as <token>."""
+    """Resolved host credential. The token is never shown by repr. Examples write it as <token>."""
 
     token: str = field(repr=False)
 
@@ -1440,7 +1442,7 @@ Every row is [code @f293b99].
 
 | Old type | Defined in | Base | Meaning at f293b99 | New type |
 |---|---|---|---|---|
-| `GitHubReviewError` | `vibe_heal/review/github.py` | `Exception` | generic review-op failure. Caught to trigger fallback post | `CodeHostError` (or the specific subclass raised; note 1) |
+| `GitHubReviewError` | `vibe_heal/review/github.py` | `Exception` | generic review-op failure. Caught to trigger fallback post | `CodeHostError` (or the specific subclass raised. See note 1) |
 | `NoOpenPrError` | `vibe_heal/review/github.py` | `GitHubReviewError` | no open PR for the current branch. Caught in `vibe_heal/cli.py` at two sites | `NoChangeRequestError` |
 | `GitHubTimeoutError` | `vibe_heal/review/github.py` | `GitHubReviewError` | gh call timed out. Request may have been processed. Callers must not blindly retry | `CodeHostTimeoutError` (field `write: bool`) |
 | `PickError` | `sisyphus/pick.py` | `Exception` | unusable pick setup or failed tracker call, including invalid JSON from gh | `CodeHostError` for host failures. `ConfigurationError` for unusable setup (note 2) |
@@ -1504,7 +1506,7 @@ class TokenCommandError(AuthenticationError):
 
 
 class CodeHostTimeoutError(CodeHostError):
-    """The call timed out; the host may have processed it. Do not retry blindly."""
+    """The call timed out. The host may have processed it. Do not retry blindly."""
 
     def __init__(self, message: str, *, write: bool) -> None:
         super().__init__(message)
@@ -1555,7 +1557,7 @@ where the old behavior was fail-open or fail-closed, so the interface stays rais
 | N-1 | `is_pr_open` | returns False after a failed lookup (fail-closed) | Consumer wrapper catches `CodeHostError` and returns False. The interface method raises. |
 | N-2 | `get_current_user` | returns `""` after logging (fail-open) | Consumer wrapper catches `CodeHostError`, logs, returns `""`. Stays fail-open. An `AuthenticationError` is logged the same way (that log line is where a revoked token is visible today). |
 | N-3 | `sisyphus/orchestrator.py` label removal wrapped in `except Exception` ("never alters the exit code or the records") | swallow and continue | Unchanged. Swallows `CodeHostError` like any other exception. |
-| F1 | `vibe_heal/review/github.py` inline-review post with fallback | fall back to a plain post on `GitHubReviewError`, except `GitHubTimeoutError` | The host falls back once, inside `Discussion.post_review`, on a rejected review or anchors. It skips the fallback on `CodeHostTimeoutError` (the first request may have succeeded), `AuthenticationError` and `UnsupportedCapabilityError`, because a plain post would fail the same way [inferred; DEC-21]. The consumer does not catch and re-post. It reads `fell_back`. |
+| F1 | `vibe_heal/review/github.py` inline-review post with fallback | fall back to a plain post on `GitHubReviewError`, except `GitHubTimeoutError` | The host falls back once, inside `Discussion.post_review`, on a rejected review or anchors. It skips the fallback on `CodeHostTimeoutError` (the first request may have succeeded), `AuthenticationError` and `UnsupportedCapabilityError`, because a plain post would fail the same way [inferred, DEC-21]. The consumer does not catch and re-post. It reads `fell_back`. |
 
 Other inventory call sites not listed here inherit the convention of their old code.
 
@@ -1568,7 +1570,7 @@ Each consumer declares a policy per call site:
 - **stop**: re-raise and let the consumer's top-level handler exit non-zero
 
 The reference implementation supports every capability, so no policy fires on it and default behavior is
-unchanged. Initial policies [inferred; DEC-22]:
+unchanged. Initial policies [inferred, DEC-22]:
 
 | Consumer | Call site | Capability | Policy |
 |---|---|---|---|
@@ -1683,7 +1685,7 @@ class HostLimits:
     max_inline_comments_per_review: int
     max_review_body_chars: int
     max_change_request_body_chars: int  # Unicode code points (Python `len(str)`)
-    max_work_item_body_chars: int  # Unicode code points; enforced by `WorkItems.update_body`
+    max_work_item_body_chars: int  # Unicode code points. Enforced by `WorkItems.update_body`
     timeouts: OperationTimeouts
     list_bounds: ListBounds
     page_attempts: int = 3  # tries for each page of a paged read
@@ -1782,14 +1784,14 @@ Phase 3 test disposition (DS-11). The files under `tests/pr_review` that matched
 
 | File (under `tests/pr_review/`) | Disposition |
 | --- | --- |
-| `runners/test_address_comments.py` | converted to the fake (listing, pruning); git and agent parts kept |
+| `runners/test_address_comments.py` | converted to the fake (listing, pruning), with git and agent parts kept |
 | `runners/test_auto_approve.py`, `test_auto_approve_approval.py`, `test_auto_approve_gate.py`, `test_auto_approve_safety.py`, `test_auto_approve_viewed.py` | converted to the fake |
 | `runners/test_auto_approve_size.py` | kept (git only) |
 | `runners/test_ci_checks.py`, `test_ci_fix.py`, `test_merge.py` | converted to the fake (`ci_fix` keeps its git and agent parts) |
 | `runners/test_common_comments.py`, `test_common_prs.py`, `test_common_traceability.py` | converted to the fake (`test_common_comments.py` keeps its git patches) |
 | `runners/test_common_pr_diff.py` | converted for the host reads (`get_pr_*`), kept for the git diff helpers |
 | `runners/test_common.py` | kept (git helpers, `run_cmd`, prompt and state helpers) |
-| `runners/test_focused_review.py`, `test_regret_review.py`, `test_review_prs.py`, `test_review_requested.py`, `test_self_review.py` | converted to the fake for every host call; git and agent parts kept |
+| `runners/test_focused_review.py`, `test_regret_review.py`, `test_review_prs.py`, `test_review_requested.py`, `test_self_review.py` | converted to the fake for every host call, with git and agent parts kept |
 | `runners/test_local_review.py`, `test_local_review_address.py`, `test_local_review_findings.py`, `test_local_review_git.py`, `test_local_review_store.py`, `runners/test_prune_projects.py` | kept (git or agent only, no host) |
 | `test_cli.py`, `test_common.py` | converted to the fake for host and token paths (`open_host` patched, fake host) |
 | `test_config.py`, `test_state.py` | kept (the hits are the `gh_token_cmd` / `gh auth token` config strings and state helpers, no host call) |
@@ -1844,7 +1846,7 @@ class AnchorRules:
 
 ## Factory and selection
 
-How a tool gets a code host (ticket tasks 6, 7 and 10; overview D-9). One factory takes the selection and the options and
+How a tool gets a code host (ticket tasks 6, 7 and 10, overview D-9). One factory takes the selection and the options and
 returns the capability interfaces of the Interfaces section. A consumer never imports an implementation. This section owns the
 factory shape, the per-tool selection settings, the extension mechanism, the version contract and the "Reserved names" table.
 The types it returns come from the Interfaces, Models, Declarations and Error model sections and are not restated.
@@ -1861,12 +1863,12 @@ from typing import Any
 @dataclass(frozen=True)
 class HostSelection:
     setting: str  # the setting that carried `name`, written as the user sees it (see "Selection per tool")
-    name: str | None  # registered name or dotted path; None means the reference implementation
+    name: str | None  # registered name or dotted path. None means the reference implementation
     options: Mapping[
         str, Any
-    ]  # untyped mapping from the config surface; the implementation's options model validates it
+    ]  # untyped mapping from the config surface. The implementation's options model validates it
     token_cmd: str | None  # the tool's existing token command setting, passed through unread
-    working_directory: Path | None = None  # directory the host runs its client in; None means the process directory
+    working_directory: Path | None = None  # directory the host runs its client in. None means the process directory
     disclaimer: bool = True  # False switches the disclaimer off (needs HostRegistration.supports_disclaimer_opt_out)
 
 
@@ -1887,10 +1889,10 @@ def create_code_host(selection: HostSelection) -> CodeHost: ...
 @dataclass(frozen=True)
 class HostRegistration:
     interface_version: int  # the CODE_HOST_INTERFACE_VERSION the implementation targets
-    options_model: type  # called as options_model(**options); owned by the implementation
+    options_model: type  # called as options_model(**options). Owned by the implementation
     factory: Callable[
         ..., CodeHost
-    ]  # (validated options, token_cmd, working_directory) -> CodeHost; also `disclaimer=False` when the opt-out is on
+    ]  # (validated options, token_cmd, working_directory) -> CodeHost. Also `disclaimer=False` when the opt-out is on
     supports_disclaimer_opt_out: bool = False  # the factory accepts the keyword `disclaimer`
 ```
 
@@ -2044,7 +2046,7 @@ The reference built-in name `reference` is reserved in the same way (entry point
 
 ## Conformance suite and in-memory fake
 
-How an implementation author checks a code host, and how a consumer test runs without one (A-3-2; ticket task 9, goal G5). The
+How an implementation author checks a code host, and how a consumer test runs without one (A-3-2, ticket task 9, goal G5). The
 suite and the fake ship in one module of the wheel. This section cites interfaces (Interfaces), models (Models), errors (Error
 model), declarations (Declarations) and the factory (Factory and selection) by section name and does not restate them. Names
 below that are not in those sections (`CodeHostConformance`, `InMemoryCodeHost` and their members) are owned here. Phase 0 added
@@ -2169,7 +2171,7 @@ model says consumers must not retry after `write=True` and defines no idempotenc
 | B-DIS-2 | `review_threads` returns seeded threads with `is_resolved` and `anchor`. A thread whose anchor no longer maps to the diff is returned with `anchor=None`, not dropped. `comments` and `review_threads` return every seeded item even above the default list bound (declared `None`). |
 | B-DIS-3 | `reply(thread_id, body)` appends a `Comment` to that thread. An unknown `thread_id` raises `CodeHostError`. |
 | B-DIS-4 | `post_review` with anchors the host's `AnchorRules` accept returns `fell_back=False` and the inline comments appear in `review_threads`. With an anchor the rules reject (a side not in `sides`, or a line outside the diff when `requires_line_in_diff`) it returns `fell_back=True` and the body is a top-level comment. |
-| B-DIS-5 | A `CodeHostTimeoutError` with `write=True` from `post_review` propagates and the body is not posted a second time (no fallback; Declarations, "Anchor and anchor rules"). |
+| B-DIS-5 | A `CodeHostTimeoutError` with `write=True` from `post_review` propagates and the body is not posted a second time (no fallback. See Declarations, "Anchor and anchor rules"). |
 | B-DIS-6 | `comments_script()` returns the path of an existing `.py` file that does not import `dotharness` (interface version 3). The test in `testing.py` cites it as B-DIS-1 in its docstring. |
 | B-CHK-1 | `list_checks` returns seeded checks. `required_only=True` returns only the required ones. A change request with no checks returns an empty sequence, which is not an error. |
 | B-CHK-2 | `list_workflows` returns seeded workflows, empty when none. |
@@ -2180,7 +2182,7 @@ model says consumers must not retry after `write=True` and defines no idempotenc
 | B-WI-4 | `closing_change_requests` returns the change requests the seeder linked. `linked_work_items` is the reverse relation. With no link both are empty. |
 | B-WI-5 | `open_change_request_bodies` returns open change requests with their descriptions, separate from B-WI-4 (Interfaces: the two lookups are not merged). Each returned `ChangeRequest.body` is the whole body, as `ChangeRequests.get` returns it, not a shortened list-view form. |
 | B-WI-6 | When the target lists `WorkItems.update_body` as unsupported, the suite asserts it raises `UnsupportedCapabilityError` and returns. Otherwise `update_body` replaces the body (`get` returns it), a body of exactly `max_work_item_body_chars` is accepted, one code point more raises a plain `CodeHostError` and leaves the body unchanged (no truncation), and an unknown number raises `CodeHostError`. |
-| B-WI-7 | When the target lists `WorkItems.post_comment` as unsupported, the suite asserts it raises `UnsupportedCapabilityError` and returns. Otherwise a comment posted to a work item number appears in `Discussion.comments` for that number and not for another. This is the check of whether `gh pr comment` would serve issue numbers; the work-item operation does not rely on it. |
+| B-WI-7 | When the target lists `WorkItems.post_comment` as unsupported, the suite asserts it raises `UnsupportedCapabilityError` and returns. Otherwise a comment posted to a work item number appears in `Discussion.comments` for that number and not for another. This is the check of whether `gh pr comment` would serve issue numbers. The work-item operation does not rely on it. |
 
 Conformance groups built in Phase 2: B-SES-3, B-REP-3, B-CR-1, B-CR-2, B-CR-5 and B-WI-1 to B-WI-5, run against the reference
 host (with a stubbed `gh`) and the fake. A-1 adds B-SES-2, B-SES-4, B-REP-1, B-CR-3, B-CR-4, B-CR-6 to B-CR-8, B-DIS-1 to
@@ -2229,9 +2231,9 @@ named, not numbered, here:
 | --- | --- |
 | `test_review_texts_end_with_disclaimer` | The review body, the fallback body and every inline comment end with the disclaimer. |
 | `test_body_truncated_with_notice` (B-LIM-3) | A truncated body, and a truncated fallback body, fit the declared limit, end with the notice text near the end and still end with the disclaimer. |
-| `test_marker_stays_before_disclaimer` | Text that ends with a marker keeps it; the disclaimer comes after the marker. |
-| `test_comments_and_post_comment` | `post_comment` posts text that ends with the disclaimer; the returned `Comment.body` equals the posted text. |
-| `test_review_threads_and_reply` | `reply` posts text that ends with the disclaimer; the returned `Comment.body` equals the posted text. |
+| `test_marker_stays_before_disclaimer` | Text that ends with a marker keeps it. The disclaimer comes after the marker. |
+| `test_comments_and_post_comment` | `post_comment` posts text that ends with the disclaimer. The returned `Comment.body` equals the posted text. |
+| `test_review_threads_and_reply` | `reply` posts text that ends with the disclaimer. The returned `Comment.body` equals the posted text. |
 
 A seeder must fill `PostedItem.inline_bodies` (one entry per inline comment, so its length equals `inline_count`). The suite
 assumes the disclaimer is on. A host that supports the opt-out is checked with the switch off by its own tests. The reference
@@ -2339,7 +2341,7 @@ f293b99. "Members" are interface methods (Interfaces) served by the fake.
 
 | Existing seam | Where | Today | Replaced by (capability: members) |
 | --- | --- | --- | --- |
-| `LabelRemover` | `src/dotharness/sisyphus/pick.py` (`Protocol`) | label removal | WorkItems: `remove_label` (may be declared unsupported; B-ERR-4 covers the key). Inspect via `calls` / `work_items` |
+| `LabelRemover` | `src/dotharness/sisyphus/pick.py` (`Protocol`) | label removal | WorkItems: `remove_label` (may be declared unsupported. B-ERR-4 covers the key). Inspect via `calls` / `work_items` |
 | `TrackerClient` | `src/dotharness/sisyphus/pick.py` (`Protocol`, `list_candidates(source)`) | candidate listing in tracker order | WorkItems: `list_open`. Seed with `add_work_item` |
 | `PullRequestLookup` | `src/dotharness/sisyphus/pick.py` (`Protocol`, `linked_prs`, `open_pr_bodies`) | linked and open PR reads | WorkItems: `closing_change_requests` (`linked_prs`), `open_change_request_bodies` (`open_pr_bodies`). Seed with `link_closing`, `add_change_request` |
 | `GhCli` | `src/dotharness/sisyphus/pick.py` (class, removed in Phase 2) | wrapped the `gh` subprocess | The whole fake (all six capabilities) |

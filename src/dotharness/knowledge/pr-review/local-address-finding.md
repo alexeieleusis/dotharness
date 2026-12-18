@@ -7,7 +7,7 @@ The finding details are at the end of these instructions (under **Finding to add
 
 The finding comes from an automated reviewer and **may be wrong**. Verify it against the code before changing anything.
 
-This is a local, offline workflow. Do not use `<host-cli>`, any GitHub or reply API, `git push`, or request a review from anyone. The runner handles everything after you finish.
+This is a local, offline workflow. Do not use `<host-cli>`, any GitHub or reply API, or `git push`. Do not request a review from anyone. The runner handles everything after you finish.
 
 **You are already on the correct branch.** Do not create a new branch, switch branches, or create a worktree. Commit directly on the current branch.
 
@@ -32,13 +32,17 @@ Decide between two outcomes:
 - **Fix**: the finding describes a real problem in the current code and a change is warranted.
 - **Decline**: the finding is wrong, not applicable, a matter of taste with no technical content to act on, or already addressed (for example "already addressed in `<commit>`"). Check the file: if the described change is not actually there, the finding is not addressed.
 
-When declining, make no commit, skip Steps 2-3 and go straight to Step 4.
+When declining:
+
+- Make no commit.
+- Skip Steps 2-3.
+- Go straight to Step 4.
 
 ---
 
 ## Step 1 - Understand the finding
 
-- Read the finding block carefully, including the reproducing input or state it describes.
+- Read the finding block, including the reproducing input or state it describes.
 - Read the file at the given line and the surrounding code. Use the diff to see what this branch changed.
 - Check whether the described problem is real by following the code, not by trusting the finding. The line number may be off.
 
@@ -72,7 +76,7 @@ EOF
 )"
 ```
 
-Use the finding id and the 12-character head sha of the review given at the end of these instructions. If pre-commit or lint fails after your changes, fix the issues before committing. Never use `--no-verify`.
+Use the finding id and the 12-character head sha of the review. Both appear at the end of these instructions. If pre-commit or lint fails after your changes, fix the issues before committing. Never use `--no-verify`.
 
 ---
 

@@ -31,7 +31,7 @@ Reference for the `dotharness.vibe_heal` package, generated from docstrings.
 
 ### Base branch
 
-The base branch is configurable. The [Branch Cleanup Guide](branch-cleanup-guide.md#base-branch) defines Terms, the resolution chains for `cleanup`, `cleanup-pr`, `dedupe-branch` and `review`, the `DOTHARNESS_BASE_BRANCH` setting and its separate-knob rule once. The `main_*` result fields below use "main" as defined in [Main means the configured base branch](branch-cleanup-guide.md#main-means-the-configured-base-branch). Orchestrator and git helper methods take the base ref as a required `base_branch` argument. The callers (the CLI commands) always resolve and pass it, so the methods have no default.
+The base branch is configurable. The [Branch Cleanup Guide](branch-cleanup-guide.md#base-branch) defines the terms, the resolution chains for `cleanup`, `cleanup-pr`, `dedupe-branch` and `review`, the `DOTHARNESS_BASE_BRANCH` setting and its separate-knob rule in one place. The `main_*` result fields below use "main" as defined in [Main means the configured base branch](branch-cleanup-guide.md#main-means-the-configured-base-branch). Orchestrator and git helper methods take the base ref as a required `base_branch` argument. The callers (the CLI commands) always resolve and pass it, so the methods have no default.
 
 ### CLI Flags
 
@@ -55,7 +55,7 @@ preconditions (repo, base branch, AI tool, clean tree) -> git fetch -> HEAD on t
   -> [main-duplication phase, flag only] -> iteration loop -> delete temp project
 ```
 
-Each loop round analyzes the full repo into the temporary project, recomputes the diff, then fixes per file: in-scope duplications first, then in-scope issues. Issues are kept only if `IssueLineFilter` keeps them (changed lines plus a 3-line trailing window). Duplications are kept only when the target block intersects changed lines. The baseline scan overwrites the real project's analysis on the SonarQube server, even with `--dry-run`. There is no revert logic: earlier commits are kept when a later step fails.
+Each loop round analyzes the full repo into the temporary project, recomputes the diff, then fixes the in-scope items file by file: duplications first, then issues. Issues are kept only if `IssueLineFilter` keeps them (changed lines plus a 3-line trailing window). Duplications are kept only when the target block intersects changed lines. The baseline scan overwrites the real project's analysis on the SonarQube server, even with `--dry-run`. There is no revert logic: earlier commits remain when a later step fails.
 
 ### Commit Formats
 

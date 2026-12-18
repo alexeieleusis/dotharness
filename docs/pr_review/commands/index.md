@@ -38,7 +38,7 @@ continues to the next. If any command fails, `all` exits non-zero.
 
 `--config` belongs to the `run` group, so it goes before the command name. Two forms exist:
 
-- cron form: `<bin> run --config <cfg> <command>`. This is the working form. `schedule install` writes it for both
+- cron form: `<bin> run --config <cfg> <command>`. This is the form that works. `schedule install` writes it for both
   `cron` and `launchd` entries (`<bin>` is the `pr_review` executable).
 - launchd form: `<bin> run <command> --config <cfg>`. The old harness launchd plists used this order. This form fails
   today (D-8): the command does not accept `--config` after the command name.
@@ -53,7 +53,7 @@ The typer CLI test (`tests/pr_review/test_scheduler.py`,
 - **Locking.**
   - Every command acquires a non-blocking file lock before doing any work.
   - The lock key is the resolved `repo.working_dir` path, not `repo.name` or `repo_slug`.
-  - All commands share the lock, not just same-command invocations. Since the commands mutate the same `repo.working_dir` checkout, a second concurrent invocation against the same working directory exits immediately. It does not queue or race the first invocation.
+  - All commands share the lock, not just invocations of the same command. Since the commands mutate the same `repo.working_dir` checkout, a second concurrent invocation against the same working directory exits immediately. It does not queue or race the first invocation.
   - Two configs that point at the same checkout share a lock even if their `repo.name` differs. Two configs with the same `repo.name` but separate `working_dir` clones (e.g. a second clone dedicated to a cheaper backend) get independent locks. They can run concurrently.
 - **Logging.** Logs always go to `~/.local/share/dotharness/logs/<command>/<date>.log`.
   `--verbose` additionally enables DEBUG-level logging and mirrors it to stdout.

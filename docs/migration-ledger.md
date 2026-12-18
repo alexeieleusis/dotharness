@@ -1,6 +1,6 @@
 # Migration ledger
 
-Frozen at I-6: this ledger is a historical migration record; SonarQube is the duplicate tracker.
+Frozen at I-6: this ledger is a historical migration record. SonarQube is the duplicate tracker.
 
 This ledger tracks every module of the four tools that are consolidated into the
 `dotharness` project (issues I-2 to I-8 of #163). There is one row per module.
@@ -97,9 +97,9 @@ Tests are not ledger modules and have no row. This section records what happened
 pr-review tests in I-3 (#165).
 
 Counts, recounted at the baseline `cb0efc1` (`git ls-tree`, not taken from the ticket):
-`tools/pr-review/tests` has 34 `test_*.py` files (7 at the top level: `test_backend`,
-`test_cli`, `test_config`, `test_lock`, `test_repo_guard`, `test_scheduler`, `test_state`; 27 under
-`runners/`), plus `__init__.py` and `runners/__init__.py`, plus `conftest.py`. The migrated tree
+`tools/pr-review/tests` has 34 `test_*.py` files: 7 at the top level (`test_backend`,
+`test_cli`, `test_config`, `test_lock`, `test_repo_guard`, `test_scheduler`, `test_state`), and 27
+under `runners/`, plus `__init__.py` and `runners/__init__.py`, plus `conftest.py`. The migrated tree
 `tests/pr_review` has 35 `test_*.py` files: 34, minus `test_repo_guard.py` (moved, see below), plus
 `test_layout_sample.py` (I-1) and the new `runners/test_local_review_head_sha.py`.
 
@@ -111,8 +111,8 @@ Dropped:
   pins that it is gone.
 - The other `test_backend.py` tests of internals that moved into the shared layer (temp-file
   handling, process-group wait, cwd-divergence monitor, `lsof` parsing, opencode plugin check,
-  harness-repo snapshot). `test_backend.py` went from 44 to 19 tests. The behavior is covered by
-  `tests/test_ai_backend.py` and `tests/test_subprocess_runner.py` (I-2).
+  harness-repo snapshot). `test_backend.py` went from 44 to 19 tests.
+  `tests/test_ai_backend.py` and `tests/test_subprocess_runner.py` (I-2) cover the behavior.
 - `test_repo_guard.py`: the pr-review `repo_guard` module was replaced by `dotharness.repo_guard`
   (D-2), so its tests moved to `tests/test_repo_guard.py`.
 
@@ -127,7 +127,7 @@ Rewritten:
   `CalledProcessError` fields, `check=False`, timeout, grandchild killed, missing executable and cwd,
   shell mode and exit 127, env and cwd passthrough, and a source guard against `killpg`,
   `start_new_session` and `Popen`).
-- `test_scheduler.py`: the 31 existing tests kept. New exact-text tests cover the cron line and the
+- `test_scheduler.py`: the 31 existing tests were kept. New exact-text tests cover the cron line and the
   launchd plist, XML escaping, marker round trip, cron edge cases, and
   `test_run_config_then_runner_works_and_runner_then_config_is_usage_error`.
 - `test_config.py`: tests for `default_knowledge_dir()` and the `vibe_types_repo` default.
@@ -148,8 +148,8 @@ Rewritten:
 New tests outside `tests/pr_review`: `tests/contracts/test_gate_record_fixture.py` (golden record is
 byte-identical to the copy under `tools/`), and `tests/test_stubs.py` no longer lists `pr_review`.
 
-`test_layout_sample.py` (kept): it does not exist at `cb0efc1`. It was added to the dotharness
-repository by I-1 (#163, `838494f`) to prove that a same-basename test collects under pytest's
+`test_layout_sample.py` (kept): it does not exist at `cb0efc1`. I-1 (#163, `838494f`) added it to
+the dotharness repository to prove that a same-basename test collects under pytest's
 importlib mode. It was kept in `tests/pr_review/`. It can be removed in a later PR.
 
 ### Typer versus click behavior differences
@@ -225,7 +225,7 @@ with `Usage: pr_review run review-prs [OPTIONS]` and `Error: No such option: --c
 (`test_run_config_then_runner_works_and_runner_then_config_is_usage_error` in
 `tests/pr_review/test_scheduler.py`). This was probably already broken at the baseline (D-8). I-3
 fixed it with user approval: `schedule install` now writes the cron order for launchd entries too, and
-the binary is looked up as `shutil.which("pr_review")`. Schedules installed by the old `harness` binary
+looks up the binary as `shutil.which("pr_review")`. Schedules installed by the old `harness` binary
 (old crontab entries and old launchd plists) must be reinstalled. I-7 owns that.
 
 ### External reference inventory (seed for I-7)
@@ -279,7 +279,7 @@ Changing the cron marker or the launchd label would orphan existing schedules, s
 decides.
 
 Outside the repository [B]: wrapper scripts under `~/development/dotharness-work/bin/` call `harness`.
-This comes from the ticket only. The files were not read and are not edited here. Live config files
+This fact comes from the ticket only. The files were not read and are not edited here. Live config files
 (`.harness*.toml`) were not read either.
 
 ### Files not migrated

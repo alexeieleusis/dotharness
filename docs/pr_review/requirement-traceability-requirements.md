@@ -111,7 +111,7 @@ most expensive point to discover a mismatch.
   against GitHub via `gh` (§4, §7.2). **Update (2026-09-17, found against PR
   Oscilar/backend#14140):** a repo that tracks requirements in Linear exclusively — no
   GitHub Issues at all — has no `closingIssuesReferences` and no `#N`-shaped mentions for
-  either mechanism to find. The pass could never resolve a ticket there and would always
+  any mechanism to find. The pass could never resolve a ticket there and would always
   reach the terminal "no linked ticket found" comment. The comment-scan
   fallback now also recognizes the `linear[bot]` GitHub App's linkback comment
   (`<!-- linear-linkback -->` marker) and reads the ticket id/title/description directly
@@ -159,8 +159,8 @@ most expensive point to discover a mismatch.
   identically to `design-review-requirements.md` §5. Not redefined here.
 - **Linked ticket** — a GitHub Issue resolved as "what this PR was asked to do," via one
   of three mechanisms (§7.2). The primary one is **native linking** (GitHub's own
-  closing-keyword parsing, exposed as `closingIssuesReferences`). Both are **fallbacks**,
-  used only when native linking finds nothing: the pass scans comments posted in the
+  closing-keyword parsing, exposed as `closingIssuesReferences`). The other two are
+  **fallbacks**, used only when native linking finds nothing: the pass scans comments posted in the
   **early-comment window** (§7.2) after the PR opened, then scans the PR **body**.
 - **Early-comment window** — the fixed period starting at the PR's `createdAt` timestamp
   and lasting `TRACEABILITY_COMMENT_WINDOW_SECONDS` (300, i.e. 5 minutes — §7.2, §11.2).
@@ -236,7 +236,7 @@ most expensive point to discover a mismatch.
     fetched on every invocation (not gated by the noop check).
   - Optional `harness.review_knowledge_file` extra-guidance and vibe-heal context,
     exactly as the other three passes already append.
-- **If no linked ticket was resolved at all** (§7.2 finds nothing via either mechanism):
+- **If no linked ticket was resolved at all** (§7.2 finds nothing via any mechanism):
   the prompt is never built and the backend is never invoked for this step — the runner
   posts the "no linked ticket found" PR-level comment directly (§7.3), without a backend
   call. (This differs from `review-design.md`, which always invokes the backend — here,
@@ -313,12 +313,12 @@ New functions in `harness/runners/common.py`:
   own comments only (`harness/runners/common.py:260-296`) — exactly backwards from what's
   needed here, since the ticket link is posted by *someone else*. A new, separate
   paginated fetch (mirroring `address_comments.py`'s `_fetch_all_pages` pattern,
-  `harness/runners/address_comments.py:396-420`) is required, returning raw comment dicts
+  `harness/runners/address_comments.py:396-420`) is required. It returns raw comment dicts
   with `body` and `created_at` (REST's snake_case field — distinct from `pr["createdAt"]`,
-  which comes from `gh pr view`/`gh pr list --json` and is camelCase). Filters to comments
+  which comes from `gh pr view`/`gh pr list --json` and is camelCase). It filters to comments
   where `created_at <= pr_created_at + TRACEABILITY_COMMENT_WINDOW_SECONDS` (string-compare
   on ISO-8601 timestamps is safe here the same way `address_comments.py:441` already
-  relies on it), concatenates their bodies (including bot-authored ones) into one text
+  relies on it) and concatenates their bodies (including bot-authored ones) into one text
   block. Returns `""` if there are none, or if the fetch itself fails (fails open — a
   missing early-comment fetch degrades the pass's context, not its correctness).
 
@@ -392,7 +392,7 @@ Mirrors `design-review-requirements.md` §7.3 exactly:
 
 `design-review-requirements.md` §4/§9 explicitly deferred generalizing the "PR-level pass
 already posted its completion comment" check "to whenever issue #4 is actually picked
-up," and the shipped code already carries the literal reuse-pointer comment for it
+up,". The shipped code already carries the literal reuse-pointer comment for it
 (`harness/runners/common.py:330-332`, on `has_design_review_comment`: *"A future PR-level
 pass (e.g. requirement-traceability, dotharness#4) could reuse this same shape as
 `has_pr_level_pass_comment(marker)` rather than duplicating it."*). This is that moment,
@@ -522,7 +522,7 @@ these steps, in this order:
 
 1. **(a)** the §7.6 marker-helper extraction and regression tests for the existing
    design-review wrappers (lowest risk, unblocks nothing else, but should land first
-   since (b)-(e) build on the generalized helper existing).
+   since (b)-(e) build on the generalized helper).
 2. **(b)** `resolve_linked_tickets`/`build_early_comment_context`/the new paginated
    comment fetch in `common.py` (§7.2).
 3. **(c)** writing `review-traceability.md`'s actual prompt content (§7.1).

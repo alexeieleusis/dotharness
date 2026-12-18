@@ -42,8 +42,8 @@ Use only that section. Do not run the checker yourself. Do not change any file.
 An observation marked unknown was not seen in simulation and the exhaustive check could not settle it. Report it as
 "unknown". Never write "not reached" for it.
 
-A model class other than "checked" describes the model, not the code. Report each model defect marked as a limit of the
-model in the "Does not cover" list. Never report a model defect as a finding about the code. If the initial state is
+A model class other than "checked" describes the model, not the code. Report each model defect, marked as a limit of the model, in the
+"Does not cover" list. Never report a model defect as a finding about the code. If the initial state is
 not valid, say that the results say nothing about the code.
 
 Report a violation only if the Analysis result section carries a checker trace for it. Describe the trace as a

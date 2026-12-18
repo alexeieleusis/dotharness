@@ -30,7 +30,7 @@ repo's.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `vibe_types_repo` | path | `<repo>/vendor/vibe-types` | Local checkout of `jpablo/vibe-types`. The shared knowledge-file resolver reads cited vibe-types files from it (`git show`, working tree) before any HTTP fetch, and `focused-review` uses it too. `~` is expanded. The key must appear before the first `[table]` header. When the default checkout cannot be located (installed package), the default is `~/.harness/vendor/vibe-types`. See [D-10](#d-10-vibe_types_repo-default-and-graceful-degradation). |
-| `target_language` | string | `en` | Language of the prose the agent writes: `en` (English) or `es` (Spanish). Use the lowercase ISO 639-1 code; the value is trimmed and lowercased, so `" ES "` means `es`. Absent means `en`, and prompts are then unchanged. An invalid, empty or non-string value never fails the run: it logs one warning, `Invalid target_language '<value>': must be one of 'en' or 'es'; falling back to 'en'`, and uses `en`. The disclaimer stays in English. The key must appear before the first `[table]` header. |
+| `target_language` | string | `en` | Language of the prose the agent writes: `en` (English) or `es` (Spanish). Use the lowercase ISO 639-1 code. The value is trimmed and lowercased, so `" ES "` means `es`. Absent means `en`, and prompts are then unchanged. An invalid, empty or non-string value never fails the run: it logs one warning, `Invalid target_language '<value>': must be one of 'en' or 'es'; falling back to 'en'`, and uses `en`. The disclaimer stays in English. The key must appear before the first `[table]` header. |
 
 ### `[harness]`
 
@@ -104,7 +104,7 @@ The effective token command is `host_token_cmd`, else the default of the selecte
 
 **Agent credentials.** The names of the credential variables come from the selected host. The reference host gives the agent both `GITHUB_TOKEN` and `GH_TOKEN`, and a non-empty value of either overrides an inherited variable of the same name.
 
-**Startup failure.** An unknown host name, or a host that cannot load, stops `pr_review validate` with exit code 1 (the same code as any other configuration error) and a message that names the key and its value, for example `code host setting host = "unknown-name": host is not found`. The message never holds the token or the token command.
+**Startup failure.** An unknown host name, or a host that cannot load, stops `pr_review validate` with exit code 1. This is the same code as any other configuration error. The message names the key and its value, for example `code host setting host = "unknown-name": host is not found`. The message never holds the token or the token command.
 
 **Deviation DEV-6.** The token command runs through `shlex.split` with a 30 s timeout and without a shell. A custom `host_token_cmd` that uses pipes, `$(...)` or variable expansion may stop working. Wrap such a command in a script and point the key at the script.
 
@@ -114,7 +114,7 @@ The effective token command is `host_token_cmd`, else the default of the selecte
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `name` | string | **required** (optional for `local-review`) | Repo identifier, typically `"org/repo"`. Loading fails with `ConfigError: repo.name is required` if missing or empty, except for `pr_review run local-review`, which does not need a GitHub repo and loads the config with `repo.name` optional (the loaded `repo.name` is then `""` and `repo.name_provided` is `false`). Also used to derive `repo_slug` (`name` with `/` replaced by `-`) for state files and schedule labels. When `name` is absent (`local-review` only), `repo_slug` is the `working_dir` basename (characters outside `[a-zA-Z0-9._-]` replaced by `-`), then `-`, then the first 8 hex characters of the SHA-256 of the resolved `working_dir` path. |
+| `name` | string | **required** (optional for `local-review`) | Repo identifier, typically `"org/repo"`. Loading fails with `ConfigError: repo.name is required` if missing or empty, except for `pr_review run local-review`, which does not need a GitHub repo and loads the config with `repo.name` optional (the loaded `repo.name` is then `""` and `repo.name_provided` is `false`). It is also used to derive `repo_slug` (`name` with `/` replaced by `-`) for state files and schedule labels. When `name` is absent (`local-review` only), `repo_slug` is the `working_dir` basename (characters outside `[a-zA-Z0-9._-]` replaced by `-`), then `-`, then the first 8 hex characters of the SHA-256 of the resolved `working_dir` path. |
 | `working_dir` | path | **required** | Local filesystem checkout of the repo. Loading fails with `ConfigError: repo.working_dir is required` if missing or empty. `~` is expanded. |
 | `opencode_dir` | path or unset | `None` | Optional directory passed to the `opencode` backend as `--dir` instead of the repo root. If set, it **must be inside `working_dir`**. The loader calls `opencode_dir.relative_to(working_dir)` and raises `ConfigError: repo.opencode_dir '<path>' must be inside repo.working_dir '<path>'` if `opencode_dir` is not a subpath. `~` is expanded before the check. |
 | `base_branch` | string or unset | unset | A short branch name such as `base_branch = "develop"`, not `origin/develop` or `refs/heads/develop`. A value starting with `origin/` or `refs/` is a `ConfigError`. An empty value is the same as unset. When unset, the resolution chain applies. This is **the configured base branch**: the branch the harness treats as trunk for its own clone, baseline and intake work. See [Base branch resolution](commands/review-prs.md#base-branch-resolution) for the chain. Per-tool knobs are separate: this key is read by `pr_review` only (see [Per-tool knobs](#base-branch-per-tool)). |
@@ -150,8 +150,8 @@ review or pre-commit step.
 **`env_file` notes**
 
 - **Precedence.** With `--env-file`, vibe_heal's file beats process env vars. Without it, env vars beat `.env.vibeheal`. So `[harness.env]` `SONARQUBE_*` values no longer override a configured `env_file`.
-- **Project-key limitation.** With an `env_file`, vibe_heal's project key comes from that file. `get_vibe_heal_context` in `common.py` reads `~/.vibe-heal/reviews/<project_key>/<branch>/review.md`. It takes the key from each subdir's `sonar-project.properties` and is used by `self-review` and `review-requested`. If the two differ, the Static Analysis context in those commands is silently empty. This is a known limitation. The harness does not reconcile the keys.
-- **Validation.** A configured `env_file` that is not an existing regular file fails fast, before pre-commands: baseline and per-PR processing fail that subdir. Prune logs a warning and continues. `pr_review validate` does not check `env_file`. Its list (`repo.working_dir`, `harness.knowledge_dir`) is unchanged.
+- **Project-key limitation.** With an `env_file`, vibe_heal's project key comes from that file. `get_vibe_heal_context` in `common.py` reads `~/.vibe-heal/reviews/<project_key>/<branch>/review.md`. `self-review` and `review-requested` use it. It takes the key from each subdir's `sonar-project.properties`. If the two differ, the Static Analysis context in those commands is silently empty. This is a known limitation. The harness does not reconcile the keys.
+- **Validation.** A configured `env_file` that is not an existing regular file fails fast, before pre-commands: baseline and per-PR processing fail that subdir. Prune logs a warning and continues. `pr_review validate` does not check `env_file`. Its check list (`repo.working_dir`, `harness.knowledge_dir`) is unchanged.
 
 ### `[vibe_heal]`
 
@@ -171,21 +171,22 @@ review or pre-commit step.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | boolean | `false` | Turns on the `focused-review` command, including its resolve and minimise behaviour for false-positive comments (see below). It is independent of `vibe_heal.enabled`. |
+| `enabled` | boolean | `false` | Turns on the `focused-review` command, including its resolve and minimize behavior for false-positive comments (see below). It is independent of `vibe_heal.enabled`. |
 | `vibe_types_repo` | path | (see top-level key) | Deprecated here. Use the top-level `vibe_types_repo`. When the top-level key is absent, this value is still accepted and supplies it. When both are present, the top-level key wins. |
 
-Enabling `focused_review.enabled` now also enables the resolve and minimise
-behaviour. When the backend judges a target comment a false positive, the harness first posts a reply that states the finding is a false positive and ends with the `[focused-review-bot]` marker. It then resolves the review thread (`resolveReviewThread`). It then minimises the root comment (`minimizeComment`, classifier `RESOLVED`). No new config field exists for this behaviour,
+Enabling `focused_review.enabled` now also enables the resolve and minimize
+behavior. When the backend judges a target comment a false positive, the harness first posts a reply.
+The reply states that the finding is a false positive and ends with the `[focused-review-bot]` marker. It then resolves the review thread (`resolveReviewThread`). It then minimizes the root comment (`minimizeComment`, classifier `RESOLVED`). No new config field exists for this behavior,
 so there is no separate opt-in or opt-out. The refactor-description reply path
 is unchanged.
 
 Risks of `focused_review.enabled`:
 
-- R1: enabling `focused_review.enabled` also enables resolve and minimise. There is no separate opt-in or opt-out, and no config field for it.
+- R1: enabling `focused_review.enabled` also enables resolve and minimize. There is no separate opt-in or opt-out, and no config field for it.
 - R2: the root comment is hidden even when humans have replied in the thread, so a human conversation may be hidden.
-- R3: the comment body, the diff and the knowledge file are untrusted input. A crafted one could persuade the backend to judge a finding a false positive and hide a comment. This is accepted because the scope is limited to target comments (SonarQube inline comments citing a vibe-types knowledge file) and the action is reversible: unresolve the thread and unminimise the comment in the GitHub UI. Nothing is deleted.
+- R3: the comment body, the diff and the knowledge file are untrusted input. A crafted input could persuade the backend to judge a finding a false positive and hide a comment. This is accepted because the scope is limited to target comments (SonarQube inline comments citing a vibe-types knowledge file) and the action is reversible: unresolve the thread and unminimize the comment in the GitHub UI. Nothing is deleted.
 - R4: if a hidden comment is recreated, the harness hides it again each time.
-- V1: if the harness token lacks the permission to resolve or minimise, the feature has no effect. The two mutations were run directly with the `alexei-oscilar` token on a real PR comment and both succeeded, so the permission is available. The backend's end-to-end behaviour (judging a finding and issuing the mutations itself) has not yet been observed. The result is recorded in the PR description of the change that introduced this behaviour.
+- V1: if the harness token lacks the permission to resolve or minimize, the feature has no effect. The two mutations were run directly with the `alexei-oscilar` token on a real PR comment and both succeeded, so the permission is available. The backend's end-to-end behavior (judging a finding and issuing the mutations itself) has not yet been observed. The result is recorded in the PR description of the change that introduced this behavior.
 
 ### `[address_comments]`
 
@@ -211,7 +212,7 @@ behavior.
 An inline comment thread carrying a `focused-review`-bot reply (marked
 `[focused-review-bot]`) is addressed without any reaction or other human
 approval. It is addressed as long as that reply is the last one in the thread
-and the thread is neither resolved nor minimised. If the thread-state lookup
+and the thread is neither resolved nor minimized. If the thread-state lookup
 fails, marked threads are skipped (fail closed). No config flag changes this,
 and there is no human approval gate, so to limit whose comments are acted on,
 restrict `trusted_commenters` (the default `"*"` is permissive). The thread is
@@ -323,7 +324,7 @@ An unknown key in `[convention_docs]` raises `ConfigError`. Extra doc paths are 
 
 The optional quint review is one extra review pass on a pull request. It asks an agent to write a small throwaway [Quint](https://github.com/informalsystems/quint) model of the changed code, checks the model with the `quint` tool, and posts the result as a PR comment. It is off by default.
 
-With no `[quint]` section, or `enabled = false`, behaviour, prompts and state are byte-identical to today: no new reads, state keys, backend calls or submodule sync.
+With no `[quint]` section, or `enabled = false`, behavior, prompts and state are byte-identical to today: no new reads, state keys, backend calls or submodule sync.
 
 The quint review runs at most twice per PR: a first run that does not complete posts a non-final comment and is retried once, and the second run always ends with the final comment. It is not re-run when new commits are pushed. `local-review` is unaffected.
 
@@ -334,7 +335,7 @@ The quint review runs at most twice per PR: a first run that does not complete p
 | `max_files` | integer | `50` | Most changed files the spec step writes a model for. |
 | `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
 | `max_samples` | integer | `3000` | Samples per invariant for `quint run`. |
-| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. When it runs, the pass starts one `apalache-mc server` on a free local port and passes it to every `quint verify` with `--server-endpoint`; the server is stopped when the pass ends. If the server cannot be started (for example `apalache-mc` is missing or the port is taken), verify is recorded as `error` and the pass continues without a retry. |
+| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. When it runs, the pass starts one `apalache-mc server` on a free local port and passes it to every `quint verify` with `--server-endpoint`. The server is stopped when the pass ends. If the server cannot be started (for example `apalache-mc` is missing or the port is taken), verify is recorded as `error` and the pass continues without a retry. |
 | `verify_max_steps` | integer | `8` | Step bound for `quint verify`. |
 | `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
 | `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |
@@ -352,13 +353,13 @@ The integer keys, including `max_steps`, `seed` and the two timeout keys, must b
 - A `[quint]` that is not a table.
 - An unknown key in `[quint]`.
 
-**Phase keys.** The four steps (triage, spec, integrate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_integrate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own. The integrate step was called `quint_consolidate` before; the old key is still accepted as a deprecated alias (a warning is logged and it maps to `quint_integrate`); setting both is a `ConfigError`.
+**Phase keys.** The four steps (triage, spec, integrate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_integrate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own. The integrate step was called `quint_consolidate` before. The old key is still accepted as a deprecated alias (a warning is logged and it maps to `quint_integrate`). Setting both is a `ConfigError`.
 
-**Integration model.** Each modelled file gets its own spec module, analysed on its own. When two or more modules typecheck, the integrate step may write one more model that imports them and states a cross-component invariant or observation. With one module, or when the agent finds no such property (it writes nothing, or its model declares no invariant or observation of its own), there is no integration model and only the modules are analysed. Otherwise the integration model is analysed last. Invariants are `val inv<Name>` definitions and observations are declared with the `observation` keyword.
+**Integration model.** Each modeled file gets its own spec module, analyzed on its own. When two or more modules typecheck, the integrate step may write one more model that imports them and states a cross-component invariant or observation. With one module, or when the agent finds no such property (it writes nothing, or its model declares no invariant or observation of its own), there is no integration model and only the modules are analyzed. Otherwise the integration model is analyzed last. Invariants are `val inv<Name>` definitions and observations are declared with the `observation` keyword.
 
 **Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
 
-**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. A run that does not complete and has a retry left instead posts a non-final comment with the marker `<!-- dotharness-review-quint-incomplete -->`; it does not mark the PR done. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
+**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. A run that does not complete and has a retry left instead posts a non-final comment with the marker `<!-- dotharness-review-quint-incomplete -->`. It does not mark the PR done. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modeling.
 
 **State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state. For it, a PR is done when the marker is in its PR comments. It skips an unavailable Quint silently in each cycle. The key behaves as follows:
 
@@ -392,10 +393,10 @@ The integer keys, including `max_steps`, `seed` and the two timeout keys, must b
 ## Unsupported-capability policy
 
 A code host declares which capabilities it supports. When a runner calls an operation of a capability the host does not
-declare, the host raises `UnsupportedCapabilityError`, which carries the capability name. Each runner site declares one
-of three behaviours in the `UNSUPPORTED_CAPABILITY_POLICY` constant in `src/dotharness/pr_review/runners/common.py`:
+declare, the host raises `UnsupportedCapabilityError`. The error carries the capability name. Each runner site declares one
+of three behaviors in the `UNSUPPORTED_CAPABILITY_POLICY` constant in `src/dotharness/pr_review/runners/common.py`:
 
-- **degrade**: skip the operation silently and continue with reduced behaviour.
+- **degrade**: skip the operation silently and continue with reduced behavior.
 - **warn**: log a warning naming the capability, continue, and fail open.
 - **stop**: re-raise. The runner's top-level handler exits non-zero, with the code used today for an uncaught host error.
 
@@ -424,13 +425,13 @@ the token command. The reference host declares all six capabilities, so no polic
 | `address_comments_reactions` | `Discussion.comment_reactions` | degrade |
 
 Why: `merge`, `auto_approve` approval, `ci_fix`, required checks, regret review and traceability stop because a silent
-degrade would change what `pr_review` posts or approves (for example a false "no linked ticket" comment, or a gate that
-reads all checks instead of required ones). Viewed state and the workflow listing are conveniences. Reviewer requests are
+degrade would change what `pr_review` posts or approves. One example is a false "no linked ticket" comment. Another is a gate that
+reads all checks instead of required ones. Viewed state and the workflow listing are conveniences. Reviewer requests are
 a best-effort side effect. The current user keeps the fail-open `""`. Comment reactions are an optional signal, so a host
 without them behaves as if no comment had a reaction.
 
-Any host call not listed above (for example `ChangeRequests.list` in the review runners, or `Discussion` reads and writes
-such as `post_comment` in regret review and `Discussion.comments` in idempotency checks) is **stop**.
+Any host call not listed above is **stop**. Examples are `ChangeRequests.list` in the review runners, and `Discussion` reads and writes
+such as `post_comment` in regret review and `Discussion.comments` in idempotency checks.
 
 ## Path defaults when installed
 
@@ -444,7 +445,7 @@ importable, so a wrong interpreter is found when `review-prs` runs, not at valid
 
 ### D-10: `vibe_types_repo` default and graceful degradation
 
-The top-level `vibe_types_repo` defaults to `<repo>/vendor/vibe-types`, the vendored checkout found by walking up from
+The top-level `vibe_types_repo` defaults to `<repo>/vendor/vibe-types`. This is the vendored checkout found by walking up from
 the installed source to the first directory containing `.git`. When that directory cannot be located (an installed
 package), the default is `~/.harness/vendor/vibe-types`, so existing deployments keep working. The old location
 `[focused_review] vibe_types_repo` is deprecated but still read when the top-level key is absent.
@@ -480,12 +481,12 @@ out of the fallback.
 # Add .harness.toml to your global gitignore
 
 # vibe_types_repo = "~/.harness/vendor/vibe-types"  # default: <repo>/vendor/vibe-types
-# target_language = "en"   # "en" or "es"; absent means "en"
+# target_language = "en"   # "en" or "es". Absent means "en"
 
 [harness]
 backend = "opencode"               # "opencode", "claude" or "pi"
-# host_token_cmd = "gh auth token"  # command printing the host token; absent means the reference host default
-# host = "reference"                # code host; absent means "reference"
+# host_token_cmd = "gh auth token"  # command printing the host token. Absent means the reference host default
+# host = "reference"                # code host. Absent means "reference"
 backend_timeout_seconds = 900
 
 # [harness.host_options]
@@ -505,7 +506,7 @@ name = "org/repo"
 working_dir = "/path/to/repo"
 # opencode_dir must live inside working_dir if set
 # opencode_dir = "/path/to/repo/apps/backend"
-# base_branch = "develop"  # short name; unset uses the resolution chain
+# base_branch = "develop"  # short name. Unset uses the resolution chain
 
 [vibe_heal]
 enabled = false
@@ -575,7 +576,7 @@ enabled = false
 # ]
 # coverage = true
 # timeout = 600
-# env_file = "~/secrets/api.env.vibeheal"  # optional; may live outside the repo
+# env_file = "~/secrets/api.env.vibeheal"  # optional. May live outside the repo
 ```
 
 ## Validation

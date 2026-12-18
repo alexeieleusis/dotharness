@@ -87,9 +87,9 @@ For each phase, in order:
 ## Handoff summary
 
 Sub-agents run one after another. Each starts with a clean context. Context passes forward only through the summary. Each sub-agent must end its report with one. Keep it
-short and concrete. Save each summary yourself as `handoffs/<phase file name>`: the phase file's own name with
-`.md` kept (phase file `05-c-docs-wording-leaf.md` gives `handoffs/05-c-docs-wording-leaf.md`. Do not add a second number prefix). Save it in the
-workspace directory (`plan.workspace_dir`), which is per item, right after the phase's commit. Give the next sub-agent the
+short and concrete. Save each summary yourself as `handoffs/<phase file name>`: the phase file's own name, keeping
+the `.md` extension (phase file `05-c-docs-wording-leaf.md` gives `handoffs/05-c-docs-wording-leaf.md`. Do not add a second number prefix). Save it in the
+workspace directory (`plan.workspace_dir`) right after the phase's commit. That directory is per item. Give the next sub-agent the
 paths of all earlier summary files, in phase order, and tell it to read them. If the session
 dies, or you stop on an open question, the saved files let a new session resume without
 losing context.

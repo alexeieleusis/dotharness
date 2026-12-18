@@ -5,7 +5,7 @@
 pluggable unit strategies and smell providers.
 
 `code_health` has no AI backend and builds no prompts, so the `target_language` setting that the AI-driven tools read
-does not affect it. Once `code_health` gains an AI backend it must read the top-level `target_language` key (default `en`) and pass it to
+does not affect it. Once `code_health` gains an AI backend, it must read the top-level `target_language` key (default `en`) and pass it to
 `ai_backend.launch`.
 
 ## Pages

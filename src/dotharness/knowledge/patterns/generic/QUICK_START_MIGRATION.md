@@ -64,7 +64,7 @@ Gather scattered type definitions or shapes into one place, named for their role
 
 ### Step 2: Extract Business Logic into Domain Functions
 
-**Look for:**
+**Find:**
 
 - Inline validation (`if (!x || x.trim() === '')`)
 - Format conversions (form → request, row → entity, event → command)
