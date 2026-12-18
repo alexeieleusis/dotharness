@@ -859,13 +859,12 @@ def test_report_example_has_the_three_summaries_in_order():
 
 
 def test_report_template_puts_the_disclosure_before_the_first_details_block_of_the_example():
-    text = _rendered_report_template()
+    # The example body holds a placeholder; the sentence itself is given in the instruction paragraph.
+    assert DISCLOSURE in _rendered_report_template(), "The template does not contain the disclosure sentence."
     body = _example_body()
-    assert DISCLOSURE in text, "The template does not contain the disclosure sentence."
-    assert "<details>" in body, "The example body has no '<details>'."
-    example_start = text.index("<<'QUINT_REPORT_EOF'")
-    first_details = example_start + text[example_start:].index("<details>")
-    assert text.index(DISCLOSURE) < first_details
+    for needle in ("## Invariants and observations", "DISCLOSURE PARAGRAPH", "<details>"):
+        assert needle in body, f"The example body has no {needle!r}."
+    assert body.index("## Invariants and observations") < body.index("DISCLOSURE PARAGRAPH") < body.index("<details>")
 
 
 def test_report_example_ends_with_the_marker_after_the_last_details_block():
