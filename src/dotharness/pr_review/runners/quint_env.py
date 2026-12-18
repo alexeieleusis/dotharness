@@ -6,6 +6,7 @@ import contextlib
 import logging
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import time
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Protocol
 
 from dotharness.pr_review.config import QuintConfig
+from dotharness.subprocess_runner import killpg
 
 QUINT_MIN_VERSION: tuple[int, int, int] = (0, 35, 0)
 QUINT_SUBMODULE = "vendor/quint"
@@ -144,18 +146,25 @@ def free_port() -> int:
 
 
 class _PopenServer:
+    """A long-lived server, so it does not fit the shared ``run()`` (which waits for exit).
+
+    It reuses the shared process-group kill (``subprocess_runner.killpg``): ``apalache-mc`` is a launcher that spawns
+    a JVM, so the whole group (own session, see ``start_new_session``) must be signalled, not just the child.
+    """
+
     def __init__(self, proc: subprocess.Popen) -> None:
         self._proc = proc
 
     def stop(self) -> None:
+        pgid = self._proc.pid
         if self._proc.poll() is not None:
+            killpg(pgid, signal.SIGKILL)
             return
-        self._proc.terminate()
-        try:
+        killpg(pgid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
             self._proc.wait(timeout=_APALACHE_STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            self._proc.kill()
-            self._proc.wait()
+        killpg(pgid, signal.SIGKILL)
+        self._proc.wait()
 
 
 def start_apalache_server(port: int) -> ApalacheProcess:
@@ -170,6 +179,7 @@ def start_apalache_server(port: int) -> ApalacheProcess:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
+            start_new_session=True,
         )
     except OSError as exc:
         raise ApalacheStartError("apalache server could not be started") from exc  # noqa: TRY003
