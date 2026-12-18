@@ -7,7 +7,7 @@ import pytest
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
 from dotharness.backends.pi import PiOptions
-from dotharness.spec_prism_flow import refine_work_item as rwi
+from dotharness.spec_prism_flow import refine_agent as rwi
 from dotharness.subprocess_runner import RunResult
 
 TEMPLATE = "TEMPLATE TEXT\n\n## Required structure\n"
@@ -24,7 +24,7 @@ def _doc(skip=(), title11="Open decisions log"):
 
 
 def _item(**kw):
-    return rwi.WorkItem(**({"title": "T-title", "body": "B-body", "comments": ("c1", "c2")} | kw))  # ty: ignore[invalid-argument-type]
+    return rwi.UntrustedItemText(**({"title": "T-title", "body": "B-body", "comments": ("c1", "c2")} | kw))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.fixture

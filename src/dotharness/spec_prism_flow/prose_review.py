@@ -100,7 +100,7 @@ def _phase_label(cfg: ProseReviewConfig) -> str:
         return line if cfg.model is None else f"{line} [model {cfg.model}]"
 
 
-def _failure_reasons(
+def failure_reasons(
     timed_out: bool,
     not_found: bool,
     returncode: int,
@@ -153,7 +153,7 @@ async def review_document(
             backend_options=options,
             target_language=target_language,
         )
-        for reason in _failure_reasons(result.timed_out, result.not_found, result.returncode):
+        for reason in failure_reasons(result.timed_out, result.not_found, result.returncode):
             logger.warning("prose review of %s failed (%s): %s", target_path, label, reason)
     except Exception as exc:
         logger.warning("prose review of %s failed (%s): %s", target_path, label, exc)
