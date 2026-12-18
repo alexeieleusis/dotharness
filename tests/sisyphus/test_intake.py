@@ -782,3 +782,57 @@ async def test_host_ticket_inside_clone_does_not_trip_boundary(
     result = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
     assert not result.skipped
     assert host_ticket_path(cfg, "#7").is_file()
+
+
+# ---------------------------------------------------------------- localized heading (A-2)
+
+_PRE_CHANGE_TEMPLATE_SHA256 = "a65c4f26170830379d935f865adfbafc0bc3bc5138b3639f5f5810669e1aad75"
+
+
+def _pre_change_template() -> str:
+    text = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    old = text.replace(intake.HEADING_PLACEHOLDER, "## Open decisions log")
+    assert hashlib.sha256(old.encode("utf-8")).hexdigest() == _PRE_CHANGE_TEMPLATE_SHA256
+    return old
+
+
+def test_prompt_file_uses_heading_placeholder_twice() -> None:
+    text = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    assert text.count(intake.HEADING_PLACEHOLDER) == 2
+    assert "Open decisions log" not in text
+    assert 'no other heading or bold line beginning "Open decisions" or "Open questions"' in text
+
+
+def test_build_prompt_en_matches_pre_change_template_byte_for_byte() -> None:
+    template = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    args = ("ENG-1", "/b.md", "/d.md")
+    assert build_prompt(template, *args) == build_prompt(_pre_change_template(), *args)
+    assert build_prompt(template, *args, language="en") == build_prompt(template, *args)
+    assert "## Open decisions log" in build_prompt(template, *args)
+
+
+def test_build_prompt_es_has_bilingual_heading_and_untranslated_sentence() -> None:
+    template = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    out = build_prompt(template, "ENG-1", "/b.md", "/d.md", language="es")
+    assert out.count("## Registro de decisiones abiertas - Open decisions log") == 2
+    assert intake.HEADING_PLACEHOLDER not in out
+    assert "`Status: resolved`" in out
+    assert "untranslated" in out
+    assert out.endswith("requirements-doc-drafting-prompt.md is at /d.md\n")
+
+
+async def test_run_intake_es_prompt_and_digest_differ(config: SisyphusConfig) -> None:
+    en_runner, es_runner = FakeRunner(), FakeRunner()
+    await run_intake("ENG-1", config, en_runner)
+    result = await run_intake("ENG-1", replace(config, target_language="es"), es_runner)
+    assert not result.skipped  # the digest changed, so the English brief is not reused
+    assert "## Registro de decisiones abiertas - Open decisions log" in es_runner.prompts[0]
+    assert "Registro de decisiones" not in en_runner.prompts[0]
+
+
+async def test_build_stage_prompt_digest_depends_on_language(config: SisyphusConfig, tmp_path: Path) -> None:
+    template = knowledge_file(intake.PROMPT_FILE).read_text(encoding="utf-8")
+    brief = tmp_path / "b.md"
+    _, en_digest, _ = await intake._build_stage_prompt(config, "ENG-1", template, brief, None, None, None)
+    _, es_digest, _ = await intake._build_stage_prompt(config, "ENG-1", template, brief, None, None, None, "es")
+    assert en_digest != es_digest
