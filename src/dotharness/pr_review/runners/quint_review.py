@@ -884,7 +884,9 @@ async def _end_attempt(p: _QuintPass, result: QuintPassResult) -> QuintPassResul
         await asyncio.wait_for(p.args.post_comment(body), timeout=max(p.budget_left(), 1.0))
     except Exception:
         logger.exception("PR #%d: could not post the quint incomplete comment", p.args.pr_number)
-        return QuintPassResult(outcome, False, result.failure, attempted=not final)
+        # Non-final: ``attempted`` makes the runner count the attempt in state, so ``prior_attempts`` still advances
+        # without a comment. Final: mark the PR anyway, or every cycle would re-run the whole pass and post nothing.
+        return QuintPassResult(outcome, final, result.failure, attempted=not final)
     return QuintPassResult(outcome, final, result.failure, attempted=not final)
 
 
