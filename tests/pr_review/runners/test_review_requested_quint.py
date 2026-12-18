@@ -3,7 +3,6 @@ Quint is inactive (G4, G5, FR-8.2..8.4, FR-12.2, NF3, NF5). run_quint_pass itsel
 
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -12,6 +11,7 @@ from dotharness.pr_review import state
 from dotharness.pr_review.runners import quint_review, review_requested
 from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER, FatalGitError
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
+from dotharness.pr_review.runners.pr_context import PrContext
 from dotharness.pr_review.runners.quint_env import QuintAvailability
 from dotharness.pr_review.runners.quint_review import QuintPassResult
 from tests.pr_review.runners.runner_support import REPO
@@ -23,6 +23,19 @@ _AVAILABLE = QuintAvailability(
     active=True, binary="/bin/quint", skills_dir=Path("/vendor/quint/skills"), java_available=True
 )
 _UNAVAILABLE = QuintAvailability(active=False, reason="quint binary not found")
+
+
+def _ctx(host) -> PrContext:
+    return PrContext(
+        host=host,
+        repo=REPO,
+        change_request=None,
+        vibe_heal_context="",
+        pr_description="",
+        base_branch="main",
+        commit_sha="",
+        files=[],
+    )
 
 
 class Quint:
@@ -148,7 +161,7 @@ async def test_fatal_git_error_propagates_from_the_call_site(tmp_path):
         await review_requested._run_quint_pass(
             1,
             _cfg(tmp_path),
-            SimpleNamespace(host=_comments(), repo=REPO, files=[], base_branch="main"),
+            _ctx(_comments()),
             str(tmp_path),
             {},
             "bot",
@@ -202,7 +215,7 @@ async def test_unreadable_comments_give_no_count():
 
 async def test_call_passes_the_comment_count_as_prior_attempts(tmp_path):
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
-    ctx = SimpleNamespace(host=_comments(f"x\n{QUINT_INCOMPLETE_MARKER}"), repo=REPO, files=[], base_branch="main")
+    ctx = _ctx(_comments(f"x\n{QUINT_INCOMPLETE_MARKER}"))
     run = AsyncMock(return_value=QuintPassResult("reported", True))
     with (
         patch(f"{_RR}._change_request", return_value=MagicMock(title="T")),
@@ -214,7 +227,7 @@ async def test_call_passes_the_comment_count_as_prior_attempts(tmp_path):
 
 async def test_inconclusive_count_falls_back_to_the_state_count(tmp_xdg, tmp_path):
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
-    ctx = SimpleNamespace(host=MagicMock(), repo=REPO)
+    ctx = _ctx(MagicMock())
     cfg = _cfg(tmp_path)
     state.increment_quint_attempts(cfg.repo_slug, 1)
     seen = {}
@@ -235,7 +248,7 @@ async def test_inconclusive_count_falls_back_to_the_state_count(tmp_xdg, tmp_pat
 async def test_attempt_is_counted_in_state_when_the_non_final_comment_fails_to_post(tmp_xdg, tmp_path):
     """G2: a lost non-final comment (5xx on the POST) must not reset the count on the next cycle."""
     cycle = review_requested._QuintCycle(_AVAILABLE, MagicMock(), {})
-    ctx = SimpleNamespace(host=_comments("nothing relevant"), repo=REPO)
+    ctx = _ctx(_comments("nothing relevant"))
     cfg = _cfg(tmp_path)
     seen = []
 
