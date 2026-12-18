@@ -1159,11 +1159,25 @@ def test_quint_numeric_key_valid(tmp_path, key):
     assert getattr(_quint_cfg(tmp_path, f"{key} = 9").quint, key) == 9
 
 
-@pytest.mark.parametrize("key", _QUINT_NEW_KEYS)
-@pytest.mark.parametrize("value", ["0", "-1", "true", "false", '"5"', "[1]"])
-def test_quint_numeric_key_invalid(tmp_path, key, value):
-    with pytest.raises(ConfigError, match=f"quint.{key} must be a positive integer"):
-        _quint_cfg(tmp_path, f"{key} = {value}")
+_QUINT_FLOAT_TEST_KEYS = ("simulate_timeout_seconds", "verify_timeout_seconds", "step_timeout_minutes")
+
+
+@pytest.mark.parametrize(
+    ("key", "values", "message"),
+    [
+        ("max_steps", ["0", "-1", "true", "false", '"5"', "[1]"], "must be a positive integer"),
+        ("seed", ["-1", "true", "false", '"5"', "[1]"], "must be a non-negative integer"),
+        *[(k, ["0", "-1", "true", "false", '"5"', "[1]"], "must be a positive number") for k in _QUINT_FLOAT_TEST_KEYS],
+    ],
+)
+def test_quint_numeric_key_invalid(tmp_path, key, values, message):
+    for value in values:
+        with pytest.raises(ConfigError, match=f"quint.{key} {message}"):
+            _quint_cfg(tmp_path, f"{key} = {value}")
+
+
+def test_quint_seed_zero_is_valid(tmp_path):
+    assert _quint_cfg(tmp_path, "seed = 0").quint.seed == 0
 
 
 @pytest.mark.parametrize("key", ["max_attempts", "init_timeout_seconds", "apalache_port"])

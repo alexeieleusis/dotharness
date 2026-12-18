@@ -1205,14 +1205,14 @@ async def test_unfinished_second_run_is_incomplete_and_marked(tmp_path):
     assert env.comments[0].endswith(QUINT_REVIEW_MARKER)
 
 
-async def test_comment_post_failure_on_final_attempt_leaves_pr_for_a_retry(tmp_path):
+async def test_comment_post_failure_on_final_attempt_still_marks_the_pr(tmp_path):
     env = PassEnv(tmp_path, quint_triage=FakeBackend(returncode=1))
 
     async def boom(body):
         raise ApiDown
 
     result = await env.go(prior_attempts=1, post_comment=boom)
-    assert not result.marked and not result.attempted
+    assert result.marked and not result.attempted
 
 
 async def test_reported_and_skipped_runs_are_never_counted_or_given_the_incomplete_comment(tmp_path):

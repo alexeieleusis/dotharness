@@ -209,6 +209,8 @@ def test_start_apalache_server_missing_binary_raises(monkeypatch):
 
 def test_start_apalache_server_early_exit_raises(monkeypatch):
     class Proc:
+        pid = 4321
+
         def poll(self):
             return 98
 
@@ -221,6 +223,8 @@ def test_start_apalache_server_command_line(monkeypatch):
     seen = []
 
     class Proc:
+        pid = 4321
+
         def poll(self):
             return None
 
@@ -243,7 +247,8 @@ def test_start_apalache_server_command_line(monkeypatch):
 
     monkeypatch.setattr(quint_env.subprocess, "Popen", popen)
     monkeypatch.setattr(quint_env.socket, "create_connection", lambda *a, **k: _Conn())
+    monkeypatch.setattr(quint_env, "killpg", lambda pgid, sig: seen.append(("killpg", pgid, sig.name)))
     handle = quint_env.start_apalache_server(1234)
     assert seen[0] == ["apalache-mc", "server", "--port=1234"]
     handle.stop()
-    assert seen[1] == "terminate"
+    assert seen[1] == ("killpg", 4321, "SIGTERM")
