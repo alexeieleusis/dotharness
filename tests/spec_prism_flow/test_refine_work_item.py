@@ -179,10 +179,18 @@ async def test_scratch_removed_when_launch_raises(monkeypatch):
     ],
 )
 async def test_failed_run_raises_and_cleans_scratch(result, expected, launch, caplog):
-    launch.return_value = result
+    seen = {}
+
+    async def fake(*args, **kwargs):
+        seen["cwd"] = Path(kwargs["cwd"])
+        assert seen["cwd"].is_dir()
+        return result
+
+    launch.side_effect = fake
     with caplog.at_level(logging.INFO), pytest.raises(rwi.RefineAgentError, match=expected):
         await rwi.run_refine_agent("claude", "PROMPT-SECRET", checkout_path=None, timeout=5)
 
+    assert not seen["cwd"].exists()
     assert "PROMPT-SECRET" not in caplog.text
 
 
