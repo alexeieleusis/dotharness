@@ -31,12 +31,17 @@ def _heading_pattern(language: str | None) -> re.Pattern[str]:
 
 _ANY_HEADING = re.compile(r"^(#{1,6})\s")
 _ENTRY = re.compile(r"^\s*(?:(\d+)[.)]|[-*+]\s+D-(\d+)\s*[:.)]?)\s+(.*)$")
-_RESOLVED = re.compile(r"(?:^\W*|\bstatus:\s*)resolved\b", re.IGNORECASE)
+_RESOLVED_LEADING = re.compile(r"^\W*resolved\b", re.IGNORECASE)
+_RESOLVED_STATUS = re.compile(r"\bstatus:\s*resolved\b", re.IGNORECASE)
 _NONE = re.compile(r"^\W*(?:none|n/?a|nothing|no (?:open )?(?:decisions?|questions?))\b\W*$", re.IGNORECASE)
 _MENTION = re.compile(
     "|".join(["open[- ]decisions?", *(re.escape(t.lower()) for t in _TRANSLATIONS.values())]),
     re.IGNORECASE,
 )
+
+
+def _is_resolved(text: str) -> bool:
+    return bool(_RESOLVED_LEADING.search(text) or _RESOLVED_STATUS.search(text))
 
 
 def _unparsed(reason: str) -> tuple[OpenDecision, ...]:
@@ -101,7 +106,7 @@ def parse_open_decisions(text: str, language: str = DEFAULT_LANGUAGE) -> tuple[O
         return _unparsed("no recognisable section") if _MENTION.search(text) else ()
     if not entries and body and not all(_NONE.match(b) for b in body):
         return _unparsed("section has content but no entries")
-    return tuple(OpenDecision(int(n), t) for n, t in entries if not _RESOLVED.search(t))
+    return tuple(OpenDecision(int(n), t) for n, t in entries if not _is_resolved(t))
 
 
 _STATUS = re.compile(r"\bstatus:\s*resolved\b[\s\-.\u2013\u2014:]*", re.IGNORECASE)
@@ -117,7 +122,7 @@ def parse_resolved_decisions(text: str) -> tuple[OpenDecision, ...]:
     found, entries, _ = _scan_log(text, None)
     if not found:
         return ()
-    return tuple(OpenDecision(int(n), t) for n, t in entries if _RESOLVED.search(t))
+    return tuple(OpenDecision(int(n), t) for n, t in entries if _is_resolved(t))
 
 
 def split_resolved_decision(text: str) -> tuple[str, str]:
