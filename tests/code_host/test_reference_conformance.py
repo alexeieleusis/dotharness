@@ -448,6 +448,9 @@ class GhStub:
         failure = self._failure(cmd)
         if failure is not None:
             return failure
+        if cmd[-2:] == ["--body-file", "-"] and kwargs.get("stdin") is not None:
+            # The body arrives on stdin; the handlers read it as ``--body``.
+            cmd = [*cmd[:-2], "--body", str(kwargs["stdin"])]
         routed = self._route(cmd)
         if routed is not None:
             return routed
