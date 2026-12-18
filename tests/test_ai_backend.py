@@ -588,3 +588,8 @@ async def test_launch_unsupported_language_falls_back(
     assert seen.read_text() == "p"
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "target_language" in r.getMessage()]
     assert len(warnings) == 1
+
+
+def test_argv_claude_tools_empty_string_is_emitted() -> None:
+    cmd = build_claude_command("P", tools="", disallowed_tools="Bash", model="X")
+    assert cmd == ["claude", "-p", "P", "--tools", "", "--disallowedTools", "Bash", "--model", "X"]

@@ -90,7 +90,12 @@ async def test_run_grounded_uses_read_only_profile_in_checkout(tmp_path, launch)
     assert kwargs["target_language"] == "de"
     assert kwargs["max_retries"] == 0
     opts = kwargs["backend_options"]
-    assert opts == ClaudeOptions(allowed_tools="Read,Grep,Glob", disable_slash_commands=True)
+    assert opts == ClaudeOptions(
+        tools="Read,Grep,Glob",
+        permission_mode="default",
+        disallowed_tools="Bash,Write,Edit,WebFetch",
+        disable_slash_commands=True,
+    )
     assert not opts.skip_permissions
 
 

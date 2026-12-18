@@ -61,18 +61,27 @@ PROSE_REVIEW_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
 # Profiles for an unattended agent that only answers on stdout (refine-work-item). Neither profile allows a shell
 # where the backend can express that. ``READ_ONLY_PROFILES`` is for a configured checkout (the argument is its
 # path); ``NO_TOOLS_PROFILES`` is for an ungrounded run in an empty scratch directory.
+# Claude profiles remove tools with ``--tools`` (``--allowedTools`` only pre-approves, so host settings could
+# otherwise let a default tool run); ``--disallowedTools`` is defence in depth.
 # Opencode has no tool restriction flag: without ``auto`` its unattended run cannot approve a shell command.
 # Pi cannot express "read tools only" through ``PiOptions``, so its read-only profile also disables every tool.
 READ_ONLY_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
     BackendName.OPENCODE: lambda checkout: OpencodeOptions(standalone=True, opencode_dir=checkout),
     BackendName.PI: lambda _checkout: PiOptions(no_session=True, no_tools=True),
-    BackendName.CLAUDE: lambda _checkout: ClaudeOptions(allowed_tools="Read,Grep,Glob", disable_slash_commands=True),
+    BackendName.CLAUDE: lambda _checkout: ClaudeOptions(
+        tools="Read,Grep,Glob",
+        permission_mode="default",
+        disallowed_tools="Bash,Write,Edit,WebFetch",
+        disable_slash_commands=True,
+    ),
 }
 
 NO_TOOLS_PROFILES: dict[BackendName, Callable[[Path], BackendOptions]] = {
     BackendName.OPENCODE: lambda scratch: OpencodeOptions(standalone=True, opencode_dir=scratch),
     BackendName.PI: lambda _scratch: PiOptions(no_session=True, no_tools=True, no_context_files=True),
-    BackendName.CLAUDE: lambda _scratch: ClaudeOptions(disable_slash_commands=True),
+    BackendName.CLAUDE: lambda _scratch: ClaudeOptions(
+        tools="", permission_mode="default", disallowed_tools="Bash,Write,Edit,WebFetch", disable_slash_commands=True
+    ),
 }
 
 
