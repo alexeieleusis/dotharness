@@ -12,6 +12,7 @@ from dotharness.pr_review.runners import common
 from dotharness.pr_review.runners.common import (
     CONVENTIONS_REVIEW_MARKER,
     DESIGN_REVIEW_MARKER,
+    QUINT_REVIEW_MARKER,
     REGRET_REVIEW_MARKER,
     TRACEABILITY_REVIEW_MARKER,
     FatalGitError,
@@ -553,6 +554,14 @@ def test_conventions_marker_is_pr_level_and_not_a_summary_comment():
     assert CONVENTIONS_REVIEW_MARKER == "<!-- dotharness-review-conventions -->"
     assert CONVENTIONS_REVIEW_MARKER in common.markers._PR_LEVEL_PASS_MARKERS
     assert not is_review_summary_comment(f"No issues.\n{CONVENTIONS_REVIEW_MARKER}")
+    assert is_review_summary_comment("dotharness-review")
+
+
+def test_quint_marker_is_pr_level_and_not_a_summary_comment():
+    assert QUINT_REVIEW_MARKER == "<!-- dotharness-review-quint -->"
+    assert QUINT_REVIEW_MARKER in common._PR_LEVEL_PASS_MARKERS
+    assert len(common._PR_LEVEL_PASS_MARKERS) == 6
+    assert not is_review_summary_comment(f"Quint result.\n{QUINT_REVIEW_MARKER}")
     assert is_review_summary_comment("dotharness-review")
 
 

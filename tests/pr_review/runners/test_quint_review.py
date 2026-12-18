@@ -1,0 +1,1083 @@
+"""Tests for the Quint triage step and validator, with fake backends (no live Quint or backend)."""
+
+import asyncio
+import json
+import logging
+import os
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from dotharness.code_host.prompts import render_prompt
+from dotharness.pr_review.config import QuintConfig
+from dotharness.pr_review.runners import quint_review as qr
+from dotharness.pr_review.runners.common import QUINT_REVIEW_MARKER
+from dotharness.pr_review.runners.quint_analysis import (
+    AnalysisResult,
+    InvariantOutcome,
+    TypecheckResult,
+    WitnessOutcome,
+)
+
+KNOWLEDGE = Path(qr.__file__).parents[2] / "knowledge" / "pr-review"
+CHANGED = ["src/a.py", "src/b.py"]
+
+
+class FakeBackend:
+    def __init__(self, stdout: str = "", returncode: int = 0, exc: Exception | None = None):
+        self.stdout, self.returncode, self.exc = stdout, returncode, exc
+        self.runs: list[tuple[str, str, str | None]] = []
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        if self.exc:
+            raise self.exc
+        return subprocess.CompletedProcess(["fake"], self.returncode, self.stdout.encode(), b"")
+
+
+class Env:
+    def __init__(self, backend: FakeBackend, existing=("src/a.py", "src/b.py", "src/c.py")):
+        self.backend, self.existing = backend, set(existing)
+        self.phases: list[str] = []
+        self.comments: list[str] = []
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.backend
+
+    async def path_exists(self, path):
+        return path in self.existing
+
+    async def post(self, body):
+        self.comments.append(body)
+
+    async def run(self, quint=None, changed=CHANGED):
+        return await qr.triage(
+            quint or QuintConfig(),
+            self.backend_for,
+            knowledge_dir=KNOWLEDGE,
+            changed_files=changed,
+            pr_context="ctx",
+            cwd="/clone",
+            path_exists=self.path_exists,
+            post_comment=self.post,
+        )
+
+
+def entry(path="src/a.py", changed=True, **kw):
+    return {"path": path, "changed": changed, "why": "w", "behaviour": "b", **kw}
+
+
+def model_reply(*files):
+    return json.dumps({"verdict": "model", "reason": "r", "files": list(files)})
+
+
+def test_template_renders_and_says_skip_when_unsure():
+    text = render_prompt((KNOWLEDGE / qr.TRIAGE_TEMPLATE).read_text(), {})
+    assert "unsure" in text and "`skip`" in text and "dotharness-review" not in text
+
+
+def test_glob_gate():
+    assert qr.is_eligible(["x"], [])
+    assert qr.is_eligible(["src/a/b.py"], ["src/**/*.py"])
+    assert qr.is_eligible(["src/b.py"], ["src/**/*.py"])
+    assert not qr.is_eligible(["docs/a.md", "src/a.txt"], ["src/**/*.py"])
+    assert not qr.is_eligible(["src/a/b.py"], ["src/*.py"])
+
+
+async def test_not_eligible_makes_no_call():
+    env = Env(FakeBackend(model_reply(entry())))
+    res = await env.run(QuintConfig(paths=["docs/**"]))
+    assert res == qr.TriageSkip("no changed file matches the configured paths", eligible=False)
+    assert env.phases == [] and env.backend.runs == [] and env.comments == []
+
+
+async def test_eligible_makes_exactly_one_triage_call():
+    env = Env(FakeBackend(model_reply(entry())))
+    res = await env.run(QuintConfig(paths=["src/**"]))
+    assert env.phases == ["quint_triage"] and len(env.backend.runs) == 1
+    assert env.backend.runs[0][1:] == ("/clone", "ctx")
+    assert isinstance(res, qr.TriageModel) and res.files == (qr.SelectedFile("src/a.py", True, "w", "b"),)
+    assert env.comments == []
+
+
+async def test_skip_posts_one_marker_comment_and_no_more_calls():
+    env = Env(FakeBackend('```json\n{"verdict": "skip", "reason": "docs only"}\n```'))
+    res = await env.run()
+    assert res == qr.TriageSkip("docs only")
+    assert env.comments == [f"not modelled: docs only\n\n{QUINT_REVIEW_MARKER}"]
+    assert env.phases == ["quint_triage"] and len(env.backend.runs) == 1
+
+
+async def test_max_files_keeps_first_n():
+    env = Env(FakeBackend(model_reply(entry("src/a.py"), entry("src/b.py"), entry("src/c.py", changed=False))))
+    res = await env.run(QuintConfig(max_files=2))
+    assert [f.path for f in res.files] == ["src/a.py", "src/b.py"]
+
+
+async def test_paths_beyond_cap_are_still_validated():
+    env = Env(FakeBackend(model_reply(entry("src/a.py"), entry("src/missing.py", changed=False))))
+    with pytest.raises(qr.TriageError):
+        await env.run(QuintConfig(max_files=1))
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"verdict": "maybe", "reason": "r"},  # verdict rule
+        {"reason": "r"},
+        {"verdict": "skip"},  # Q-2
+        {"verdict": "skip", "reason": "  "},
+        {"verdict": "model", "reason": "r", "files": []},  # Q-1
+        {"verdict": "model", "reason": "r"},
+        {"verdict": "model", "reason": "r", "files": [entry("src/missing.py", changed=False)]},  # exists rule
+        {"verdict": "model", "reason": "r", "files": [{"path": "src/a.py", "why": "w", "behaviour": "b"}]},
+        {"verdict": "model", "reason": "r", "files": [entry(why="")]},
+        {"verdict": "model", "reason": "r", "files": [entry(changed="yes")]},
+        {"verdict": "model", "reason": "r", "files": [entry("src/c.py", changed=True)]},  # changed vs diff
+        {"verdict": "model", "reason": "r", "files": [entry("src/a.py", changed=False)]},
+        {"verdict": "model", "reason": "r", "files": ["src/a.py"]},
+    ],
+)
+async def test_validator_rejects(reply):
+    env = Env(FakeBackend(json.dumps(reply)))
+    with pytest.raises(qr.TriageError):
+        await env.run()
+    assert env.comments == []
+
+
+async def test_validator_accepts_unchanged_context_file():
+    env = Env(FakeBackend(model_reply(entry("src/c.py", changed=False))))
+    res = await env.run()
+    assert res.files[0].path == "src/c.py" and not res.files[0].changed
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [FakeBackend("not json"), FakeBackend("", returncode=1), FakeBackend(exc=subprocess.TimeoutExpired("b", 1))],
+)
+async def test_failed_run_raises(backend):
+    with pytest.raises(qr.TriageError):
+        await Env(backend).run()
+
+
+async def test_git_path_exists_is_read_only_and_rejects_odd_paths(tmp_path):
+    exists = qr.git_path_exists(str(tmp_path), {})
+    assert not await exists("../x") and not await exists("/etc/passwd") and not await exists("-x")
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    (tmp_path / "f.txt").write_text("x")
+    subprocess.run([*git, "add", "f.txt"], check=True)
+    subprocess.run([*git, "commit", "-qm", "m"], check=True)
+    exists = qr.git_path_exists(str(tmp_path), {"PATH": os.environ["PATH"]})
+    assert await exists("f.txt") and not await exists("nope.txt")
+
+
+# --- typecheck repair loop ---
+
+
+class FakeTypecheck:
+    """Fake analysis helper typecheck: passes on the call numbers in ``pass_on`` (1-based)."""
+
+    def __init__(self, pass_on: set[int], timed_out: bool = False):
+        self.pass_on, self.calls = pass_on, 0
+        self.timed_out = timed_out
+
+    def __call__(self, spec):
+        self.calls += 1
+        if self.calls in self.pass_on:
+            return TypecheckResult(True)
+        return TypecheckResult(False, f"QNT404 secret error {self.calls}", self.timed_out)
+
+
+class RepairEnv:
+    def __init__(self, pass_on, agent: FakeBackend | None = None):
+        self.tc = FakeTypecheck(pass_on)
+        self.agent = agent or FakeBackend()
+        self.prompts: list[str] = []
+
+    def build(self, error_text):
+        self.prompts.append(error_text)
+        return f"repair: {error_text}"
+
+    async def run_agent(self, prompt):
+        return await self.agent.run(prompt, "work")
+
+    async def go(self):
+        return await qr.typecheck_with_repair(
+            Path("work/m.qnt"), typecheck=self.tc, build_repair_prompt=self.build, run_agent=self.run_agent
+        )
+
+
+async def test_repair_passes_first_check_without_agent_call():
+    env = RepairEnv({1})
+    res = await env.go()
+    assert res == qr.RepairResult(True, 0, 1)
+    assert env.agent.runs == []
+
+
+@pytest.mark.parametrize("rounds", [1, 2, 3])
+async def test_repair_passes_after_n_rounds(rounds):
+    env = RepairEnv({rounds + 1})
+    res = await env.go()
+    assert res == qr.RepairResult(True, rounds, rounds + 1)
+    assert len(env.agent.runs) == rounds
+    assert env.tc.calls == rounds + 1
+
+
+async def test_repair_fails_after_three_rounds_with_no_further_calls():
+    env = RepairEnv(set())
+    res = await env.go()
+    assert res == qr.RepairResult(False, 3, 4)
+    assert len(env.agent.runs) == 3
+    assert env.tc.calls == 4
+
+
+async def test_error_text_reaches_prompt_callable_and_agent():
+    env = RepairEnv({3})
+    await env.go()
+    assert env.prompts == ["QNT404 secret error 1", "QNT404 secret error 2"]
+    assert env.agent.runs[0][0] == "repair: QNT404 secret error 1"
+
+
+async def test_failure_result_holds_no_error_text(caplog):
+    env = RepairEnv(set())
+    with caplog.at_level("DEBUG"):
+        res = await env.go()
+    assert "QNT404" not in repr(res)
+    assert "QNT404" not in caplog.text
+
+
+async def test_each_call_gets_fresh_rounds():
+    env = RepairEnv({2, 6})
+    first = await env.go()
+    env.tc.calls = 4  # next typecheck is call 5; passes on 6
+    second = await env.go()
+    assert first.repair_rounds == 1
+    assert second.repair_rounds == 1
+
+
+@pytest.mark.parametrize("agent", [FakeBackend(returncode=1), FakeBackend(exc=subprocess.TimeoutExpired("x", 1))])
+async def test_agent_failure_raises_repair_error_without_output(agent):
+    env = RepairEnv(set(), agent)
+    with pytest.raises(qr.RepairError) as ei:
+        await env.go()
+    assert "QNT404" not in str(ei.value)
+    assert env.tc.calls == 1
+
+
+# --- per-file spec step ---
+
+
+def sel(path):
+    return qr.SelectedFile(path, True, "why-" + path, "behaviour-" + path)
+
+
+class SpecBackend:
+    """Fake backend: writes the spec named in the prompt (like the agent would), unless told to fail."""
+
+    def __init__(self, fail=None, write=True, exc=None):
+        self.fail, self.write, self.exc = fail or {}, write, exc or {}
+        self.runs: list[tuple[str, str, str | None]] = []
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        for key, e in self.exc.items():
+            if key in instructions:
+                raise e
+        code = next((c for k, c in self.fail.items() if k in instructions), 0)
+        marker = "Write the spec to exactly this path: "
+        if self.write and code == 0 and marker in instructions:
+            line = next(ln for ln in instructions.splitlines() if marker in ln)
+            Path(line.split(marker)[1]).write_text("module m {}")
+        return subprocess.CompletedProcess(["fake"], code, b"secret backend output", b"")
+
+
+class SpecEnv:
+    def __init__(self, tmp_path, backend=None, repair_passes=True):
+        self.temp = tmp_path / "tmp"
+        self.temp.mkdir()
+        self.backend = backend or SpecBackend()
+        self.phases: list[str] = []
+        self.repairs: list[Path] = []
+        self.repair_passes = repair_passes
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.backend
+
+    async def repair(self, spec, *, typecheck, build_repair_prompt, run_agent):
+        self.repairs.append(spec)
+        return qr.RepairResult(self.repair_passes, 0, 1)
+
+    async def go(self, files, quint=None):
+        return await qr.write_specs(
+            quint or QuintConfig(),
+            self.backend_for,
+            knowledge_dir=KNOWLEDGE,
+            files=files,
+            pr_context="ctx",
+            clone_dir="/clone",
+            skills_dir=Path("/vendor/quint/skills"),
+            temp_dir=self.temp,
+            typecheck=lambda p: TypecheckResult(True),
+            repair_loop=self.repair,
+        )
+
+
+def test_spec_template_has_required_instructions():
+    text = (KNOWLEDGE / qr.SPEC_TEMPLATE).read_text()
+    assert render_prompt(text, {}) == text
+    for word in ("not ask questions", "ASSUMPTION", "observation definition", "@source", "NOT FROM CODE"):
+        assert word in text
+    for name in qr.SKILL_NAMES:
+        assert name in text
+
+
+async def test_one_call_per_file_with_spec_phase_and_cap(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([sel("src/a.py"), sel("src/b.py"), sel("src/c.py")], QuintConfig(max_files=2))
+    assert env.phases == ["quint_spec"]
+    assert len(env.backend.runs) == 2 and len(out) == 2
+    assert [o.file.path for o in out] == ["src/a.py", "src/b.py"]
+    assert all(o.ok and o.spec and o.spec.is_file() for o in out)
+
+
+async def test_repair_loop_called_once_per_spec_and_after_write(tmp_path):
+    env = SpecEnv(tmp_path)
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert env.repairs == [o.spec for o in out]
+    assert all(o.repair == qr.RepairResult(True, 0, 1) for o in out)
+
+
+async def test_prompt_content_and_confinement(tmp_path):
+    env = SpecEnv(tmp_path)
+    (out,) = await env.go([sel("../../etc/passwd")])
+    prompt, cwd, context = env.backend.runs[0]
+    assert cwd == str(env.temp) and context == "ctx"
+    assert out.spec is not None and out.spec.parent == env.temp
+    assert str(out.spec) in prompt and "behaviour-../../etc/passwd" in prompt
+    for name in qr.SKILL_NAMES:
+        assert f"/vendor/quint/skills/{name}" in prompt
+    assert "Repository checkout (read-only): /clone" in prompt
+    assert "ASSUMPTION" in prompt
+
+
+def test_spec_paths_are_distinct_and_inside_temp_dir(tmp_path):
+    a = qr.spec_path_for(tmp_path, 1, "a/b.py")
+    b = qr.spec_path_for(tmp_path, 2, "a_b.py")
+    assert a != b and a.parent == b.parent == tmp_path and a.suffix == ".qnt"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"fail": {"src/a.py": 1}}, "spec call failed"),
+        ({"exc": {"src/a.py": subprocess.TimeoutExpired("x", 1)}}, "spec call timed out"),
+    ],
+)
+async def test_backend_failure_on_one_file_does_not_stop_the_rest(tmp_path, kwargs, reason):
+    env = SpecEnv(tmp_path, SpecBackend(**kwargs))
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert [o.ok for o in out] == [False, True]
+    assert out[0].failure == reason and out[0].spec is None and out[0].repair is None
+    assert len(env.backend.runs) == 2 and env.repairs == [out[1].spec]
+    assert "secret" not in repr(out)
+
+
+async def test_missing_spec_file_is_a_failure_without_repair(tmp_path):
+    env = SpecEnv(tmp_path, SpecBackend(write=False))
+    (out,) = await env.go([sel("src/a.py")])
+    assert out.failure == "spec call wrote no spec file" and env.repairs == []
+
+
+async def test_failed_repair_is_recorded_per_file(tmp_path):
+    env = SpecEnv(tmp_path, repair_passes=False)
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert [o.failure for o in out] == ["spec did not typecheck after repair"] * 2
+    assert len(env.repairs) == 2
+
+
+async def test_repair_error_on_one_file_does_not_stop_the_rest(tmp_path):
+    env = SpecEnv(tmp_path)
+    calls = []
+    failure = qr.RepairError("repair call failed")
+
+    async def repair(spec, **kw):
+        calls.append(spec)
+        if len(calls) == 1:
+            raise failure
+        return qr.RepairResult(True, 0, 1)
+
+    env.repair = repair
+    out = await env.go([sel("src/a.py"), sel("src/b.py")])
+    assert [o.failure for o in out] == ["repair call failed", None] and len(calls) == 2
+
+
+async def test_default_repair_loop_runs_real_helper_with_error_text_to_agent_only(tmp_path):
+    env = SpecEnv(tmp_path)
+    seen = []
+
+    def typecheck(p):
+        seen.append(p)
+        return TypecheckResult(len(seen) > 1, "QNT404 bad thing")
+
+    out = await qr.write_specs(
+        QuintConfig(),
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        files=[sel("src/a.py")],
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=typecheck,
+    )
+    assert out[0].ok and out[0].repair == qr.RepairResult(True, 1, 2)
+    assert len(env.backend.runs) == 2 and "QNT404 bad thing" in env.backend.runs[1][0]
+    assert str(out[0].spec) in env.backend.runs[1][0] and "QNT404" not in repr(out)
+
+
+# --- consolidate step ---
+
+
+class ConsolidateBackend:
+    """Fake backend: writes the model named in the prompt, unless told to fail or to write ``content``."""
+
+    def __init__(self, code=0, write=True, exc=None, content="module m { val inv1 = true\n val witA = true }"):
+        self.code, self.write, self.exc, self.content = code, write, exc, content
+        self.runs: list[tuple[str, str, str | None]] = []
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        if self.exc:
+            raise self.exc
+        marker = "Write the merged model to exactly this path: "
+        if self.write and self.code == 0 and marker in instructions:
+            line = next(ln for ln in instructions.splitlines() if marker in ln)
+            Path(line.split(marker)[1]).write_text(self.content)
+        return subprocess.CompletedProcess(["fake"], self.code, b"secret backend output", b"")
+
+
+class ConsolidateEnv:
+    def __init__(self, tmp_path, backend=None, repair_passes=True):
+        self.temp = tmp_path / "tmp"
+        self.temp.mkdir()
+        self.specs = [self.temp / "01_a.qnt", self.temp / "02_b.qnt"]
+        for s in self.specs:
+            s.write_text("module x {}")
+        self.backend = backend or ConsolidateBackend()
+        self.phases: list[str] = []
+        self.repairs: list[Path] = []
+        self.repair_passes = repair_passes
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.backend
+
+    async def repair(self, spec, *, typecheck, build_repair_prompt, run_agent):
+        self.repairs.append(spec)
+        return qr.RepairResult(self.repair_passes, 0, 1)
+
+    async def go(self, specs=None, required_names=()):
+        return await qr.consolidate_specs(
+            self.backend_for,
+            knowledge_dir=KNOWLEDGE,
+            specs=self.specs if specs is None else specs,
+            pr_context="ctx",
+            clone_dir="/clone",
+            skills_dir=Path("/vendor/quint/skills"),
+            temp_dir=self.temp,
+            typecheck=lambda p: TypecheckResult(True),
+            required_names=required_names,
+            repair_loop=self.repair,
+        )
+
+
+def test_consolidate_template_has_required_instructions():
+    text = (KNOWLEDGE / qr.CONSOLIDATE_TEMPLATE).read_text()
+    assert render_prompt(text, {}) == text
+    for word in ("not ask questions", "ASSUMPTION", "exactly its original name", "witness", "invariant"):
+        assert word in text
+    for name in qr.SKILL_NAMES:
+        assert name in text
+
+
+async def test_consolidate_makes_one_call_with_phase_and_writes_in_temp_dir(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    out = await env.go()
+    assert env.phases == ["quint_consolidate"] and len(env.backend.runs) == 1
+    prompt, cwd, context = env.backend.runs[0]
+    assert cwd == str(env.temp) and context == "ctx"
+    assert out.ok and out.model == env.temp / "consolidated.qnt" and out.model.is_file()
+    assert [p.name for p in env.temp.iterdir() if p not in env.specs] == ["consolidated.qnt"]
+    assert str(env.temp / "consolidated.qnt") in prompt and "/clone" in prompt
+    assert all(str(s) in prompt for s in env.specs)
+    assert env.repairs == [out.model] and out.repair == qr.RepairResult(True, 0, 1)
+
+
+async def test_consolidate_no_input_makes_no_call(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    out = await env.go(specs=[])
+    assert not out.ok and out.failure == "no specs to consolidate"
+    assert env.phases == [] and env.backend.runs == []
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"code": 1}, "consolidate call failed"),
+        ({"exc": subprocess.TimeoutExpired("x", 1)}, "consolidate call timed out"),
+        ({"write": False}, "consolidate call wrote no model file"),
+    ],
+)
+async def test_consolidate_call_failures_are_fixed_reasons(tmp_path, kwargs, reason):
+    env = ConsolidateEnv(tmp_path, ConsolidateBackend(**kwargs))
+    out = await env.go()
+    assert out.failure == reason and not out.ok and out.repair is None and env.repairs == []
+    assert "secret" not in repr(out)
+
+
+async def test_consolidate_failed_repair_is_the_failure_result(tmp_path):
+    env = ConsolidateEnv(tmp_path, repair_passes=False)
+    out = await env.go()
+    assert not out.ok and out.failure == "consolidated model did not typecheck after repair"
+    assert out.repair == qr.RepairResult(False, 0, 1)
+
+
+FAILED = "repair call failed"
+
+
+async def test_consolidate_repair_error_is_recorded(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+
+    async def repair(spec, **kw):
+        raise qr.RepairError(FAILED)
+
+    env.repair = repair
+    out = await env.go()
+    assert out.failure == "repair call failed" and out.repair is None
+
+
+async def test_consolidate_runs_real_repair_loop_error_text_to_agent_only(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    seen = []
+
+    def typecheck(p):
+        seen.append(p)
+        return TypecheckResult(len(seen) > 1, "QNT404 bad thing")
+
+    out = await qr.consolidate_specs(
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        specs=env.specs,
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=typecheck,
+    )
+    assert out.ok and out.repair == qr.RepairResult(True, 1, 2)
+    assert len(env.backend.runs) == 2 and "QNT404 bad thing" in env.backend.runs[1][0]
+    assert str(out.model) in env.backend.runs[1][0] and "QNT404" not in repr(out)
+
+
+async def test_consolidate_fails_after_three_rounds_with_real_loop(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    out = await qr.consolidate_specs(
+        env.backend_for,
+        knowledge_dir=KNOWLEDGE,
+        specs=env.specs,
+        pr_context="ctx",
+        clone_dir="/clone",
+        skills_dir=Path("/s"),
+        temp_dir=env.temp,
+        typecheck=lambda p: TypecheckResult(False, "QNT404 bad"),
+    )
+    assert not out.ok and out.repair == qr.RepairResult(False, 3, 4)
+    assert len(env.backend.runs) == 1 + 3
+
+
+async def test_consolidate_keeps_required_names(tmp_path):
+    env = ConsolidateEnv(tmp_path)
+    ok = await env.go(required_names=["inv1", "witA"])
+    assert ok.ok
+    lost = await env.go(required_names=["inv1", "witA", "inv2"])
+    assert lost.failure == "consolidated model lost an invariant or witness"
+    assert "inv2" not in repr(lost)
+
+
+def test_missing_names_matches_whole_words(tmp_path):
+    model = tmp_path / "m.qnt"
+    model.write_text("val inv10 = true\nval witA = true")
+    assert qr.missing_names(model, ["inv1", "witA", "inv10"]) == ["inv1"]
+
+
+# --- report step, failure semantics, timeouts, pilot logging ---
+
+QUINT_ERR = "QNT404 secret quint error text"
+SPEC_TEXT = "// ASSUMPTION: queue is bounded\nmodule m {\n val inv1 = true\n val witA = true\n}"
+DISCLOSURE = (
+    "These findings come from an agent-written model of the change, not from the code itself or from running it."
+)
+
+
+class ApiDown(Exception):
+    pass
+
+
+class NamedBackend:
+    backend_name = "fakebackend"
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def run(self, *a, **kw):
+        return await self.inner.run(*a, **kw)
+
+
+class SpecWriter(SpecBackend):
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        done = await super().run(instructions, cwd, opencode_dir, context)
+        marker = "Write the spec to exactly this path: "
+        if done.returncode == 0 and marker in instructions:
+            line = next(ln for ln in instructions.splitlines() if marker in ln)
+            Path(line.split(marker)[1]).write_text(SPEC_TEXT)
+        return done
+
+
+class ReportBackend:
+    def __init__(self, code=0, post=True, hang=False):
+        self.code, self.post, self.hang = code, post, hang
+        self.runs: list[tuple[str, str, str | None]] = []
+        self.posted = False
+        self.cancelled = False
+
+    async def run(self, instructions, cwd, opencode_dir=None, context=None):
+        self.runs.append((instructions, cwd, context))
+        if self.hang:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+        self.posted = self.post and self.code == 0
+        return subprocess.CompletedProcess(["fake"], self.code, b"", b"")
+
+
+class FakeTC:
+    def __init__(self, fail_for=None):
+        self.fail_for = fail_for
+
+    def __call__(self, path, cfg, binary=None):
+        if self.fail_for and self.fail_for in str(path):
+            return TypecheckResult(False, QUINT_ERR)
+        return TypecheckResult(True)
+
+
+def good_analysis(**kw):
+    base: dict[str, Any] = {
+        "typecheck": TypecheckResult(True),
+        "invariants": [InvariantOutcome("inv1", False)],
+        "witnesses": [WitnessOutcome("witA", True)],
+        "verify": "ok",
+        "durations": {"typecheck": 0.1},
+    }
+    return AnalysisResult(**{**base, **kw})
+
+
+class PassEnv:
+    def __init__(self, tmp_path, analysis=None, tc=None, triage_reply=None, report=None, **backends):
+        self.tmp = tmp_path
+        self.comments: list[str] = []
+        self.analysis_calls = 0
+        self.analysis = analysis or good_analysis()
+        self.tc = tc or FakeTC()
+        self.report = report or ReportBackend()
+        self.by_phase = {
+            "quint_triage": NamedBackend(FakeBackend(triage_reply or model_reply(entry("src/a.py")))),
+            "quint_spec": NamedBackend(SpecWriter()),
+            "quint_consolidate": NamedBackend(ConsolidateBackend(content=SPEC_TEXT)),
+            "quint_report": NamedBackend(self.report),
+        }
+        self.by_phase.update({k: NamedBackend(v) for k, v in backends.items()})
+        self.phases: list[str] = []
+
+    def backend_for(self, step):
+        self.phases.append(step)
+        return self.by_phase[step]
+
+    def analyse(self, model, cfg, **kw):
+        self.analysis_calls += 1
+        if isinstance(self.analysis, Exception):
+            raise self.analysis
+        return self.analysis
+
+    async def post(self, body):
+        self.comments.append(body)
+
+    async def has_comment(self):
+        return self.report.posted
+
+    async def exists(self, path):
+        return True
+
+    async def go(self, quint=None, **kw):
+        args: dict[str, Any] = {
+            "knowledge_dir": KNOWLEDGE,
+            "pr_number": 7,
+            "changed_files": CHANGED,
+            "pr_context": "ctx",
+            "clone_dir": "/clone",
+            "skills_dir": Path("/vendor/quint/skills"),
+            "java_available": True,
+            "path_exists": self.exists,
+            "post_comment": self.post,
+            "has_comment": self.has_comment,
+            "host_variables": {"host-post-comment-cmd": "post-it"},
+        }
+        hooks: dict[str, Any] = {"typecheck_fn": self.tc, "analyse_fn": self.analyse, "temp_base": self.tmp}
+        for key in ("binary", "typecheck_fn", "analyse_fn", "discover", "clock", "temp_base"):
+            if key in kw:
+                hooks[key] = kw.pop(key)
+        args.update(kw)
+        return await qr.run_quint_pass(
+            quint or QuintConfig(), self.backend_for, qr.PassArgs(**args), qr.QuintHooks(**hooks)
+        )
+
+    def leftovers(self):
+        return [p for p in self.tmp.iterdir() if p.name.startswith("harness-pr-quint-")]
+
+
+def pilot_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("quint pilot:")]
+
+
+def test_report_template_requirements():
+    text = render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+    assert QUINT_REVIEW_MARKER in text and DISCLOSURE in text and "post-it" in text
+    assert 'Never write "proved"' in text
+    for needle in ("assumptions", "Does not cover", "No Quint source", "checker trace"):
+        assert needle in text
+
+
+async def test_happy_path_runs_steps_in_order_and_reports(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path)
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    assert env.phases == ["quint_triage", "quint_spec", "quint_consolidate", "quint_report"]
+    prompt, cwd, ctx = env.report.runs[0]
+    assert QUINT_REVIEW_MARKER in prompt and DISCLOSURE in prompt and "post-it" in prompt
+    assert "queue is bounded" in prompt and "inv1: no violation found" in prompt and "witA: reached" in prompt
+    assert "module m" not in prompt and "[State" not in prompt
+    assert cwd != "/clone" and "Quint review" in (ctx or "")
+    assert env.leftovers() == [] and env.comments == []
+    assert len(pilot_lines(caplog)) == 1
+
+
+async def test_every_step_prompt_carries_the_pr_section(tmp_path):
+    env = PassEnv(tmp_path)
+    await env.go(pr_title="Fix the retry", base_branch="main")
+    for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
+        prompt, _, ctx = env.by_phase[phase].inner.runs[0]
+        assert "## Pull request" in prompt and "#7" in prompt and "Title: Fix the retry" in prompt
+        assert "- src/a.py" in prompt and "- src/b.py" in prompt and "git diff main...HEAD" in prompt
+        assert "Fix the retry" not in (ctx or "")
+
+
+def test_pr_section_is_optional_and_capped(tmp_path):
+    assert qr.render_triage_prompt(KNOWLEDGE) == qr.render_triage_prompt(KNOWLEDGE, "")
+    assert "Title" not in qr.describe_pr(3, "", "", ["a"]) and "Base branch" not in qr.describe_pr(3, "", "", ["a"])
+    many = [f"f{i}" for i in range(qr.MAX_LISTED_FILES + 3)]
+    assert qr.describe_pr(3, "t", "main", many).count("\n- f") == qr.MAX_LISTED_FILES
+    assert "... and 3 more" in qr.describe_pr(3, "t", "main", many)
+    assert "## Pull request" not in qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "x"}, "ANALYSIS")
+
+
+def test_report_example_heading_is_not_framed_in_terms_of_quint():
+    prompt = qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "post"}, "ANALYSIS")
+    lines = prompt.splitlines()
+    start = next(i for i, line in enumerate(lines) if "<<'QUINT_REPORT_EOF'" in line)
+    assert "quint" not in lines[start + 1].lower()
+
+
+async def test_violation_trace_reaches_the_report_prompt_only_when_produced(tmp_path):
+    bad = good_analysis(invariants=[InvariantOutcome("inv1", True, "[State 0] boom-trace")])
+    env = PassEnv(tmp_path, analysis=bad)
+    await env.go()
+    assert "VIOLATED" in env.report.runs[0][0] and "boom-trace" in env.report.runs[0][0]
+    env2 = PassEnv(tmp_path)
+    await env2.go()
+    assert "VIOLATED" not in env2.report.runs[0][0]
+
+
+def test_describe_analysis_truncates_long_traces(tmp_path):
+    model = tmp_path / "m.qnt"
+    bad = good_analysis(invariants=[InvariantOutcome("i", True, "x" * 10000)], verify="did not finish")
+    text = qr.describe_analysis([sel("src/a.py")], [], bad, model)
+    assert "[trace truncated]" in text and len(text) < 6000 and "did not finish" in text
+
+
+def test_discover_names_and_assumptions(tmp_path):
+    model = tmp_path / "m.qnt"
+    model.write_text(
+        "// ASSUMPTION: a\n  val invOne = true\n pure val observedDone = x\nval other = 1\n// ASSUMPTION: b\n"
+    )
+    assert qr.discover_names(model) == (["invOne"], ["observedDone"])
+    assert qr.extract_assumptions(model) == ["ASSUMPTION: a", "ASSUMPTION: b"]
+
+
+async def test_skip_is_not_modelled_and_marked(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    reply = json.dumps({"verdict": "skip", "reason": "docs only"})
+    env = PassEnv(tmp_path, triage_reply=reply)
+    result = await env.go()
+    assert result == qr.QuintPassResult("not modelled", True)
+    assert env.phases == ["quint_triage"] and len(env.comments) == 1
+    assert QUINT_REVIEW_MARKER in env.comments[0]
+    (line,) = pilot_lines(caplog)
+    assert "outcome=not modelled" in line and "triage_verdict=skip" in line and "triage_reason=docs only" in line
+
+
+async def test_not_eligible_makes_no_call_and_no_comment(tmp_path):
+    env = PassEnv(tmp_path)
+    result = await env.go(QuintConfig(paths=["lib/**/*.py"]))
+    assert result.outcome == "not modelled" and env.phases == [] and env.comments == []
+
+
+async def test_triage_failure_is_unmarked_and_names_step_and_backend(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path, quint_triage=FakeBackend(returncode=1, stdout="secret backend output"))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and env.comments == []
+    assert "triage" in result.failure and "fakebackend" in result.failure and "secret" not in result.failure
+    (line,) = pilot_lines(caplog)
+    assert "outcome=failed" in line
+
+
+async def test_invalid_triage_reply_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, triage_reply="not json")
+    result = await env.go()
+    assert not result.marked and result.outcome == "failed" and env.comments == []
+
+
+async def test_no_backend_fallback_only_phase_keys_are_requested(tmp_path):
+    env = PassEnv(tmp_path)
+    await env.go()
+    assert set(env.phases) == {"quint_triage", "quint_spec", "quint_consolidate", "quint_report"}
+    env = PassEnv(tmp_path, quint_spec=SpecBackend(fail={"": 1}))
+    result = await env.go()
+    assert not result.marked and "spec" in result.failure and "fakebackend" in result.failure
+    assert env.phases == ["quint_triage", "quint_spec"]
+
+
+async def test_all_specs_failing_without_exhaustion_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, quint_spec=SpecBackend(write=False))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and env.comments == []
+
+
+async def test_d15_spec_repair_exhausted_posts_fixed_comment_and_marks(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"))
+    result = await env.go()
+    assert result.outcome == "failed" and result.marked
+    assert env.comments == [qr.failure_comment_body()]
+    body = env.comments[0]
+    assert body.endswith(QUINT_REVIEW_MARKER) and QUINT_ERR not in body and "QNT" not in body
+    assert env.phases == ["quint_triage", "quint_spec"] and env.report.runs == []
+    assert QUINT_ERR not in result.failure and env.leftovers() == []
+    (line,) = pilot_lines(caplog)
+    assert "outcome=failed" in line and "repair_rounds=3" in line and "typecheck=fail,fail,fail,fail" in line
+
+
+async def test_d15_consolidate_repair_exhausted(tmp_path):
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for="consolidated"))
+    result = await env.go()
+    assert result.marked and env.comments == [qr.failure_comment_body()]
+    assert env.report.runs == [] and env.analysis_calls == 0
+
+
+async def test_failure_comment_post_error_leaves_pr_unmarked(tmp_path):
+    env = PassEnv(tmp_path, tc=FakeTC(fail_for=".qnt"))
+
+    async def boom(body):
+        raise ApiDown
+
+    result = await env.go(post_comment=boom)
+    assert not result.marked and result.outcome == "failed"
+
+
+async def test_consolidate_call_failure_is_unmarked_without_comment(tmp_path):
+    env = PassEnv(tmp_path, quint_consolidate=ConsolidateBackend(code=1))
+    result = await env.go()
+    assert not result.marked and env.comments == [] and "consolidate" in result.failure
+
+
+@pytest.mark.parametrize("status", [False, None])
+async def test_report_comment_not_confirmed_is_unmarked(tmp_path, status):
+    env = PassEnv(tmp_path)
+
+    async def has_comment():
+        return status
+
+    result = await env.go(has_comment=has_comment)
+    assert result.outcome == "failed" and not result.marked and "report" in result.failure
+
+
+async def test_report_backend_failure_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, report=ReportBackend(code=1))
+    result = await env.go()
+    assert not result.marked and result.outcome == "failed" and env.comments == []
+
+
+async def test_step_timeout_kills_backend_and_leaves_unmarked(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    hang = ReportBackend(hang=True)
+    env = PassEnv(tmp_path, report=hang)
+    result = await env.go(replace(QuintConfig(), step_timeout_minutes=cast("int", 0.002)))
+    assert result.outcome == "unfinished" and not result.marked
+    assert hang.cancelled and "report" in result.failure and env.leftovers() == []
+    (line,) = pilot_lines(caplog)
+    assert "outcome=unfinished" in line and "report:" in line
+
+
+async def test_pass_budget_exhausted_is_unfinished(tmp_path):
+    ticks = iter(range(0, 10_000, 100))
+    env = PassEnv(tmp_path)
+    result = await env.go(QuintConfig(budget_minutes=1), clock=lambda: float(next(ticks)))
+    assert result.outcome == "unfinished" and not result.marked and env.phases == []
+
+
+async def test_budget_caps_the_quint_step_timeout(tmp_path):
+    seen: list[float] = []
+
+    def tc(path, cfg, binary=None):
+        seen.append(cfg.step_timeout_minutes)
+        return TypecheckResult(True)
+
+    env = PassEnv(tmp_path, tc=tc)
+    await env.go(QuintConfig(budget_minutes=5, step_timeout_minutes=20))
+    assert seen and max(seen) <= 5
+
+
+async def test_partial_analysis_is_reported_with_a_note(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    partial = good_analysis(timed_out=True, verify="did not finish", witnesses=[])
+    env = PassEnv(tmp_path, analysis=partial)
+    result = await env.go()
+    assert result == qr.QuintPassResult("reported", True)
+    assert "results above are partial" in env.report.runs[0][0]
+    (line,) = pilot_lines(caplog)
+    assert "verify_completed=false" in line
+
+
+async def test_analysis_timeout_with_no_result_is_unfinished(tmp_path):
+    empty = AnalysisResult(typecheck=TypecheckResult(True), timed_out=True)
+    env = PassEnv(tmp_path, analysis=empty)
+    result = await env.go()
+    assert result.outcome == "unfinished" and not result.marked and env.report.runs == []
+
+
+async def test_analysis_typecheck_failure_is_unmarked(tmp_path):
+    env = PassEnv(tmp_path, analysis=AnalysisResult(typecheck=TypecheckResult(False, QUINT_ERR)))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and QUINT_ERR not in result.failure
+    assert env.comments == []
+
+
+async def test_unexpected_error_is_unmarked_and_cleans_up(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path, analysis=RuntimeError("secret detail"))
+    result = await env.go()
+    assert result.outcome == "failed" and not result.marked and "secret detail" not in result.failure
+    assert env.leftovers() == [] and len(pilot_lines(caplog)) == 1
+
+
+async def test_pilot_record_has_the_fr_11_1_fields_and_no_trace_length(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    env = PassEnv(tmp_path)
+    await env.go()
+    (line,) = pilot_lines(caplog)
+    for field in (
+        "outcome=reported",
+        "triage_verdict=model",
+        "triage_reason=r",
+        "typecheck=pass,pass",
+        "repair_rounds=0",
+        "durations=",
+        "triage:",
+        "report:",
+        "verify_completed=true",
+    ):
+        assert field in line
+    assert "trace" not in line and "moving" not in line
+
+
+def test_log_skipped_unavailable_uses_the_fixed_vocabulary(caplog):
+    caplog.set_level(logging.INFO)
+    line = qr.log_skipped_unavailable("quint binary not found")
+    assert "outcome=skipped-unavailable" in line and line in pilot_lines(caplog)
+    assert set(qr.quint_analysis.OUTCOMES) == {
+        qr.OUTCOME_REPORTED,
+        qr.OUTCOME_NOT_MODELLED,
+        qr.OUTCOME_FAILED,
+        qr.OUTCOME_SKIPPED_UNAVAILABLE,
+        qr.OUTCOME_UNFINISHED,
+    }
+
+
+@pytest.mark.asyncio
+async def test_spec_timeout_is_per_file_so_other_files_still_run(tmp_path):
+    class SlowFirst(SpecBackend):
+        calls = 0
+
+        async def run(self, instructions, cwd, opencode_dir=None, context=None):
+            SlowFirst.calls += 1
+            if SlowFirst.calls == 1:
+                await asyncio.sleep(5)
+            return await super().run(instructions, cwd, opencode_dir, context)
+
+    h = SpecEnv(tmp_path, backend=SlowFirst())
+    q = QuintConfig(step_timeout_minutes=0.01)
+    out = await h.go([sel("a.py"), sel("b.py")], quint=q)
+    assert [o.ok for o in out] == [False, True]
+
+
+async def test_only_triage_backend_gets_the_repo_identity_check():
+    """Spec, consolidate and report run in a scratch temp dir that is not a git repo, so only triage may carry the
+    repo-identity check (it would raise RepoIdentityError for the others)."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    cfg = MagicMock()
+    cfg.quint.enabled = True
+    availability = MagicMock(active=True)
+    load_inputs = AsyncMock(return_value=({}, {}))
+    with (
+        patch("dotharness.pr_review.runners.quint_review.check_quint_availability", return_value=availability),
+        patch("dotharness.pr_review.runners.quint_review.repo_identity_check", return_value="CHECK"),
+        patch("dotharness.pr_review.runners.quint_review.build_backend") as build,
+    ):
+        cycle = await qr.prepare_quint_cycle(cfg, MagicMock(), MagicMock(), load_inputs)
+        assert cycle is not None
+        for phase in ("quint_triage", "quint_spec", "quint_consolidate", "quint_report"):
+            cycle.backend_for(phase)
+    checks = {c.args[1]: c.kwargs["identity_check"] for c in build.call_args_list}
+    assert checks == {
+        "quint_triage": "CHECK",
+        "quint_spec": None,
+        "quint_consolidate": None,
+        "quint_report": None,
+    }
+
+
+def test_fill_post_placeholders_gives_report_agent_the_repo_and_number():
+    filled = qr._fill_post_placeholders(
+        {"host-post-comment-cmd": "gh pr comment {PR_NUMBER} --repo {REPO} --body"}, 366, "o/r"
+    )
+    assert filled["host-post-comment-cmd"] == "gh pr comment 366 --repo o/r --body"
+    assert "- Repository: o/r" in qr.describe_pr(366, "", "", ["a"], "o/r")

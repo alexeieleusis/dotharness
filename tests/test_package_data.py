@@ -65,6 +65,10 @@ NEW_KNOWLEDGE_FILES = {
     "pr-review/local-review-conventions.md",
     "pr-review/local-review-test-layers.md",
     "pr-review/ci-fix-rebase-prompt.md",
+    "pr-review/review-quint-triage.md",
+    "pr-review/review-quint-spec.md",
+    "pr-review/review-quint-consolidate.md",
+    "pr-review/review-quint-report.md",
 }
 
 

@@ -182,9 +182,10 @@ def set_partial_reviewed_files(repo_slug: str, pr_number: int, files: list[str])
 
 def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
     """Drop reviewed_prs / partial_reviews / design_reviewed_prs / traceability_reviewed_prs /
-    regret_reviewed_prs / conventions_reviewed_prs entries for PRs that are no longer open, so self_review.json doesn't
-    grow unboundedly as the user's own PRs get merged/closed over time. Returns the
-    resulting state dict."""
+    regret_reviewed_prs / conventions_reviewed_prs / quint_reviewed_prs entries for PRs that are no longer open, so
+    self_review.json doesn't grow unboundedly as the user's own PRs get merged/closed over time. quint_reviewed_prs
+    is pruned only when the file already has it (it is created lazily by add_quint_reviewed_pr, so a repo that never
+    enables Quint keeps byte-identical state). Returns the resulting state dict."""
     keep = {str(n) for n in open_pr_numbers}
 
     def mutate(current: dict) -> bool:
@@ -203,6 +204,11 @@ def prune_self_review_state(repo_slug: str, open_pr_numbers: set[int]) -> dict:
             or regret_reviewed_after != current["regret_reviewed_prs"]
             or conventions_reviewed_after != conventions_before
         )
+        quint_before = current.get("quint_reviewed_prs")
+        if isinstance(quint_before, list):
+            quint_after = [n for n in quint_before if str(n) in keep]
+            changed = changed or quint_after != quint_before
+            current["quint_reviewed_prs"] = quint_after
         current["reviewed_prs"] = reviewed_after
         current["partial_reviews"] = partial_after
         current["design_reviewed_prs"] = design_reviewed_after
@@ -261,6 +267,16 @@ def add_conventions_reviewed_pr(repo_slug: str, pr_number: int) -> None:
     _update_state(
         repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("conventions_reviewed_prs", pr_number)
     )
+
+
+def get_quint_reviewed_prs(repo_slug: str) -> set[int]:
+    """Independent of every other pass's list by design: a Quint-pass retry never forces, or is forced by, any
+    other pass's retry. Not in the read defaults: the key exists only once add_quint_reviewed_pr wrote it."""
+    return set(read_self_review_state(repo_slug).get("quint_reviewed_prs", []))
+
+
+def add_quint_reviewed_pr(repo_slug: str, pr_number: int) -> None:
+    _update_state(repo_slug, SELF_REVIEW_FILE, read_self_review_state, _add_pr_to("quint_reviewed_prs", pr_number))
 
 
 def read_address_comments_state(repo_slug: str) -> dict:

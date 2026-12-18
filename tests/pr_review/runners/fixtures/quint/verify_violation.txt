@@ -1,0 +1,24 @@
+# Usage statistics is OFF. We care about your privacy.
+# If you want to help our project, consider enabling statistics with config --enable-stats=true.
+
+Output directory: /private/tmp/qrec/_apalache-out/server/2026-12-16T11-33-06_333434503428084731
+# APALACHE version: 0.62.4 | build: 7954daf                       I@11:33:06.344
+Starting checker server on port 8822...                           I@11:33:06.346
+The Apalache server is running on port 8822. Press Ctrl-C to stop.
+PASS #0: SanyParser                                               I@11:33:08.337
+[... 63 lines of Apalache progress log elided ...]
+Found 1 error(s)                                                  I@11:33:09.011
+The outcome is: Error                                             I@11:33:09.012
+An example execution:
+
+[State 0] { n: 0 }
+
+[State 1] { n: 1 }
+
+[State 2] { n: 2 }
+
+[State 3] { n: 3 }
+
+[violation] Found an issue (2968ms).
+  ❌ big
+error: found a counterexample

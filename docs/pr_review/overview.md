@@ -10,6 +10,8 @@ The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ o
 
 The commands reach the code host (pull requests, comments, reviews, work items, checks) only through the `dotharness.code_host` interfaces. The host token comes from `harness.host_token_cmd`, else the reference host's default (`gh auth token`). The removed `harness.gh_token_cmd` key is rejected with a config error. Git operations still run as local `git` commands. See [Code host design](../design/code-host.md).
 
+An optional quint review adds one extra review pass to `self-review` and `review-requested`. It is off by default and runs once per PR. See [`[quint]`](configuration.md#quint). `local-review` is unaffected.
+
 ## Quick start
 
 ```sh

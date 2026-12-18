@@ -1,0 +1,6 @@
+[not observed] No trace reached reach9 (20ms at 500000 traces/second).
+You may increase --max-samples and --max-steps.
+Observations:
+reach9 was observed in 0 trace(s) out of 10000 explored (0.00%)
+Use --seed=0x423fe993405c8f2d --backend=rust to reproduce.
+error: Observation not reached

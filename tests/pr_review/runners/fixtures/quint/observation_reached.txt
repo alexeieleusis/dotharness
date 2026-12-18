@@ -1,0 +1,14 @@
+An example execution:
+
+[State 0] { n: 0 }
+
+[State 1] { n: 1 }
+
+[State 2] { n: 2 }
+
+[State 3] { n: 3 }
+
+[observed] Observed reach3, which stopped the run (9ms at 556 traces/second).
+Observations:
+reach3 was observed in 5 trace(s) out of 5 explored (100.00%)
+Use --seed=0x3d545f6f4fba51d --backend=rust to reproduce.

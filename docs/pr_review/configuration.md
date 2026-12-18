@@ -59,6 +59,7 @@ The valid phase keys are:
 - `address_comments`
 - `ci_fix`
 - `local_review`
+- `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report` (the four steps of the [quint review](#quint))
 
 An unknown phase key is a `ConfigError` at load time that lists the valid keys. A phase entry takes these keys. Any
 other key is a `ConfigError`.
@@ -318,6 +319,65 @@ An unknown key in `[convention_docs]` raises `ConfigError`. Extra doc paths are 
 # max_chars = 20000
 ```
 
+### `[quint]`
+
+The optional quint review is one extra review pass on a pull request. It asks an agent to write a small throwaway [Quint](https://github.com/informalsystems/quint) model of the changed code, checks the model with the `quint` tool, and posts the result as a PR comment. It is off by default.
+
+With no `[quint]` section, or `enabled = false`, behaviour, prompts and state are byte-identical to today: no new reads, state keys, backend calls or submodule sync.
+
+The quint review runs once per PR and is not re-run when new commits are pushed. `local-review` is unaffected.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | boolean | `false` | Turns the quint review on. |
+| `paths` | list of strings | `[]` (empty) | Globs that select eligible PRs. A PR is eligible when a changed file matches one of them. An empty list makes every PR eligible. When no changed file matches, the pass makes no backend call and posts no comment. |
+| `max_files` | integer | `50` | Most changed files the spec step writes a model for. |
+| `quint_path` | string | absent | Path of the `quint` binary. Absent means `quint` is looked up on `PATH`. |
+| `max_samples` | integer | `50` | Samples per invariant for `quint run`. |
+| `verify` | boolean | `true` | Also run `quint verify` on the invariants. The step is skipped when Java is not available. |
+| `verify_max_steps` | integer | `15` | Step bound for `quint verify`. |
+| `keep` | boolean | `false` | Keep the temporary analysis directory after the pass, for debugging. |
+| `budget_minutes` | integer | `600` | Wall-clock budget for the whole pass, in minutes. |
+| `step_timeout_minutes` | integer | `120` | Wall-clock limit for each step, in minutes. It also sets the time limit of each backend call in the quint phases. |
+
+The integer keys must be positive integers. A boolean, a non-integer or a value below 1 raises `ConfigError`. These also raise `ConfigError`:
+
+- A non-boolean `enabled`, `verify` or `keep`.
+- A `paths` that is not a list of strings.
+- A `quint_path` that is not a string.
+- A `[quint]` that is not a table.
+- An unknown key in `[quint]`.
+
+**Phase keys.** The four steps (triage, spec, consolidate and report) each pick their backend and model like any other phase. Set them under `[harness.phases.<phase>]` with the keys `quint_triage`, `quint_spec`, `quint_consolidate` and `quint_report`. A step with no entry uses `[harness] backend`. A step never falls back to another step's backend. The `[quint]` section has no backend field of its own.
+
+**Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
+
+**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modelling.
+
+**State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state. For it, a PR is done when the marker is in its PR comments. It skips an unavailable Quint silently in each cycle. The key behaves as follows:
+
+- It is written lazily, and only for a PR whose pass ended marked. A PR whose pass failed or was skipped as unavailable is not added, and is retried.
+- It is not part of the state defaults. A repo that never enables the quint review never gets the key.
+- Pruning of closed PRs touches it only when the key already exists in the file.
+
+```toml
+[quint]
+# enabled = false
+# paths = ["src/**/*.py"]
+# max_files = 50
+# quint_path = "/usr/local/bin/quint"
+# max_samples = 50
+# verify = true
+# verify_max_steps = 15
+# keep = false
+# budget_minutes = 600
+# step_timeout_minutes = 120
+
+[harness.phases.quint_spec]
+# backend = "claude"
+# model = "<model>"
+```
+
 ## Unsupported-capability policy
 
 A code host declares which capabilities it supports. When a runner calls an operation of a capability the host does not
@@ -477,6 +537,17 @@ enabled = false
 # max_diff_lines = 50
 # authors = "*"
 # regret_review_timeout = 300
+
+# [quint]
+# enabled = false
+# paths = []
+# max_files = 50
+# max_samples = 50
+# verify = true
+# verify_max_steps = 15
+# keep = false
+# budget_minutes = 600
+# step_timeout_minutes = 120
 
 # [[repo.subdir]]
 # path = "."

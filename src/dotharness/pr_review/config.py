@@ -27,6 +27,10 @@ valid_phases: tuple[str, ...] = (
     "address_comments",
     "ci_fix",
     "local_review",
+    "quint_triage",
+    "quint_spec",
+    "quint_consolidate",
+    "quint_report",
 )
 _DEFAULT_BACKEND = "opencode"
 
@@ -95,6 +99,24 @@ class RegretReviewConfig:
     max_diff_lines: int = 50
     authors: str | list[str] = "*"
     regret_review_timeout: int = 300
+
+
+@dataclass
+class QuintConfig:
+    enabled: bool = False
+    paths: list[str] = field(default_factory=list)
+    max_files: int = 50
+    quint_path: str | None = None
+    max_samples: int = 3000
+    verify: bool = True
+    verify_max_steps: int = 8
+    keep: bool = False
+    budget_minutes: int = 600
+    step_timeout_minutes: float = 120
+    max_steps: int = 25  # simulation depth
+    seed: int = 1  # fixed so a run can be replayed
+    simulate_timeout_seconds: float = 60  # per `quint run` process
+    verify_timeout_seconds: float = 120  # per `quint verify` process
 
 
 @dataclass
@@ -180,6 +202,7 @@ class HarnessConfig:
     focused_review: FocusedReviewConfig = field(default_factory=FocusedReviewConfig)
     address_comments: AddressCommentsConfig = field(default_factory=AddressCommentsConfig)
     regret_review: RegretReviewConfig = field(default_factory=RegretReviewConfig)
+    quint: QuintConfig = field(default_factory=QuintConfig)
     test_layer_review: LayerReviewConfig = field(default_factory=LayerReviewConfig)
     convention_docs: ConventionDocsConfig = field(default_factory=ConventionDocsConfig)
     local_review: LocalReviewConfig = field(default_factory=LocalReviewConfig)
@@ -526,6 +549,26 @@ def _parse_regret_review(rr: dict) -> RegretReviewConfig:
     )
 
 
+def _parse_quint(section: Any) -> QuintConfig:
+    if not isinstance(section, dict):
+        raise ConfigError(f"[quint] must be a table, got {type(section).__name__}")  # noqa: TRY003
+    values = _parse_strict_section(
+        "quint",
+        section,
+        bool_keys=("enabled", "verify", "keep"),
+        int_keys=("max_files", "max_samples", "verify_max_steps", "budget_minutes", "step_timeout_minutes"),
+        defaults=QuintConfig(),
+        extra_keys=("paths", "quint_path"),
+    )
+    paths = section.get("paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise ConfigError(f"quint.paths must be a list of strings, got {paths!r}")  # noqa: TRY003
+    quint_path = section.get("quint_path")
+    if quint_path is not None and not isinstance(quint_path, str):
+        raise ConfigError(f"quint.quint_path must be a string, got {quint_path!r}")  # noqa: TRY003
+    return QuintConfig(paths=list(paths), quint_path=quint_path, **values)
+
+
 def _parse_local_review(lr: dict) -> LocalReviewConfig:
     return LocalReviewConfig(
         base=lr.get("base") or None,
@@ -545,6 +588,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
     focused_review = _parse_focused_review(data.get("focused_review", {}))
     address_comments = _parse_address_comments(data.get("address_comments", {}))
     regret_review = _parse_regret_review(data.get("regret_review", {}))
+    quint = _parse_quint(data.get("quint", {}))
     test_layer_review = _parse_test_layer_review(data.get("test_layer_review", {}))
     convention_docs = _parse_convention_docs(data.get("convention_docs", {}))
     auto_approve = _parse_auto_approve(data.get("auto_approve", {}))
@@ -559,6 +603,7 @@ def load_config(path: Path, *, require_repo_name: bool = True) -> HarnessConfig:
         focused_review=focused_review,
         address_comments=address_comments,
         regret_review=regret_review,
+        quint=quint,
         test_layer_review=test_layer_review,
         convention_docs=convention_docs,
         local_review=local_review,

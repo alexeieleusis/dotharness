@@ -21,6 +21,7 @@ from dotharness.pr_review import state
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import HarnessConfig
 from dotharness.pr_review.conventions import discover_convention_docs, load_convention_text
+from dotharness.pr_review.runners import quint_review
 from dotharness.pr_review.runners.common import (
     TEST_LAYER_FAILED,
     FatalGitError,
@@ -90,11 +91,16 @@ def _get_extra_knowledge(config) -> str | None:
     return None
 
 
-async def _build_backend(config, host: CodeHost, repo: RepositoryRef, env: dict) -> Backend:
+async def _agent_credentials(host: CodeHost, env: dict) -> dict[str, str]:
     names = await host.session.agent_environment_names()
     credentials = {name: env[name] for name in names if env.get(name)}
     if names and not credentials:
         raise RuntimeError("the host credential is not set in the subprocess environment")  # noqa: TRY003
+    return credentials
+
+
+async def _build_backend(config, host: CodeHost, repo: RepositoryRef, env: dict) -> Backend:
+    credentials = await _agent_credentials(host, env)
     resolution = config.harness.resolve("self_review")
     return Backend(
         resolution.backend.value,
@@ -482,6 +488,39 @@ async def _run_conventions_review(
         state.add_conventions_reviewed_pr(config.repo_slug, number)
 
 
+_QuintCycle = quint_review.QuintCycle
+
+
+async def _run_quint_pass(
+    number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle | None
+) -> None:
+    """The one call into quint_review; a no-op when ``quint`` is None (not requested for this PR). The PR is marked
+    (state.quint_reviewed_prs) only when the pass reports it finished: a result, a skip or the D-15 failure comment
+    is posted. Everything else retries next cycle. Own error handling: an exception here never reaches other passes."""
+    if quint is None:
+        return
+    result = await quint_review.run_quint_pass_guarded(
+        number, lambda: _quint_call(number, config, ctx, wdir, current_user, env, quint)
+    )
+    if result is not None and result.marked:
+        state.add_quint_reviewed_pr(config.repo_slug, number)
+
+
+async def _quint_call(
+    number: int, config: HarnessConfig, ctx: dict, wdir: str, current_user: str, env: dict, quint: _QuintCycle
+) -> quint_review.QuintPassResult:
+    inputs = quint_review.PrPassInputs.from_cycle(
+        quint,
+        number=number,
+        ctx=ctx,
+        wdir=wdir,
+        env=env,
+        current_user=current_user,
+        pr_title=_change_request(ctx, number).title,
+    )
+    return await quint_review.run_quint_pass_for_pr(config.quint, str(config.harness.knowledge_dir), inputs)
+
+
 async def _build_traceability_prompt(
     traceability_instructions: str,
     extra_knowledge: str | None,
@@ -760,6 +799,7 @@ class _CycleContext:
     current_user: str
     host: CodeHost
     repo: RepositoryRef
+    quint: _QuintCycle | None = None
 
 
 @dataclass
@@ -771,6 +811,7 @@ class _PassFlags:
     traceability: bool
     regret: bool
     conventions: bool
+    quint: bool = False
 
 
 def _record_reviewed(config: HarnessConfig, reviewed: set[int], number: int) -> None:
@@ -876,6 +917,7 @@ async def _process_single_pr(
                     )
                 except Exception:
                     logger.exception("PR #%d: conventions review error", number)
+            await _run_quint_pass(number, config, ctx, wdir, current_user, env, cycle.quint if flags.quint else None)
     except Exception:
         logger.exception("PR #%d: error", number)
     finally:
@@ -911,6 +953,26 @@ async def _resolve_files_summary(
     return skip is False
 
 
+async def _quint_cycle(
+    config: HarnessConfig,
+    host: CodeHost,
+    repo: RepositoryRef,
+    env: dict,
+    variables: Mapping[str, str],
+    outstanding: set[int],
+) -> _QuintCycle | None:
+    """None when Quint is disabled, nothing is outstanding, or it is unavailable (logged once, no state change:
+    FR-2.1). Disabled touches nothing: no availability check, no submodule sync, no credential read."""
+    if not outstanding:
+        return None
+
+    async def load_inputs() -> tuple[Mapping[str, str], Mapping[str, str]]:
+        credentials = await _agent_credentials(host, env)
+        return {**credentials}, variables
+
+    return await quint_review.prepare_quint_cycle(config, host, repo, load_inputs)
+
+
 async def _run_locked(config: HarnessConfig) -> None:
     start_phase(config, "self_review")
     scaffold = await open_host(config)
@@ -927,6 +989,8 @@ async def _run_locked(config: HarnessConfig) -> None:
     traceability_reviewed = set(pruned_state["traceability_reviewed_prs"])
     regret_reviewed = set(pruned_state["regret_reviewed_prs"])
     conventions_reviewed = set(pruned_state["conventions_reviewed_prs"])
+
+    quint_reviewed = set(pruned_state.get("quint_reviewed_prs", [])) if config.quint.enabled else set()
 
     knowledge_dir = Path(config.harness.knowledge_dir) / "pr-review"
     variables = await host.discussion.prompt_variables()
@@ -949,6 +1013,7 @@ async def _run_locked(config: HarnessConfig) -> None:
     backend = await _build_backend(config, host, repo, env)
     wdir = str(config.repo.working_dir)
     original_sha = await git_detach_and_record(wdir, env)
+    quint_cycle = await _quint_cycle(config, host, repo, env, variables, {p.number for p in prs} - quint_reviewed)
     cycle = _CycleContext(
         config=config,
         wdir=wdir,
@@ -967,6 +1032,7 @@ async def _run_locked(config: HarnessConfig) -> None:
         current_user=current_user,
         host=host,
         repo=repo,
+        quint=quint_cycle,
     )
 
     for pr in prs:
@@ -977,9 +1043,10 @@ async def _run_locked(config: HarnessConfig) -> None:
         run_conventions = config.convention_docs.enabled and number not in conventions_reviewed
         if run_conventions and not await _conventions_outstanding(number, config, host, repo, current_user):
             run_conventions = False
+        run_quint = quint_cycle is not None and number not in quint_reviewed
         run_files_summary = await _resolve_files_summary(number, config, host, repo, current_user, reviewed)
 
-        if not run_files_summary and not run_design and not run_traceability and not run_regret and not run_conventions:
+        if not (run_files_summary or run_design or run_traceability or run_regret or run_conventions or run_quint):
             continue
 
         logger.info("PR #%d: starting", number)
@@ -989,7 +1056,7 @@ async def _run_locked(config: HarnessConfig) -> None:
             number,
             cycle,
             partial_files,
-            _PassFlags(run_files_summary, run_design, run_traceability, run_regret, run_conventions),
+            _PassFlags(run_files_summary, run_design, run_traceability, run_regret, run_conventions, run_quint),
         )
 
 

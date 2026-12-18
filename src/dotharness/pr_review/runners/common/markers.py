@@ -4,6 +4,7 @@ DESIGN_REVIEW_MARKER = "<!-- dotharness-review-design -->"
 TRACEABILITY_REVIEW_MARKER = "<!-- dotharness-review-traceability -->"
 REGRET_REVIEW_MARKER = "<!-- dotharness-review-regret -->"
 CONVENTIONS_REVIEW_MARKER = "<!-- dotharness-review-conventions -->"
+QUINT_REVIEW_MARKER = "<!-- dotharness-review-quint -->"
 
 # Every PR-level pass marker shares the `dotharness-review` prefix that
 # is_review_summary_comment's substring check looks for, so a comment carrying one of
@@ -16,6 +17,7 @@ _PR_LEVEL_PASS_MARKERS = (
     TRACEABILITY_REVIEW_MARKER,
     REGRET_REVIEW_MARKER,
     CONVENTIONS_REVIEW_MARKER,
+    QUINT_REVIEW_MARKER,
 )
 
 

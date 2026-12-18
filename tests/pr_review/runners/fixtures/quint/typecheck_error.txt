@@ -1,0 +1,8 @@
+
+ Error [QNT404]: Name 'foo' not found
+
+  at /private/tmp/qrec/bad.qnt:3:22
+  3:   action init = n' = foo
+                          ^^^
+
+error: parsing failed

@@ -1,0 +1,50 @@
+An example execution:
+
+[State 0] { n: 0 }
+
+[State 1] { n: 1 }
+
+[State 2] { n: 2 }
+
+[State 3] { n: 3 }
+
+[State 4] { n: 4 }
+
+[State 5] { n: 5 }
+
+[State 6] { n: 5 }
+
+[State 7] { n: 5 }
+
+[State 8] { n: 5 }
+
+[State 9] { n: 5 }
+
+[State 10] { n: 5 }
+
+[State 11] { n: 5 }
+
+[State 12] { n: 5 }
+
+[State 13] { n: 5 }
+
+[State 14] { n: 5 }
+
+[State 15] { n: 5 }
+
+[State 16] { n: 5 }
+
+[State 17] { n: 5 }
+
+[State 18] { n: 5 }
+
+[State 19] { n: 5 }
+
+[State 20] { n: 5 }
+
+[ok] No violation found (27ms at 1852 traces/second).
+Checked invariants: small
+Trace length statistics: max=21, min=21, average=21.00
+You may increase --max-samples and --max-steps.
+Use --verbosity to produce more (or less) output.
+Use --seed=0xfc1d16f765ddf5b5 --backend=rust to reproduce.
