@@ -109,8 +109,10 @@ def _override(fence: str, grounded: bool) -> str:
         "only. Do not fail and do not split the work.\n"
         f"- {grounding}\n"
         "- Do not answer the open decisions, do not decompose the work and do not edit the template.\n"
-        "- Output only the requirements document, as Markdown, starting with its first section. Write no "
-        "preamble, no commentary and no code fence around it.\n"
+        "- Output only the requirements document, as Markdown. The very first line of your output must be the "
+        "heading of section 1, written as `## 1. <title>`; write every numbered section as `## <number>. <title>`. "
+        "Write no document title, no legend or note about the source labels, no preamble, no commentary and no "
+        "code fence around it. Nothing may come before `## 1.`.\n"
     )
 
 
@@ -160,6 +162,9 @@ async def run_refine_agent(
             cwd=cwd,
             timeout=timeout,
             max_retries=0,
+            # The read-only and no-tools profiles cannot read the temp file ``launch`` would otherwise point the agent
+            # at, so the agent would never see the prompt and would answer with an apology instead of the document.
+            prompt_via_file=False,
             backend_options=options,
             target_language=target_language,
         )
@@ -177,9 +182,12 @@ async def run_refine_agent(
     return result.stdout
 
 
-def validate_refined_output(output: str) -> ValidationResult:
+def validate_refined_output(output: str, *, check_log_title: bool = True) -> ValidationResult:
     """Check that ``output`` is a requirements document: non-empty, starts at section 1 (no preamble or
-    code fence), headings 1..12 present in ascending order, 11 is the log."""
+    code fence), headings 1..12 present in ascending order, 11 is the log.
+
+    ``check_log_title`` is False when the output is not in English: the agent translates headings, so the English
+    title of section 11 cannot be matched. Section 11 must still be present by number."""
     if not output.strip():
         return ValidationResult(False, ("document",), "output is empty")
     headings = parse_numbered_headings(output)
@@ -187,8 +195,10 @@ def validate_refined_output(output: str) -> ValidationResult:
     numbers = {number for number, _ in whole}
     missing = [f"section {n}" for n in range(1, TEMPLATE_HEADING_COUNT + 1) if str(n) not in numbers]
     titles_of_11 = [title for number, title in whole if number == OPEN_DECISIONS_NUMBER]
-    if OPEN_DECISIONS_NUMBER in numbers and not any(
-        t.strip().strip("*_ ").casefold() == OPEN_DECISIONS_TITLE.casefold() for t in titles_of_11
+    if (
+        check_log_title
+        and OPEN_DECISIONS_NUMBER in numbers
+        and not any(t.strip().strip("*_ ").casefold() == OPEN_DECISIONS_TITLE.casefold() for t in titles_of_11)
     ):
         missing.append(f"{OPEN_DECISIONS_NUMBER}. {OPEN_DECISIONS_TITLE}")
     if missing:

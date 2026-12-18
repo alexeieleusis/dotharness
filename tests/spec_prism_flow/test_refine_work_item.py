@@ -109,6 +109,8 @@ async def test_run_grounded_uses_read_only_profile_in_checkout(tmp_path, launch)
     assert kwargs["timeout"] == rwi.REFINE_TIMEOUT_SECONDS
     assert kwargs["target_language"] == "de"
     assert kwargs["max_retries"] == 0
+    # The restricted profiles cannot read a prompt temp file, so the prompt must travel inline.
+    assert kwargs["prompt_via_file"] is False
     opts = kwargs["backend_options"]
     assert opts == ClaudeOptions(
         tools="Read,Grep,Glob",
@@ -217,6 +219,12 @@ def test_valid_document_passes():
 def test_title_match_is_case_insensitive_whole_title():
     assert rwi.validate_refined_output(_doc(title11="OPEN DECISIONS LOG")).ok
     assert rwi.validate_refined_output(_doc(title11="**Open decisions log**")).ok
+
+
+def test_translated_log_title_is_accepted_when_the_title_check_is_off():
+    text = _doc(title11="Registro de decisiones abiertas")
+    assert not rwi.validate_refined_output(text).ok
+    assert rwi.validate_refined_output(text, check_log_title=False).ok
 
 
 @pytest.mark.parametrize("title", ["Open decisions", "Open decisions log and more"])
