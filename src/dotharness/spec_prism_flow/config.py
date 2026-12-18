@@ -42,24 +42,6 @@ class PlanConfig:
     conventions_path: Path | None = None
 
 
-class _AbsentPlanConfig(PlanConfig):
-    """Stands in for ``[plan]`` when only ``[work_items]`` is configured (refine-work-item).
-
-    Reading ``workspace_dir`` or ``phase_dir`` raises ``ConfigError``, so a plan-flow command still fails loudly.
-    """
-
-    def __init__(self) -> None:
-        self.conventions_path = None
-
-    @property  # type: ignore[override]
-    def workspace_dir(self) -> Path:  # ty: ignore[incompatible-property-override]
-        raise ConfigError("plan.workspace_dir is required")  # noqa: TRY003
-
-    @property  # type: ignore[override]
-    def phase_dir(self) -> Path:  # ty: ignore[incompatible-property-override]
-        raise ConfigError("plan.phase_dir is required")  # noqa: TRY003
-
-
 @dataclass
 class WorkItemsConfig:
     """The ``[work_items]`` table: which work items to refine, where, and which code host to ask."""
@@ -85,11 +67,17 @@ class HarnessSection:
 @dataclass
 class SpecPrismFlowConfig:
     agent: AgentConfig
-    plan: PlanConfig
+    plan: PlanConfig | None
     harness: HarnessSection
     prose_review: ProseReviewConfig = field(default_factory=ProseReviewConfig)
     target_language: str = DEFAULT_LANGUAGE
     work_items: WorkItemsConfig | None = None
+
+    def require_plan(self) -> PlanConfig:
+        """Return the ``[plan]`` config, or raise ``ConfigError`` when the table is absent."""
+        if self.plan is None:
+            raise ConfigError(_PLAN_REQUIRED)
+        return self.plan
 
     def require_work_items(self) -> WorkItemsConfig:
         """Return the ``[work_items]`` config, or raise ``ConfigError`` when the table is absent."""
@@ -98,6 +86,7 @@ class SpecPrismFlowConfig:
         return self.work_items
 
 
+_PLAN_REQUIRED = "[plan] section is required"
 _WORK_ITEMS_REQUIRED = "[work_items] section is required"
 _NEITHER_SECTION = f"{_WORK_ITEMS_REQUIRED} (or a [plan] section for the plan flow)"
 _HOST_SETTING = "[work_items.host] name"
@@ -164,9 +153,9 @@ def _parse_work_items(data: dict) -> WorkItemsConfig:
     )
 
 
-def _parse_plan(data: dict) -> PlanConfig:
+def _parse_plan(data: dict) -> PlanConfig | None:
     if "plan" not in data and "work_items" in data:
-        return _AbsentPlanConfig()
+        return None
     p = data.get("plan", {})
     if not p.get("workspace_dir"):
         raise ConfigError("plan.workspace_dir is required")  # noqa: TRY003

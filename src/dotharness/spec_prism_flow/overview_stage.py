@@ -53,19 +53,19 @@ def build_overview_prompt(manifest: dict) -> str:
 
 def run_draft_overview(cfg: SpecPrismFlowConfig) -> tuple[Path, Path | None]:
     try:
-        manifest = load_manifest(cfg.plan.workspace_dir)
+        manifest = load_manifest(cfg.require_plan().workspace_dir)
     except ManifestError as e:
         raise OverviewError(str(e)) from e
     prompt_text = build_overview_prompt(manifest)
 
-    overview_path = cfg.plan.workspace_dir / OVERVIEW_FILENAME
-    open_questions_path = cfg.plan.workspace_dir / OPEN_QUESTIONS_FILENAME
+    overview_path = cfg.require_plan().workspace_dir / OVERVIEW_FILENAME
+    open_questions_path = cfg.require_plan().workspace_dir / OPEN_QUESTIONS_FILENAME
     open_questions_before = open_questions_path.read_bytes() if open_questions_path.exists() else None
 
     try:
         handoff.run_handoff(
             prompt_text,
-            cfg.plan.workspace_dir,
+            cfg.require_plan().workspace_dir,
             stage_name=_STAGE_NAME,
             target_language=cfg.target_language,
             output_filename=OVERVIEW_FILENAME,

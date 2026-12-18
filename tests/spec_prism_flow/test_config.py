@@ -331,11 +331,9 @@ def test_work_items_valid_section_with_defaults(tmp_path):
 
 def test_work_items_without_plan_loads(tmp_path):
     cfg = load_config(_write(tmp_path, WORK_ITEMS_TOML))
-    assert cfg.plan.conventions_path is None
-    with pytest.raises(ConfigError, match=r"plan\.workspace_dir"):
-        _ = cfg.plan.workspace_dir
-    with pytest.raises(ConfigError, match=r"plan\.phase_dir"):
-        _ = cfg.plan.phase_dir
+    assert cfg.plan is None
+    with pytest.raises(ConfigError, match=r"\[plan\] section is required"):
+        cfg.require_plan()
 
 
 def test_work_items_with_partial_plan_still_raises(tmp_path):

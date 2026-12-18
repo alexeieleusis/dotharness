@@ -67,6 +67,29 @@ def test_plan_init_creates_manifest(tmp_path, monkeypatch, runner: CliRunner) ->
     assert manifest["brief"].endswith("brief.md")
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["plan", "init", "brief.md"],
+        ["plan", "draft-overview"],
+        ["plan", "draft-requirements"],
+        ["plan", "decompose"],
+        ["plan", "draft-phases"],
+        ["plan", "review"],
+    ],
+)
+def test_plan_commands_fail_cleanly_without_plan_section(tmp_path, monkeypatch, runner: CliRunner, args) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".spec-prism-flow.toml").write_text('[work_items]\nlabel = "refine"\nrepository = "o/r"\n')
+    (tmp_path / "brief.md").write_text("brief content")
+
+    result = runner.invoke(cli, args)
+
+    assert result.exit_code == 1
+    assert "[plan] section is required" in result.output
+    assert not isinstance(result.exception, Exception) or isinstance(result.exception, SystemExit)
+
+
 def test_plan_init_rejects_missing_brief(tmp_path, monkeypatch, runner: CliRunner) -> None:
     monkeypatch.chdir(tmp_path)
     _write_config(tmp_path)

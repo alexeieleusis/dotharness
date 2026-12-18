@@ -128,7 +128,7 @@ def _depends_on_text(depends_on_number: int | None) -> str:
 
 
 def _load_linearized(cfg: SpecPrismFlowConfig) -> tuple[ChunkNode, linearize.LinearizationResult]:
-    tree_path = cfg.plan.workspace_dir / TREE_FILENAME
+    tree_path = cfg.require_plan().workspace_dir / TREE_FILENAME
     if not tree_path.exists():
         raise DraftPhasesError(  # noqa: TRY003
             f"Decomposition tree not found: {tree_path}; run 'plan decompose' first"
@@ -163,7 +163,7 @@ def target_phase_paths(cfg: SpecPrismFlowConfig) -> list[Path]:
             raise DraftPhasesError(  # noqa: TRY003
                 f"Derived graph node {stem!r} does not match the '<NN>-<slug>-leaf' naming pattern"
             )
-        paths.append(cfg.plan.phase_dir / f"{stem}.md")
+        paths.append(cfg.require_plan().phase_dir / f"{stem}.md")
     return paths
 
 
@@ -180,7 +180,7 @@ def _stale_phase_paths(phase_dir: Path, keep_names: set[str]) -> list[Path]:
 def stale_phase_paths(cfg: SpecPrismFlowConfig) -> list[Path]:
     """Existing phase files a `run_draft_phases` call would delete because no new leaf targets them."""
     keep = {path.name for path in target_phase_paths(cfg)}
-    return _stale_phase_paths(cfg.plan.phase_dir, keep)
+    return _stale_phase_paths(cfg.require_plan().phase_dir, keep)
 
 
 async def run_draft_phases(cfg: SpecPrismFlowConfig) -> DraftPhasesResult:
@@ -188,7 +188,7 @@ async def run_draft_phases(cfg: SpecPrismFlowConfig) -> DraftPhasesResult:
 
     internal_nodes_skipped = _count_total_nodes(tree) - len(result.leaves)
 
-    requirements_path = cfg.plan.workspace_dir / REQUIREMENTS_FILENAME
+    requirements_path = cfg.require_plan().workspace_dir / REQUIREMENTS_FILENAME
     headings = parse_numbered_headings(requirements_path.read_text()) if requirements_path.exists() else []
     titles = {number: title for number, title, _ in headings}
     source_sections = _source_section_numbers(headings, result.leaves)
@@ -234,13 +234,13 @@ async def run_draft_phases(cfg: SpecPrismFlowConfig) -> DraftPhasesResult:
             raise DraftPhasesError(f"Rendered phase file {label} failed validation: {exc}") from exc  # noqa: TRY003
         rendered_files.append((label, rendered))
 
-    cfg.plan.phase_dir.mkdir(parents=True, exist_ok=True)
-    for stale_path in _stale_phase_paths(cfg.plan.phase_dir, {label for label, _ in rendered_files}):
+    cfg.require_plan().phase_dir.mkdir(parents=True, exist_ok=True)
+    for stale_path in _stale_phase_paths(cfg.require_plan().phase_dir, {label for label, _ in rendered_files}):
         stale_path.unlink()
 
     written: list[Path] = []
     for label, rendered in rendered_files:
-        out_path = cfg.plan.phase_dir / label
+        out_path = cfg.require_plan().phase_dir / label
         out_path.write_text(rendered)
         await prose_review.review_document(cfg.prose_review, out_path, target_language=cfg.target_language)
         try:

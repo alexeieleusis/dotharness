@@ -71,11 +71,15 @@ def _review_report_lines(report: review.ReviewReport) -> list[str]:
     return lines
 
 
-def _load_cfg_or_raise(config_path: Path | None) -> SpecPrismFlowConfig:
+def _load_cfg_or_raise(config_path: Path | None, *, need_plan: bool = True) -> SpecPrismFlowConfig:
+    """Load the config; plan-flow commands (the default) also require ``[plan]``, failing cleanly at load time."""
     try:
-        return load_config(resolve_config_path(str(config_path) if config_path else None).resolve())
+        cfg = load_config(resolve_config_path(str(config_path) if config_path else None).resolve())
+        if need_plan:
+            cfg.require_plan()
     except ConfigError as e:
         fail(str(e))
+    return cfg
 
 
 REFINE_EXIT_FAILED = 2
@@ -136,7 +140,7 @@ def plan_refine_work_item(
     Exit codes: 0 all items refined or skipped (also when another run holds the lock); 1 configuration or usage
     error; 2 at least one item failed.
     """
-    cfg = _load_cfg_or_raise(config)
+    cfg = _load_cfg_or_raise(config, need_plan=False)
     try:
         wi = cfg.require_work_items()
         lock = clone_lock(_refine_lock_subject(wi.repository, wi.label), REFINE_LOCK_DIR)
@@ -176,11 +180,11 @@ def plan_init(
 
     cfg = _load_cfg_or_raise(config)
 
-    existing_manifest = workspace.manifest_path(cfg.plan.workspace_dir)
+    existing_manifest = workspace.manifest_path(cfg.require_plan().workspace_dir)
     if existing_manifest.exists() and not yes:
         typer.confirm(f"Overwrite existing {existing_manifest}?", abort=True)
 
-    written = workspace.init_workspace(cfg.plan.workspace_dir, brief, code_path, conventions_path, link_list)
+    written = workspace.init_workspace(cfg.require_plan().workspace_dir, brief, code_path, conventions_path, link_list)
     typer.echo(f"Wrote {written}")
 
 
@@ -189,7 +193,7 @@ def plan_draft_overview(config: ConfigOption = None, yes: YesOption = False) -> 
     """Hand off to an agent to draft 00-overview.md from init_manifest.json."""
     cfg = _load_cfg_or_raise(config)
 
-    target_path = cfg.plan.workspace_dir / overview_stage.OVERVIEW_FILENAME
+    target_path = cfg.require_plan().workspace_dir / overview_stage.OVERVIEW_FILENAME
     if target_path.exists() and not yes:
         typer.confirm(f"Overwrite existing {target_path}?", abort=True)
 
@@ -210,7 +214,7 @@ def plan_draft_requirements(config: ConfigOption = None, yes: YesOption = False)
     """Hand off to an agent to draft requirements.md from the approved overview."""
     cfg = _load_cfg_or_raise(config)
 
-    target_path = cfg.plan.workspace_dir / requirements_stage.REQUIREMENTS_FILENAME
+    target_path = cfg.require_plan().workspace_dir / requirements_stage.REQUIREMENTS_FILENAME
     if target_path.exists() and not yes:
         typer.confirm(f"Overwrite existing {target_path}?", abort=True)
 
@@ -246,14 +250,14 @@ def plan_decompose(
     """Recursively decompose requirements.md into a leaf tree and derive docs/phases/graph.json."""
     cfg = _load_cfg_or_raise(config)
 
-    journal_path = cfg.plan.workspace_dir / JOURNAL_FILENAME
+    journal_path = cfg.require_plan().workspace_dir / JOURNAL_FILENAME
     if journal_path.exists() and not resume and not yes:
         resume = typer.confirm(
             f"Found journal {journal_path.name} from an interrupted run. Resume it? (No discards it and starts over)",
             default=True,
         )
 
-    target_path = cfg.plan.workspace_dir / decompose.TREE_FILENAME
+    target_path = cfg.require_plan().workspace_dir / decompose.TREE_FILENAME
     if target_path.exists() and not yes and not (resume and journal_path.exists()):
         typer.confirm(f"Overwrite existing {target_path}?", abort=True)
 
