@@ -819,6 +819,67 @@ def test_report_template_requirements():
         assert needle in text
 
 
+def _rendered_report_template() -> str:
+    return render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+
+
+def _example_body_lines() -> list[str]:
+    """Return the stripped lines of the example body in the "How to post" section."""
+    lines = _rendered_report_template().splitlines()
+    start = next(i for i, line in enumerate(lines) if "<<'QUINT_REPORT_EOF'" in line)
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "QUINT_REPORT_EOF")
+    return [line.strip() for line in lines[start + 1 : end]]
+
+
+def _example_body() -> str:
+    return "\n".join(_example_body_lines())
+
+
+def test_report_example_puts_the_two_lead_sections_before_the_first_details_block():
+    body = _example_body()
+    for needle in ("## Violations found", "## Invariants and observations", "<details>"):
+        assert needle in body, f"The example body has no {needle!r}."
+    violations = body.index("## Violations found")
+    invariants = body.index("## Invariants and observations")
+    first_details = body.index("<details>")
+    assert violations < invariants < first_details
+
+
+def test_report_example_has_the_three_summaries_in_order():
+    body = _example_body()
+    summaries = [
+        "<summary>What was modelled</summary>",
+        "<summary>Assumptions</summary>",
+        "<summary>Does not cover</summary>",
+    ]
+    for summary in summaries:
+        assert summary in body, f"The example body has no {summary!r}."
+    positions = [body.index(summary) for summary in summaries]
+    assert positions == sorted(positions)
+
+
+def test_report_template_puts_the_disclosure_before_the_first_details_block_of_the_example():
+    # The example body holds a placeholder; the sentence itself is given in the instruction paragraph.
+    assert DISCLOSURE in _rendered_report_template(), "The template does not contain the disclosure sentence."
+    body = _example_body()
+    for needle in ("## Invariants and observations", "DISCLOSURE PARAGRAPH", "<details>"):
+        assert needle in body, f"The example body has no {needle!r}."
+    assert body.index("## Invariants and observations") < body.index("DISCLOSURE PARAGRAPH") < body.index("<details>")
+
+
+def test_report_example_ends_with_the_marker_after_the_last_details_block():
+    lines = _example_body_lines()
+    assert "</details>" in lines, "The example body has no '</details>'."
+    assert QUINT_REVIEW_MARKER in lines, "The example body has no marker line."
+    assert lines[-1] == QUINT_REVIEW_MARKER
+    last_details_end = max(i for i, line in enumerate(lines) if line == "</details>")
+    assert last_details_end < len(lines) - 1
+
+
+def test_report_template_states_the_zero_violations_line():
+    assert "Zero violations found." in _rendered_report_template()
+
+
 async def test_happy_path_runs_steps_in_order_and_reports(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     env = PassEnv(tmp_path)
