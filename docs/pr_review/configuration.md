@@ -1,8 +1,8 @@
 # Configuration: .harness.toml
 
 Every `pr_review run <command>` subcommand loads a `.harness.toml` file from the
-current directory by default. Override the path with `--config PATH` on the
-`pr_review run` group, or pass a directory as the first argument to `pr_review init` / `pr_review validate`. See the [overview page](overview.md#quick-start) for
+current directory by default. To change the path, use `--config PATH` on the
+`pr_review run` group. For `pr_review init` and `pr_review validate`, pass a directory as the first argument. See the [overview page](overview.md#quick-start) for
 the quick-start commands to scaffold and check one.
 
 The CLI name `pr_review` and the config file names (`.harness*.toml`, `.sisyphus*.toml`, `.env*`) differ on purpose.
@@ -10,10 +10,10 @@ The command was renamed when the tool moved into dotharness. Existing config fil
 continue to load unchanged. This page describes config files by name only.
 
 This file holds per-repo settings and can contain sensitive values (a
-`host_token_cmd`, arbitrary `env` entries, filesystem paths). It is **not
-meant to be committed**. The template written by `pr_review init` starts with
-the comment `# dotharness configuration — DO NOT COMMIT this file` and
-recommends adding `.harness.toml` to your global gitignore rather than the
+`host_token_cmd`, arbitrary `env` entries, filesystem paths). Do **not
+commit it**. The template written by `pr_review init` starts with
+the comment `# dotharness configuration — DO NOT COMMIT this file`. It
+recommends that you add `.harness.toml` to your global gitignore, not the
 repo's.
 
 - `pr_review init [DIRECTORY]` writes a template `.harness.toml` into `DIRECTORY`
@@ -108,7 +108,7 @@ The effective token command is `host_token_cmd`, else the default of the selecte
 
 **Deviation DEV-6.** The token command runs through `shlex.split` with a 30 s timeout and without a shell. A custom `host_token_cmd` that uses pipes, `$(...)` or variable expansion may stop working. Wrap such a command in a script and point the key at the script.
 
-`pr_review validate` asks the host whether it is available (10 s, never raises) instead of looking for `gh` on `PATH`. For the reference host the error text is still `gh: binary not found on PATH`. The check for the backend binary stays.
+`pr_review validate` asks the host whether it is available (10 s, never raises). It does not look for `gh` on `PATH`. For the reference host the error text is still `gh: binary not found on PATH`. The check for the backend binary stays.
 
 ### `[repo]`
 
@@ -199,10 +199,10 @@ Risks of `focused_review.enabled`:
 | `push_wait_for_ci` | boolean | `false` | Defer cadence pushes while CI is running. |
 | `push_on_cancel` | boolean | `false` | Push local commits when the run is cancelled. |
 
-The `[address_comments]` table rejects unknown keys: a typo or stale key now fails config load with
+The `[address_comments]` table rejects unknown keys. A typo or stale key now fails config load with
 `address_comments.<key> is not a recognized key`. This is intentional, and it changes behavior for existing
-configs: before this change the table ignored unknown keys and did not type-check `enabled`. Fix the config by removing the unknown key (or renaming it to a
-documented one). `enabled`, `push_wait_for_ci` and `push_on_cancel` must be booleans, and `push_every_commits`
+configs. Before this change, the table ignored unknown keys and did not type-check `enabled`. To fix the config, remove the unknown key or rename it to a
+documented one. `enabled`, `push_wait_for_ci` and `push_on_cancel` must be booleans, and `push_every_commits`
 and `push_every_minutes` must be non-negative integers (booleans and strings are rejected).
 
 Default change: with `push_every_minutes = 60`, a pass that runs longer than 60 minutes now pushes during the loop
@@ -243,7 +243,7 @@ Used by `pr_review run auto-approve` (and `pr_review run all`). Off by default.
 | `viewed_max_lines` | integer | `75` | A file with fewer than this many modified lines (added + removed) is marked as viewed. |
 | `approve_max_lines` | integer | `500` | A PR whose total modified lines are fewer than this is approved. |
 
-The comparison is strictly less than, so a value of `0` never matches and disables that feature. Invalid values (a non-boolean `enabled`, or a negative or non-integer threshold) raise `ConfigError` naming the field. Like `max_diff_lines` in `[regret_review]`, `75` and `500` are round, conservative starting points pending real usage data. See [`auto-approve`](commands/auto-approve.md) for the full rules.
+The comparison is strictly less than, so a value of `0` never matches and disables that feature. Invalid values (a non-boolean `enabled`, or a negative or non-integer threshold) raise `ConfigError` naming the field. Like `max_diff_lines` in `[regret_review]`, `75` and `500` are round, conservative starting points. Real usage data is still pending. See [`auto-approve`](commands/auto-approve.md) for the full rules.
 
 ### `[ci_fix]`
 
