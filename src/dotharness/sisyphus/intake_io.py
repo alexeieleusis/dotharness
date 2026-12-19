@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import subprocess
 from collections.abc import AsyncGenerator, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
@@ -26,6 +27,29 @@ def _git(repo_dir: Path, *args: str, ok_codes: tuple[int, ...] = (0,)) -> bytes:
     if proc.returncode not in ok_codes:
         raise IntakeError(f"git {' '.join(args)} failed in {repo_dir}: exit status {proc.returncode}")
     return proc.stdout
+
+
+def _content_signature(target: Path, *, ignored: bool) -> str | None:
+    """Fingerprint a non-clean path without following symlinks or loading whole files into memory.
+
+    Ignored entries (``.venv/``, caches) are only fingerprinted by size and mtime: hashing them could mean
+    gigabytes of IO. Other regular files are hashed in chunks. Symlinks are fingerprinted by their target text.
+    """
+    try:
+        if target.is_symlink():
+            return "link:" + os.readlink(target)
+        if not target.is_file():
+            return None
+        if ignored:
+            info = target.stat()
+            return f"stat:{info.st_size}:{info.st_mtime_ns}"
+        digest = hashlib.sha256()
+        with target.open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                digest.update(chunk)
+    except OSError:
+        return None  # vanished or unreadable mid-snapshot; the status listing still records the path
+    return digest.hexdigest()
 
 
 def snapshot_git_status(
@@ -63,9 +87,9 @@ def snapshot_git_status(
         kept.append(entry)
         if origin is not None:
             kept.append(origin)
-        target = repo / name
-        if target.is_file():
-            hashes[name] = hashlib.sha256(target.read_bytes()).hexdigest()
+        signature = _content_signature(repo / name, ignored=entry.startswith(b"!!"))
+        if signature is not None:
+            hashes[name] = signature
     head = _git(repo, "rev-parse", "--verify", "-q", "HEAD", ok_codes=(0, 1))  # exit 1: no commits yet
     branch = _git(repo, "symbolic-ref", "-q", "HEAD", ok_codes=(0, 1))  # exit 1: detached HEAD
     return b"\0".join(kept), hashes, head, branch
