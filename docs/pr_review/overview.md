@@ -10,7 +10,7 @@ The CLI name (`pr_review`) and the config file names (`.harness*.toml`) differ o
 
 The commands reach the code host (pull requests, comments, reviews, work items, checks) only through the `dotharness.code_host` interfaces. The host token comes from `harness.host_token_cmd`. If that key is absent, the token comes from the reference host's default (`gh auth token`). The removed `harness.gh_token_cmd` key is rejected with a config error. Git operations still run as local `git` commands. See [Code host design](../design/code-host.md).
 
-An optional quint review adds one extra review pass to `self-review` and `review-requested`. It is off by default. It runs at most twice per PR. A run that does not complete (outcome `incomplete`) posts a non-final comment. The harness retries that run once. The second run always ends with the final comment. See [`[quint]`](configuration.md#quint). `local-review` is unaffected.
+An optional quint review adds one extra review pass to `self-review` and `review-requested`. It is off by default. It runs at most twice per PR. A run that does not complete (outcome `incomplete`) posts a non-final comment and is retried once. The second run always ends with the final comment. See [`[quint]`](configuration.md#quint). `local-review` is unaffected.
 
 The quint pass posts two kinds of comment. The general comment is the PR-level comment that ends with `<!-- dotharness-review-quint -->`. It is always posted and lists every violation with its trace under `## Violations found`. An inline comment is anchored to a path and line on the new side of the diff. It is posted only for a violation whose model carries a valid `// @source` annotation.
 
