@@ -48,7 +48,7 @@ end of the comment.
 Write one visible paragraph right after the title. State the overall outcome in the result words below. Do not put this
 paragraph inside a `<details>` block.
 
-- If the analysis is partial (it reached a time limit), state in this paragraph that the results are partial. Do not
+- If the analysis is partial (it hit a time limit), state in this paragraph that the results are partial. Do not
   state it anywhere else.
 - If the initial state is not valid, state in this paragraph that the results say nothing about the code.
 - If the model class is a model defect, put any caveat about the model in this paragraph.
@@ -102,8 +102,8 @@ TITLE is exactly one of `What was modelled`, `Assumptions` and `Does not cover`.
 - `Assumptions`: each assumption, in plain words. Mark each assumption that the model added and that does not come from
   the code with `(model-added)`. The assumptions go in this collapsed block. Do not show them near the top.
 - `Does not cover`: what the model leaves out, what was not checked, and anything that did not finish.
-  - Add to this list every invariant that the Analysis result section says "does not cover" a module. That invariant
-    holds whatever that module does, so it says nothing about that module.
+  - Add to this list every invariant that the Analysis result section says "does not cover" a module. It holds
+    whatever that module does, so it says nothing about that module.
   - For an invariant that the section says is "not mutation-checked", write that it was not mutation-checked. Never
     present it as covering the module.
   - Add each model defect, marked as a limit of the model.
