@@ -32,6 +32,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
+from dotharness.code_host.prompts import HOST_POST_INLINE_COMMENT_CMD
 from dotharness.pr_review.backend import Backend
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis
@@ -39,11 +40,12 @@ from dotharness.pr_review.runners.common import (
     QUINT_REVIEW_MARKER,
     _matching_comments,
     check_pr_level_pass_comment_status,
+    get_pr_level_flagged_locations,
     repo_identity_check,
     run_cmd,
     run_pr_level_pass,
 )
-from dotharness.pr_review.runners.common.git_diff import get_commentable_lines
+from dotharness.pr_review.runners.common.git_diff import get_commentable_lines, get_head_sha
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.phase_backend import build_backend
 from dotharness.pr_review.runners.pr_context import PrContext
@@ -987,6 +989,9 @@ class PassArgs:
     repo_name: str = ""
     pr_section: str = ""
     prior_attempts: int = 0  # failed runs of this PR already counted by the runner
+    env: Mapping[str, str] = field(default_factory=dict)  # git environment for the clone (HEAD sha, origins)
+    # Locations (path, line) already carrying a marked inline comment; never raises. None: nothing is known.
+    flagged_locations: Callable[[], Awaitable[list[tuple[str, int]]]] | None = None
 
 
 RepairInitAsync = Callable[[Path, AnalysisResult], Awaitable[None]]
@@ -1042,6 +1047,62 @@ async def _mutation_check(
         ])
 
 
+def _violated_names(analysis: AnalysisResult) -> set[str]:
+    results = [analysis, *(r.result for r in analysis.modules)]
+    return {inv.name for result in results for inv in result.invariants if inv.violated}
+
+
+def _model_sources(p: _QuintPass, specs: Sequence[Path], violated: set[str]) -> dict[str, str]:
+    """``@source`` annotations of the violated elements across the specs; a name annotated differently in two specs
+    is ambiguous and left out."""
+    found: dict[str, str] = {}
+    ambiguous: set[str] = set()
+    for spec in dict.fromkeys(specs):
+        try:
+            names = p.discover(spec)
+            mapped = read_source_map(spec, (list(names[0]), list(names[1])))
+        except Exception:
+            logger.warning("quint: @source annotations of a model could not be read", exc_info=True)
+            continue
+        for name, source in mapped.items():
+            if name in violated and found.setdefault(name, source) != source:
+                ambiguous.add(name)
+    return {k: v for k, v in found.items() if k not in ambiguous}
+
+
+async def _inline_origins(
+    p: _QuintPass, specs: Sequence[Path], analysis: AnalysisResult
+) -> tuple[dict[str, tuple[str, int]], str]:
+    """Validated ``(path, line)`` per violated invariant that may get an inline comment, and the HEAD sha.
+
+    Empty when the host has no inline command, the sha is unknown, or nothing is anchored (everything then goes in the
+    general comment). Locations already commented (marker) are dropped. Never raises: the pass result must not depend
+    on inline anchoring (K-16)."""
+    a = p.args
+    try:
+        if not a.host_variables.get(HOST_POST_INLINE_COMMENT_CMD):
+            return {}, ""
+        env = dict(a.env)
+        commit = await get_head_sha(a.clone_dir, env)
+        violated = _violated_names(analysis)
+        if not commit or not violated:
+            return {}, ""
+        sources = _model_sources(p, specs, violated)
+        if not sources:
+            return {}, commit
+        origins = await resolve_origins(sources, a, env)
+        flagged: set[tuple[str, int]] = set()
+        if a.flagged_locations is not None:
+            try:
+                flagged = set(await a.flagged_locations())
+            except Exception:
+                logger.warning("PR #%d: flagged locations could not be read", a.pr_number, exc_info=True)
+        return {n: o for n, o in origins.items() if o not in flagged}, commit
+    except Exception:
+        logger.warning("PR #%d: quint inline origins could not be prepared", a.pr_number, exc_info=True)
+        return {}, ""
+
+
 async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
     a, pilot = p.args, p.pilot
 
@@ -1083,10 +1144,11 @@ async def _steps(p: _QuintPass, temp_dir: Path) -> QuintPassResult:
             x for path in [*paths, *([integration] if integration else [])] for x in extract_assumptions(path)
         )
     )
+    origins, commit = await _inline_origins(p, [*paths, *([integration] if integration else [])], analysis)
     prompt = render_report_prompt(
         a.knowledge_dir,
-        _fill_post_placeholders(a.host_variables, a.pr_number, a.repo_name),
-        describe_analysis(files, assumptions, analysis, model, labels) + describe_mutation(mutation, labels),
+        _fill_post_placeholders(a.host_variables, a.pr_number, a.repo_name, commit),
+        describe_analysis(files, assumptions, analysis, model, labels, origins) + describe_mutation(mutation, labels),
         a.pr_section,
     )
 
@@ -1406,6 +1468,10 @@ async def _run_pass_for_pr(
             base_branch=ctx.base_branch,
             repo_name=ctx.repo.value,
             prior_attempts=prior_attempts,
+            env=env,
+            flagged_locations=lambda: get_pr_level_flagged_locations(
+                host, repo, QUINT_REVIEW_MARKER, number, current_user
+            ),
         ),
         QuintHooks(binary=cycle.availability.binary),
     )

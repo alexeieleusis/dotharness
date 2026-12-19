@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import pytest
 
+from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis as qa
@@ -1950,3 +1951,128 @@ def test_resolve_origins_end_to_end(tmp_path):
     assert got["i1"] == ("src/a.py", 1)
     assert got["i3"] == ("src/a.py", 3)
     assert set(got) == {"i1", "i3"}
+
+
+# --- inline anchoring wiring (#382 A.2) ---
+
+
+def _inline_pass(tmp_path, *, variables=None, flagged=None, env=None):
+    """A stand-in for ``_QuintPass`` with just what ``_inline_origins`` reads."""
+    model = tmp_path / "m.qnt"
+    model.write_text("// @source: src/a.py:3\nval inv1 = true\n// @source: src/b.py:4\nval inv2 = true\n")
+    args = SimpleNamespace(
+        host_variables={"host-post-inline-comment-cmd": "post-inline"} if variables is None else variables,
+        env=env or {},
+        clone_dir=str(tmp_path),
+        pr_number=7,
+        flagged_locations=flagged,
+    )
+    return SimpleNamespace(args=args, discover=qr.discover_names), model
+
+
+def _violations(*names):
+    return good_analysis(invariants=[InvariantOutcome(n, True, "trace") for n in names])
+
+
+@pytest.fixture
+def anchored(monkeypatch):
+    async def head_sha(wdir, env):
+        return "abc123"
+
+    async def origins(source_map, a, env):
+        return {"inv1": ("src/a.py", 3), "inv2": ("src/b.py", 4)}
+
+    monkeypatch.setattr(qr, "get_head_sha", head_sha)
+    monkeypatch.setattr(qr, "resolve_origins", origins)
+
+
+async def test_inline_origins_empty_sha_means_everything_in_the_general_comment(tmp_path, monkeypatch, anchored):
+    async def no_sha(wdir, env):
+        return ""
+
+    monkeypatch.setattr(qr, "get_head_sha", no_sha)
+    p, model = _inline_pass(tmp_path)
+    assert await qr._inline_origins(p, [model], _violations("inv1")) == ({}, "")
+
+
+async def test_inline_origins_pass_validated_violations_with_the_sha(tmp_path, anchored):
+    p, model = _inline_pass(tmp_path)
+    origins, commit = await qr._inline_origins(p, [model], _violations("inv1"))
+    assert commit == "abc123" and origins == {"inv1": ("src/a.py", 3), "inv2": ("src/b.py", 4)}
+
+
+async def test_inline_origins_exclude_already_commented_locations(tmp_path, anchored):
+    async def flagged():
+        return [("src/a.py", 3)]
+
+    p, model = _inline_pass(tmp_path, flagged=flagged)
+    origins, _ = await qr._inline_origins(p, [model], _violations("inv1", "inv2"))
+    assert origins == {"inv2": ("src/b.py", 4)}
+
+
+async def test_inline_origins_unreadable_flagged_locations_do_not_block(tmp_path, anchored):
+    async def boom():
+        raise RuntimeError
+
+    p, model = _inline_pass(tmp_path, flagged=boom)
+    origins, _ = await qr._inline_origins(p, [model], _violations("inv1"))
+    assert "inv1" in origins
+
+
+async def test_get_pr_level_flagged_locations_failure_is_an_empty_list():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from dotharness.pr_review.runners.common import get_pr_level_flagged_locations
+
+    host = MagicMock()
+    host.discussion.review_threads = AsyncMock(side_effect=CodeHostError("rate limit"))
+    assert await get_pr_level_flagged_locations(host, MagicMock(), QUINT_REVIEW_MARKER, 7, "me") == []
+
+
+async def test_inline_origins_host_without_inline_variable(tmp_path, anchored):
+    p, model = _inline_pass(tmp_path, variables={"host-post-comment-cmd": "post-it"})
+    assert await qr._inline_origins(p, [model], _violations("inv1")) == ({}, "")
+
+
+async def test_inline_origins_only_for_violations(tmp_path, anchored):
+    p, model = _inline_pass(tmp_path)
+    assert await qr._inline_origins(p, [model], good_analysis()) == ({}, "")
+
+
+def test_fill_post_placeholders_fills_commit():
+    cmd = {
+        "host-post-inline-comment-cmd": 'gh api repos/{REPO}/pulls/{PR_NUMBER}/comments -f commit_id="{COMMIT}" -f path="<PATH>" -F line=<N>'
+    }
+    filled = qr._fill_post_placeholders(cmd, 7, "o/r", "abc123")["host-post-inline-comment-cmd"]
+    assert 'commit_id="abc123"' in filled and "repos/o/r/pulls/7" in filled
+    assert "<PATH>" in filled and "<N>" in filled
+    assert "{COMMIT}" in qr._fill_post_placeholders(cmd, 7, "o/r")["host-post-inline-comment-cmd"]
+
+
+async def test_inline_comment_does_not_close_the_pass():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from dotharness.pr_review.runners.common import check_pr_level_pass_comment_status
+
+    host = MagicMock()
+    host.discussion.comments = AsyncMock(return_value=[])
+    host.discussion.review_threads = AsyncMock(side_effect=AssertionError("inline threads must not be read"))
+    assert await check_pr_level_pass_comment_status(host, MagicMock(), QUINT_REVIEW_MARKER, 7, "me") is False
+
+
+def test_describe_analysis_shows_only_validated_origins_of_violations(tmp_path):
+    model = tmp_path / "m.qnt"
+    analysis = good_analysis(
+        invariants=[
+            InvariantOutcome("inv1", True, "t1"),
+            InvariantOutcome("inv2", True, "t2"),
+            InvariantOutcome("ok", False),
+        ]
+    )
+    text = qr.describe_analysis(
+        [sel("src/a.py")], [], analysis, model, None, {"inv1": ("src/a.py", 3), "ok": ("x.py", 9)}
+    )
+    assert "- inv1: VIOLATED. Validated origin (path, line): (src/a.py, 3)." in text
+    assert "- inv2: VIOLATED. Checker trace" in text
+    assert "x.py" not in text and "9)" not in text
+    assert "Validated origin" not in qr.describe_analysis([sel("src/a.py")], [], analysis, model)
