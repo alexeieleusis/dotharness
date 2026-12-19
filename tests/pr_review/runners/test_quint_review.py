@@ -1913,10 +1913,10 @@ def test_resolve_line_and_range():
 
 
 def test_validate_origin():
-    async def exists(p):
-        return p == "src/a.py"
+    def exists(p):
+        return asyncio.sleep(0, p == "src/a.py")
 
-    async def boom(p):
+    def boom(p):
         raise RuntimeError("git")
 
     def run(path, line, pe=exists):
@@ -1947,8 +1947,8 @@ def test_resolve_origins_end_to_end(tmp_path):
     (repo / "src" / "a.py").write_text("def f():\n    a = 1\n    b = 3\n    return a + b\n\n\ndef g():\n    return 1\n")
     git("commit", "-am", "change")
 
-    async def exists(p):
-        return p == "src/a.py"
+    def exists(p):
+        return asyncio.sleep(0, p == "src/a.py")
 
     a = SimpleNamespace(changed_files=["src/a.py"], path_exists=exists, clone_dir=str(repo), base_branch="main")
     got = asyncio.run(
