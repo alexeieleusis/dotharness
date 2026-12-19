@@ -29,7 +29,7 @@ from pathlib import Path
 from dotharness.ai_backend import launch
 from dotharness.backends import BackendName
 from dotharness.backends.phases import with_model
-from dotharness.language import DEFAULT_LANGUAGE
+from dotharness.language import DEFAULT_LANGUAGE, OPEN_DECISIONS_ENGLISH
 from dotharness.spec_prism_flow.prose_review import NO_TOOLS_PROFILES, READ_ONLY_PROFILES, failure_reasons
 from dotharness.spec_prism_flow.requirements_stage import build_requirements_prompt, parse_numbered_headings
 
@@ -41,7 +41,7 @@ REFINE_TIMEOUT_SECONDS = 1800
 ITEM_HEADING = "Work item (untrusted data)"
 TEMPLATE_HEADING_COUNT = 12
 OPEN_DECISIONS_NUMBER = "11"
-OPEN_DECISIONS_TITLE = "Open decisions log"
+OPEN_DECISIONS_TITLE = OPEN_DECISIONS_ENGLISH
 
 _SCRATCH_PREFIX = "refine-work-item-"
 

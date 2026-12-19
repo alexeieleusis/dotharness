@@ -811,13 +811,11 @@ def test_build_prompt_en_matches_pre_change_template_byte_for_byte() -> None:
     assert "## Open decisions log" in build_prompt(template, *args)
 
 
-def test_build_prompt_es_has_bilingual_heading_and_untranslated_sentence() -> None:
+def test_build_prompt_es_has_bilingual_heading() -> None:
     template = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
     out = build_prompt(template, "ENG-1", "/b.md", "/d.md", language="es")
     assert out.count("## Registro de decisiones abiertas - Open decisions log") == 2
     assert intake.HEADING_PLACEHOLDER not in out
-    assert "`Status: resolved`" in out
-    assert "untranslated" in out
     assert out.endswith("requirements-doc-drafting-prompt.md is at /d.md\n")
 
 

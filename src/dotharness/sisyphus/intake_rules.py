@@ -8,14 +8,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from dotharness.language import DEFAULT_LANGUAGE, LOCALIZED_HEADINGS, expected_heading
+from dotharness.language import DEFAULT_LANGUAGE, LOCALIZED_HEADINGS, OPEN_DECISIONS_ENGLISH, expected_heading
 from dotharness.sisyphus.intake_contracts import OpenDecision
 
-_OPEN_DECISIONS_ENGLISH = "Open decisions log"
 _PREFIX = r"^(?:(#{1,6})\s*(?:\d+\.\s*)?|\*\*\s*)"
 _ENGLISH_PHRASE = r"open[- ](?:decision|question)s?\b"
 _HEADING = re.compile(_PREFIX + _ENGLISH_PHRASE, re.IGNORECASE)
-_TRANSLATIONS = dict(LOCALIZED_HEADINGS[_OPEN_DECISIONS_ENGLISH])
+_TRANSLATIONS = dict(LOCALIZED_HEADINGS[OPEN_DECISIONS_ENGLISH])
 
 
 def _heading_pattern(language: str | None) -> re.Pattern[str]:
@@ -25,7 +24,7 @@ def _heading_pattern(language: str | None) -> re.Pattern[str]:
     if language is None:
         phrases = "|".join(re.escape(t) for t in _TRANSLATIONS.values())
         return re.compile(f"{_PREFIX}(?:(?:{phrases})\\s+-\\s+)?{_ENGLISH_PHRASE}", re.IGNORECASE)
-    expected_heading(language, _OPEN_DECISIONS_ENGLISH)  # raises ValueError for an unsupported language
+    expected_heading(language, OPEN_DECISIONS_ENGLISH)  # raises ValueError for an unsupported language
     return re.compile(f"{_PREFIX}{re.escape(_TRANSLATIONS[language])}\\s+-\\s+{_ENGLISH_PHRASE}", re.IGNORECASE)
 
 

@@ -12,6 +12,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_LANGUAGE = "en"
 
+# English heading of the open decisions section; the single definition the prompt builders and parsers share.
+OPEN_DECISIONS_ENGLISH = "Open decisions log"
+
 _PROTECTED_TOKENS = (
     "code, identifiers, file paths, shell commands, CLI flags, JSON keys, schema or heading markers the harness "
     "parses, URLs, quoted source text, commit messages and PR titles"
@@ -30,7 +33,7 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
 
 # English template heading -> {language code: translation}; ``en`` has no entries. Single source for prompt and validation.
 LOCALIZED_HEADINGS: dict[str, dict[str, str]] = {
-    "Open decisions log": {"es": "Registro de decisiones abiertas"},
+    OPEN_DECISIONS_ENGLISH: {"es": "Registro de decisiones abiertas"},
 }
 
 

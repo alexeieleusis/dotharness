@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotharness.language import DEFAULT_LANGUAGE, expected_heading
+from dotharness.language import DEFAULT_LANGUAGE, OPEN_DECISIONS_ENGLISH, expected_heading
 from dotharness.sisyphus.agent import AgentRunner
 from dotharness.sisyphus.config import SisyphusConfig, uses_host_items
 from dotharness.sisyphus.hostticket import (
@@ -51,8 +51,6 @@ ITEM_PLACEHOLDER = "<work-item reference>"
 PATH_PLACEHOLDER = "<brief path>"
 SOURCE_PLACEHOLDER = "<ticket source>"
 HEADING_PLACEHOLDER = "{open_decisions_heading}"
-OPEN_DECISIONS_ENGLISH = "Open decisions log"
-UNTRANSLATED_SENTENCE = " Keep `None`, `Status: resolved` and `Resolved` in English, untranslated."
 SIDECAR_SUFFIX = ".intake.json"
 FETCH_SENTENCE = (
     "Fetch the ticket from Linear or the code host's issue tracker, using a CLI or a configured MCP server."
@@ -93,8 +91,8 @@ def build_prompt(
     With ``ticket_path`` (a ``file`` tracker item) a second trailer names the ticket file and marks it untrusted.
     With ``host_ticket_path`` (a host-backed item) ``<ticket source>`` is filled with ``HOST_TICKET_SENTENCE`` (else ``FETCH_SENTENCE``) and a
     host trailer names the rendered ticket file; a template without ``<ticket source>`` raises ``IntakeError``.
-    ``{open_decisions_heading}`` becomes ``## `` plus the heading for ``language``; for a non-English language a sentence
-    saying the status words stay English is appended to the template text (English output is unchanged).
+    ``{open_decisions_heading}`` becomes ``## `` plus the heading for ``language``. The rule that the status words stay
+    English comes from the language directive added at launch, not from this builder.
     """
     if host_ticket_path is not None and SOURCE_PLACEHOLDER not in template:
         raise IntakeError(f"intake prompt template does not contain the {SOURCE_PLACEHOLDER} placeholder")
@@ -107,8 +105,7 @@ def build_prompt(
         .replace(ITEM_PLACEHOLDER, item)
         .replace(PATH_PLACEHOLDER, str(brief_path))
     )
-    untranslated = UNTRANSLATED_SENTENCE if language != DEFAULT_LANGUAGE else ""
-    out = f"{text.rstrip()}{untranslated}\n\nrequirements-doc-drafting-prompt.md is at {drafting_prompt_path}\n"
+    out = f"{text.rstrip()}\n\nrequirements-doc-drafting-prompt.md is at {drafting_prompt_path}\n"
     if ticket_path is not None:
         out += _ticket_trailer(ticket_path)
     if host_ticket_path is not None:
