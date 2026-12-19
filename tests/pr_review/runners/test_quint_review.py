@@ -2009,9 +2009,9 @@ async def test_inline_origins_pass_validated_violations_with_the_sha(tmp_path, a
 
 
 async def test_inline_origins_exclude_already_commented_locations(tmp_path, anchored):
-    async def flagged():
-        return [("src/a.py", 3)]
+    from unittest.mock import AsyncMock
 
+    flagged = AsyncMock(return_value=[("src/a.py", 3)])
     p, model = _inline_pass(tmp_path, flagged=flagged)
     origins, _ = await qr._inline_origins(p, [model], _violations("inv1", "inv2"))
     assert origins == {"inv2": ("src/b.py", 4)}
