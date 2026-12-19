@@ -261,7 +261,7 @@ def test_hygiene_sisyphus_toml_outside_clone(clone: Path, tmp_path: Path) -> Non
 def test_hygiene_git_timeout_and_missing(clone: Path, code: int, text: str) -> None:
     (clone / SPF).write_text("")
 
-    async def runner(_argv: Sequence[str], _cwd: Path | None) -> CommandResult:
+    async def runner(_argv: Sequence[str], _cwd: Path | None) -> CommandResult:  # NOSONAR python:S7503 - async stub
         return CommandResult(code, "", "secret stderr")
 
     checks = asyncio.run(config_hygiene_checks(runner, str(clone), clone / ".sisyphus.toml"))
