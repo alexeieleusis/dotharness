@@ -76,7 +76,11 @@ def commentable_lines(diff: str) -> set[int]:
     lines: set[int] = set()
     new_line = 0
     in_hunk = False
-    for raw in diff.splitlines():
+    # Git only ends a line at "\n"; str.splitlines() would also split on \x0c, \u2028, etc.
+    diff_lines = diff.split("\n")
+    if diff_lines and diff_lines[-1] == "":  # the trailing newline leaves an empty last element
+        diff_lines.pop()
+    for raw in diff_lines:
         if raw.startswith("diff --git "):
             in_hunk = False
             continue

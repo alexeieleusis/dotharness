@@ -1854,6 +1854,11 @@ def test_commentable_lines_hunks_added_and_context():
     assert commentable_lines(_DIFF) == {1, 2, 3, 4, 21, 22}
 
 
+def test_commentable_lines_ignores_non_newline_separators():
+    diff = "@@ -1,1 +1,4 @@\n+a\x0c\n+x = 1\x0c# sec\n+b\u2028 c\n+d\n"
+    assert commentable_lines(diff) == {1, 2, 3, 4}
+
+
 def test_commentable_lines_no_diff():
     assert commentable_lines("") == set()
 
