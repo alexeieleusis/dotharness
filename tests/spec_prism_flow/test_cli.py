@@ -638,7 +638,7 @@ def test_refine_label_removal_outcomes(runner: CliRunner, env, host, agent, erro
 
 
 def test_refine_one_item_failure_does_not_stop_others(runner: CliRunner, env, host, agent, monkeypatch) -> None:  # noqa: F811
-    outputs = iter(["bad", _doc()])
+    outputs = iter(["bad", "bad", _doc()])  # item 1 fails both attempts (one retry), item 2 succeeds
 
     async def fake(*_a, **_k):
         return next(outputs)
