@@ -401,3 +401,108 @@ async def test_run_refine_agent_rejects_oversized_prompt_before_launch(monkeypat
     with pytest.raises(rwi.RefineAgentError, match="work item too large"):
         await rwi.run_refine_agent("claude", "x" * (rwi.MAX_PROMPT_BYTES + 1), checkout_path=None)
     launch.assert_not_called()
+
+
+# --- prompt trimming of the oldest comments (FR-8..FR-11) ---
+
+PARTIAL = "comment history of the work item is partial"
+
+
+def _comments(n, size=1000):
+    return tuple(f"COMMENT-{i:03d} " + "x" * size for i in range(n))
+
+
+def _fit(item, language="en"):
+    return rwi.fit_refine_prompt(TEMPLATE, item, grounded=False, target_language=language)
+
+
+def test_fit_keeps_everything_and_no_partial_sentence_when_it_fits():
+    item = _item()
+    prompt = _fit(item)
+
+    assert "c1" in prompt and "c2" in prompt
+    assert PARTIAL not in prompt
+    assert PARTIAL not in rwi.build_refine_prompt(TEMPLATE, item, grounded=False)
+
+
+def test_fit_drops_oldest_comments_until_it_fits(caplog):
+    comments = _comments(150)  # ~150 KB, over the limit
+    item = _item(body="BODY-UNCHANGED", comments=comments)
+    with caplog.at_level(logging.INFO):
+        prompt = _fit(item)
+
+    assert len(prompt.encode()) <= rwi.MAX_PROMPT_BYTES
+    kept = [i for i in range(150) if f"COMMENT-{i:03d} " in prompt]
+    assert 0 < len(kept) < 150
+    assert kept == list(range(150 - len(kept), 150))  # only the newest K, contiguous
+    assert prompt.startswith(TEMPLATE)
+    assert "T-title" in prompt and "BODY-UNCHANGED" in prompt
+    assert PARTIAL in prompt
+    assert prompt.index(PARTIAL) > prompt.index("Unattended run")
+    records = [r.getMessage() for r in caplog.records if "trimmed" in r.getMessage()]
+    assert records == [f"refine work item: comment history trimmed, {150 - len(kept)} dropped, {len(kept)} kept"]
+    assert "COMMENT-" not in caplog.text and "BODY-UNCHANGED" not in caplog.text
+
+
+def test_fit_is_maximal_one_more_comment_would_not_fit():
+    comments = _comments(150)
+    prompt = _fit(_item(comments=comments))
+    kept = sum(f"COMMENT-{i:03d} " in prompt for i in range(150))
+    more = rwi.build_refine_prompt(
+        TEMPLATE, _item(comments=comments[150 - kept - 1 :]), grounded=False, history_partial=True
+    )
+
+    assert len(more.encode()) > rwi.MAX_PROMPT_BYTES
+
+
+def test_fit_counts_the_language_directive_bytes():
+    from dotharness.language import language_directive
+
+    comments = _comments(150)
+    directive = len(f"\n\n{language_directive('es')}".encode())
+    prompt_es = _fit(_item(comments=comments), "es")
+
+    assert len(prompt_es.encode()) + directive <= rwi.MAX_PROMPT_BYTES
+    assert len(prompt_es.encode()) <= rwi.MAX_PROMPT_BYTES - directive
+
+
+def test_fit_single_oversized_comment_is_dropped_whole():
+    prompt = _fit(_item(comments=("OLDCOMMENT", "HUGECOMMENT " + "y" * rwi.MAX_PROMPT_BYTES)))
+
+    assert "HUGECOMMENT" not in prompt
+    assert "OLDCOMMENT" not in prompt
+    assert PARTIAL in prompt
+    assert len(prompt.encode()) <= rwi.MAX_PROMPT_BYTES
+
+
+def test_fit_zero_comments_still_over_limit_is_rejected_unchanged(launch):
+    item = _item(body="z" * (rwi.MAX_PROMPT_BYTES + 1), comments=())
+    prompt = _fit(item)
+
+    assert PARTIAL not in prompt
+    import asyncio
+
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        asyncio.run(rwi.run_refine_agent("claude", prompt, checkout_path=None))
+    launch.assert_not_called()
+
+
+def test_fit_body_too_large_even_with_comments_dropped_is_rejected(launch):
+    import asyncio
+
+    prompt = _fit(_item(body="z" * (rwi.MAX_PROMPT_BYTES + 1), comments=_comments(3)))
+
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        asyncio.run(rwi.run_refine_agent("claude", prompt, checkout_path=None))
+    launch.assert_not_called()
+
+
+async def test_run_refine_agent_guard_counts_the_directive_before_launch(launch):
+    from dotharness.language import language_directive
+
+    directive = len(f"\n\n{language_directive('es')}".encode())
+    prompt = "x" * (rwi.MAX_PROMPT_BYTES - directive + 1)
+
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        await rwi.run_refine_agent("claude", prompt, checkout_path=None, target_language="es")
+    launch.assert_not_called()

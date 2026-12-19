@@ -18,7 +18,7 @@ from dotharness.language import DEFAULT_LANGUAGE
 from dotharness.spec_prism_flow.refine_agent import (
     RefineAgentError,
     UntrustedItemText,
-    build_refine_prompt,
+    fit_refine_prompt,
     run_refine_agent,
     validate_refined_output,
 )
@@ -128,10 +128,11 @@ async def _generate(
 ) -> tuple[str, str | None]:
     """Steps 2-4 plus the limit check (FR-30): the new body and ``None``, or ``""`` and the failure reason."""
     try:
-        prompt = build_refine_prompt(
+        prompt = fit_refine_prompt(
             template_text,
             UntrustedItemText(item.title, item.body, _render_comments(comments)),
             grounded=checkout_path is not None,
+            target_language=target_language,
         )
         output = await run_refine_agent(backend, prompt, checkout_path=checkout_path, target_language=target_language)
     except RefineAgentError as exc:

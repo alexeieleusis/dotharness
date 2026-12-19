@@ -36,6 +36,7 @@ from dotharness.language import (
     LOCALIZED_HEADINGS,
     OPEN_DECISIONS_ENGLISH,
     TEMPLATE_SECTION_TITLES,
+    language_directive,
 )
 from dotharness.spec_prism_flow.prose_review import NO_TOOLS_PROFILES, READ_ONLY_PROFILES, failure_reasons
 from dotharness.spec_prism_flow.requirements_stage import build_requirements_prompt, parse_numbered_headings
@@ -98,11 +99,17 @@ def _render_item(item: UntrustedItemText, fence: str) -> str:
     return "\n\n".join(parts)
 
 
-def _override(fence: str, grounded: bool) -> str:
+def _override(fence: str, grounded: bool, history_partial: bool = False) -> str:
     grounding = (
         "You may read the files of the current directory (read-only) to ground the document."
         if grounded
         else "No code is available to you. The document is not grounded in code."
+    )
+    partial = (
+        "- The comment history of the work item is partial: the oldest comments were left out to keep the prompt "
+        "within its size limit. Do not assume the comments shown are all of them.\n"
+        if history_partial
+        else ""
     )
     return (
         "\n\n## Unattended run: overrides (these take precedence over everything above)\n\n"
@@ -117,6 +124,7 @@ def _override(fence: str, grounded: bool) -> str:
         "- If the change would span more than one repository, state that this flow handles a single repository "
         "only. Do not fail and do not split the work.\n"
         f"- {grounding}\n"
+        f"{partial}"
         "- Do not answer the open decisions, do not decompose the work and do not edit the template.\n"
         "- Output only the requirements document, as Markdown. The very first line of your output must be the "
         "heading of section 1, written as `## 1. <title>`; write every numbered section as `## <number>. <title>`. "
@@ -125,11 +133,14 @@ def _override(fence: str, grounded: bool) -> str:
     )
 
 
-def build_refine_prompt(template_text: str, item: UntrustedItemText, *, grounded: bool) -> str:
+def build_refine_prompt(
+    template_text: str, item: UntrustedItemText, *, grounded: bool, history_partial: bool = False
+) -> str:
     """The template unabridged, then the delimited item, then the unattended override.
 
     The output language is not added here: ``run_refine_agent`` passes ``target_language`` to ``launch``, which adds
-    the directive once (``resolve_target_language`` / ``with_language_directive``)."""
+    the directive once (``resolve_target_language`` / ``with_language_directive``). ``history_partial`` adds a sentence
+    telling the agent that the oldest comments were left out."""
     fence = _new_fence(item)
     prompt = build_requirements_prompt(
         template_text,
@@ -138,7 +149,48 @@ def build_refine_prompt(template_text: str, item: UntrustedItemText, *, grounded
         None,
         overview_heading=ITEM_HEADING,
     )
-    return prompt + _override(fence, grounded)
+    return prompt + _override(fence, grounded, history_partial)
+
+
+def _directive_bytes(target_language: str) -> int:
+    try:
+        return len(f"\n\n{language_directive(target_language)}".encode()) if language_directive(target_language) else 0
+    except ValueError:
+        return 0
+
+
+def fit_refine_prompt(
+    template_text: str, item: UntrustedItemText, *, grounded: bool, target_language: str = DEFAULT_LANGUAGE
+) -> str:
+    """``build_refine_prompt``, dropping the oldest comments whole until the prompt plus the language directive that
+    ``launch`` appends fits ``MAX_PROMPT_BYTES``.
+
+    ``item.comments`` is oldest first. Title, body and template are never dropped. When comments are dropped the prompt
+    says the history is partial and one log line carries counts only. If the prompt does not fit even with no comments
+    it is returned as is, and ``run_refine_agent`` rejects it."""
+    budget = MAX_PROMPT_BYTES - _directive_bytes(target_language)
+    comments = list(item.comments)
+    total = len(comments)
+
+    def build(kept: int) -> str:
+        dropped = kept < total
+        kept_item = UntrustedItemText(item.title, item.body, comments[total - kept :])
+        return build_refine_prompt(template_text, kept_item, grounded=grounded, history_partial=dropped)
+
+    full = build(total)
+    if len(full.encode()) <= budget or total == 0:
+        return full
+    low, high = 0, total - 1  # most comments kept that fit; size grows with the count kept
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(build(mid).encode()) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    prompt = build(low)
+    if len(prompt.encode()) <= budget:
+        logger.info("refine work item: comment history trimmed, %d dropped, %d kept", total - low, low)
+    return prompt
 
 
 async def run_refine_agent(
@@ -154,7 +206,7 @@ async def run_refine_agent(
 
     With a ``checkout_path`` the agent runs there with a read-only profile; without one it runs in a fresh empty
     scratch directory with no tools. The scratch directory is removed afterwards, also on failure."""
-    if len(prompt.encode()) > MAX_PROMPT_BYTES:
+    if len(prompt.encode()) + _directive_bytes(target_language) > MAX_PROMPT_BYTES:
         logger.warning("refine work item: prompt exceeds %d bytes, not run", MAX_PROMPT_BYTES)
         raise RefineAgentError(  # noqa: TRY003
             f"work item too large: the prompt exceeds {MAX_PROMPT_BYTES // 1024} KiB; shorten the item or its comments"
