@@ -36,7 +36,7 @@ from dotharness.language import (
     LOCALIZED_HEADINGS,
     OPEN_DECISIONS_ENGLISH,
     TEMPLATE_SECTION_TITLES,
-    language_directive,
+    directive_overhead_bytes,
 )
 from dotharness.spec_prism_flow.prose_review import NO_TOOLS_PROFILES, READ_ONLY_PROFILES, failure_reasons
 from dotharness.spec_prism_flow.requirements_stage import build_requirements_prompt, parse_numbered_headings
@@ -154,7 +154,7 @@ def build_refine_prompt(
 
 def _directive_bytes(target_language: str) -> int:
     try:
-        return len(f"\n\n{language_directive(target_language)}".encode()) if language_directive(target_language) else 0
+        return directive_overhead_bytes(target_language)
     except ValueError:
         return 0
 

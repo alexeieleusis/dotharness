@@ -103,3 +103,10 @@ def with_language_directive(prompt: str, code: str) -> str:
     if not directive:
         return prompt
     return f"{prompt}\n\n{directive}"
+
+
+def directive_overhead_bytes(code: str) -> int:
+    """Return the UTF-8 bytes ``with_language_directive`` adds to any prompt for ``code`` (0 for ``en``).
+
+    Measured through ``with_language_directive`` itself so callers sizing a prompt share its format."""
+    return len(with_language_directive("", code).encode())

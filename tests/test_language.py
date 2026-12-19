@@ -149,3 +149,11 @@ def test_template_section_titles_are_the_twelve_table_keys() -> None:
 def test_expected_heading_es_for_every_template_section() -> None:
     for title in TEMPLATE_SECTION_TITLES:
         assert expected_heading("es", title) == f"{LOCALIZED_HEADINGS[title]['es']} - {title}"
+
+
+def test_directive_overhead_bytes_matches_with_language_directive() -> None:
+    from dotharness.language import SUPPORTED_LANGUAGES, directive_overhead_bytes
+
+    for code in SUPPORTED_LANGUAGES:
+        assert directive_overhead_bytes(code) == len(with_language_directive("p", code).encode()) - 1
+    assert directive_overhead_bytes("en") == 0
