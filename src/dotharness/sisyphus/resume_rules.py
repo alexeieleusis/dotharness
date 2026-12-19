@@ -94,12 +94,16 @@ def is_parked(rec: RunRecord, stop: StopRecord | None) -> bool:
 
 
 def stopped_at(rec: RunRecord, stop: StopRecord | None) -> datetime:
-    """When the item stopped: the stop record's time, else the record's last update, else the minimum."""
+    """When the item stopped: the stop record's time, else the record's last update, else the minimum.
+
+    Timezone-naive timestamps are read as UTC so callers can always compare against an aware clock.
+    """
     for text in (stop.stopped_at if stop else "", rec.updated_at):
         try:
-            return datetime.fromisoformat(text)
+            parsed = datetime.fromisoformat(text)
         except ValueError:
             continue
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return datetime.min.replace(tzinfo=UTC)
 
 

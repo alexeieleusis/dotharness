@@ -90,6 +90,8 @@ def test_is_stopped_and_is_parked() -> None:
 def test_stopped_at_falls_back_to_record_then_minimum() -> None:
     assert stopped_at(_rec(), _stop()) == NOW
     assert stopped_at(_rec(), None) == NOW
+    assert stopped_at(_rec(), _stop(stopped_at="bad")) == NOW
+    assert stopped_at(_rec(), _stop(stopped_at="")) == NOW
     assert stopped_at(_rec(updated_at="bad"), _stop(stopped_at="bad")) == datetime.min.replace(tzinfo=UTC)
 
 
@@ -99,3 +101,10 @@ def test_retry_delay_and_budget() -> None:
     assert not retry_delay_passed(_rec(), _stop(), NOW + delay - timedelta(seconds=1))
     spent = _rec(retries={AUTO_RETRY_KEY: AUTO_RETRY_MAX})
     assert not retry_delay_passed(spent, _stop(), NOW + delay)
+
+
+def test_naive_timestamp_is_read_as_utc() -> None:
+    naive = _stop(stopped_at="2026-01-01T12:00:00")
+    assert stopped_at(_rec(), naive) == NOW
+    delay = timedelta(minutes=AUTO_RETRY_DELAY_MINUTES)
+    assert retry_delay_passed(_rec(), naive, NOW + delay)
