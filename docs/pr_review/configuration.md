@@ -359,7 +359,21 @@ The integer keys, including `max_steps`, `seed` and the two timeout keys, must b
 
 **Availability.** When `enabled = true`, each pass first checks two things. The `quint` binary must be found and must be version 0.35.0 or later. The `vendor/quint` submodule must be synced. If a check fails, the pass is skipped with a log record and the PR is left unmarked, so the next cycle tries it again. Nothing is posted and no state changes.
 
-**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. The marker is also on two other comments. A run that does not complete and has a retry left instead posts a non-final comment with the marker `<!-- dotharness-review-quint-incomplete -->`. It does not mark the PR done. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modeling.
+**Marker.** A finished quint review carries the marker `<!-- dotharness-review-quint -->` in its PR comment. A PR that has the marker is done. Every inline comment ends with the same marker, but an inline comment does not mark the PR done. The marker is also on two other comments. A run that does not complete and has a retry left instead posts a non-final comment with the marker `<!-- dotharness-review-quint-incomplete -->`. It does not mark the PR done. One is the short comment the harness posts when the model still fails its checks after the repair attempts. The other is the comment posted when triage decides the PR is not worth modeling.
+
+**Inline comments.** The report step posts an inline comment for each violation whose model has a valid `// @source: <path>:<ref>` annotation. Everything else stays in the general comment, which is always posted. See the [overview](overview.md) for the forms of `@source` and the rules. The report template now declares `host-post-inline-comment-cmd` as well as `host-post-comment-cmd`:
+
+```
+<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd -->
+```
+
+`host-post-inline-comment-cmd` is the command the agent runs to post one inline comment. The harness fills `{REPO}`, `{PR_NUMBER}` and `{COMMIT}` (the HEAD SHA). The agent fills `<PATH>` and `<N>` with the validated origin, and the body is appended. A command needs `{COMMIT}`, `<PATH>` and `<N>`, and each comment uses a single line. The reference host (`HOST_POST_INLINE_COMMENT_CMD` in `src/dotharness/code_host/reference.py`) is:
+
+```
+gh api repos/{REPO}/pulls/{PR_NUMBER}/comments -f commit_id="{COMMIT}" -f path="<PATH>" -F line=<N> -f body=
+```
+
+A host that does not define the variable gets no inline comments: with no inline command the harness gives the agent no validated origin, so everything goes in the general comment. As with the design and traceability passes, a host map that lacks the variable makes the report prompt fail to render (`PromptVariableError`), so a custom host must define it. A failed inline comment does not change the result of the pass.
 
 **State key.** `quint_reviewed_prs` is a list of PR numbers in the `self_review` state file. Only `self-review` uses it. `review-requested` keeps no persisted state. For it, a PR is done when the marker is in its PR comments. It skips an unavailable Quint silently in each cycle. The key behaves as follows:
 
