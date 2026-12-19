@@ -64,11 +64,11 @@ See [Sections no longer validated](#sections-no-longer-validated).
   checks types only and never runs `token_cmd`. There is no `disclaimer` key:
   the AI disclaimer stays on.
 - **`[plan]` is not needed:** a config with `[work_items]` and no `[plan]`
-  loads. D-15: `plan` stays a required field. It is filled with a placeholder.
-  The placeholder's `workspace_dir` and `phase_dir` raise `ConfigError` when
-  read. A partial `[plan]` still fails. A config with `[plan]` and no
+  loads. `plan` is `None` when `[plan]` is absent, and `require_plan()` raises
+  `ConfigError`. A partial `[plan]` still fails. A config with `[plan]` and no
   `[work_items]` loads with `work_items = None`. `require_work_items()` raises
-  `ConfigError`. A config with neither fails to load.
+  `ConfigError`. A config with neither fails to load with the `[work_items]
+  section is required` message.
 - **Language:** no new key. `target_language` controls output language.
 
 ### `[prose_review]`

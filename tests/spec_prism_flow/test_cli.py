@@ -86,7 +86,7 @@ def test_plan_commands_fail_cleanly_without_plan_section(tmp_path, monkeypatch, 
     result = runner.invoke(cli, args)
 
     assert result.exit_code == 1
-    assert "plan.workspace_dir is required" in result.output
+    assert "[plan] section is required" in result.output
     assert not isinstance(result.exception, Exception) or isinstance(result.exception, SystemExit)
 
 

@@ -333,10 +333,30 @@ def test_work_items_valid_section_with_defaults(tmp_path):
     assert cfg.require_work_items() is wi
 
 
-def test_work_items_without_plan_raises(tmp_path):
+def test_work_items_without_plan_loads_with_plan_none(tmp_path):
     body = '[work_items]\nlabel = "refine"\nrepository = "owner/repo"\n'
-    with pytest.raises(ConfigError, match=r"plan\.workspace_dir is required"):
-        load_config(_write(tmp_path, body))
+    cfg = load_config(_write(tmp_path, body))
+    assert cfg.plan is None
+    assert cfg.work_items is not None
+    with pytest.raises(ConfigError, match=r"\[plan\]"):
+        cfg.require_plan()
+
+
+def test_config_with_neither_table_raises_work_items_message(tmp_path):
+    p = _write(tmp_path, '[agent]\nbackend = "claude"\n')
+    with pytest.raises(ConfigError, match=r"\[work_items\] section is required"):
+        load_config(p)
+
+
+def test_plan_command_on_config_with_neither_table_exits_with_work_items_message(tmp_path):
+    from typer.testing import CliRunner
+
+    from dotharness.spec_prism_flow.cli import app
+
+    p = _write(tmp_path, '[agent]\nbackend = "claude"\n')
+    result = CliRunner().invoke(app, ["plan", "draft-overview", "--config", str(p)])
+    assert result.exit_code == 1
+    assert "[work_items] section is required" in result.output
 
 
 def test_work_items_with_partial_plan_still_raises(tmp_path):
