@@ -7,7 +7,7 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-from dotharness.sisyphus.runrecord import RunRecord, record_path
+from dotharness.sisyphus.runrecord import RunRecord, RunRecordError, record_path
 
 SIDECAR_SUFFIXES = (".stop.json", ".intake.json", ".stopped.json")
 
@@ -58,4 +58,8 @@ def iter_records(workspace: Path) -> Iterator[RunRecord]:
         item = data.get("item") if isinstance(data, dict) else None
         if not isinstance(item, str) or record_path(workspace, item) != path:
             continue
-        yield RunRecord.open(workspace, item)
+        try:
+            record = RunRecord._load(path, item)
+        except RunRecordError:
+            continue
+        yield record

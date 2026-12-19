@@ -109,6 +109,14 @@ def test_stop_record_leaves_run_record_schema_untouched(tmp_path: Path) -> None:
     assert [r.item for r in iter_records(tmp_path)] == ["X-1"]  # the sidecar is not a record
 
 
+def test_iter_records_skips_corrupt_record_and_does_not_write(tmp_path: Path) -> None:
+    RunRecord.open(tmp_path, "b")
+    bad = tmp_path / "a.json"
+    bad.write_text(json.dumps({"item": "a"}))
+    assert [r.item for r in iter_records(tmp_path)] == ["b"]
+    assert json.loads(bad.read_text()) == {"item": "a"}
+
+
 # ------------------------------------------------------------ cleared detection
 
 
