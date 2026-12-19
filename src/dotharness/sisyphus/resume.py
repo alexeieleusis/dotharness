@@ -131,7 +131,9 @@ def cleared(rec: RunRecord, stop: StopRecord | None, config: SisyphusConfig, now
     if how == "brief":
         try:
             brief = resolve_brief_path(config, rec.item)
-            return brief.is_file() and not parse_open_decisions(brief.read_text(encoding="utf-8"))
+            return brief.is_file() and not parse_open_decisions(
+                brief.read_text(encoding="utf-8"), config.target_language
+            )
         except (IntakeError, OSError):
             return False
     if how == "answer":

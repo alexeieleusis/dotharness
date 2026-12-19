@@ -782,3 +782,107 @@ async def test_host_ticket_inside_clone_does_not_trip_boundary(
     result = await run_intake("#7", cfg, runner, fetch_ticket=hostfx.fetch)
     assert not result.skipped
     assert host_ticket_path(cfg, "#7").is_file()
+
+
+# ---------------------------------------------------------------- localized heading (A-2)
+
+_PRE_CHANGE_TEMPLATE_SHA256 = "a65c4f26170830379d935f865adfbafc0bc3bc5138b3639f5f5810669e1aad75"
+
+
+def _pre_change_template() -> str:
+    text = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    old = text.replace(intake.HEADING_PLACEHOLDER, "## Open decisions log")
+    assert hashlib.sha256(old.encode("utf-8")).hexdigest() == _PRE_CHANGE_TEMPLATE_SHA256
+    return old
+
+
+def test_prompt_file_uses_heading_placeholder_twice() -> None:
+    text = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    assert text.count(intake.HEADING_PLACEHOLDER) == 2
+    assert "Open decisions log" not in text
+    assert 'no other heading or bold line beginning "Open decisions" or "Open questions"' in text
+
+
+def test_build_prompt_en_matches_pre_change_template_byte_for_byte() -> None:
+    template = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    args = ("ENG-1", "/b.md", "/d.md")
+    assert build_prompt(template, *args) == build_prompt(_pre_change_template(), *args)
+    assert build_prompt(template, *args, language="en") == build_prompt(template, *args)
+    assert "## Open decisions log" in build_prompt(template, *args)
+
+
+def test_build_prompt_es_has_bilingual_heading() -> None:
+    template = knowledge_file("sisyphus/intake-prompt.md").read_text(encoding="utf-8")
+    out = build_prompt(template, "ENG-1", "/b.md", "/d.md", language="es")
+    assert out.count("## Registro de decisiones abiertas - Open decisions log") == 2
+    assert intake.HEADING_PLACEHOLDER not in out
+    assert out.endswith("requirements-doc-drafting-prompt.md is at /d.md\n")
+
+
+async def test_run_intake_es_prompt_and_digest_differ(config: SisyphusConfig) -> None:
+    en_runner, es_runner = FakeRunner(), FakeRunner()
+    await run_intake("ENG-1", config, en_runner)
+    result = await run_intake("ENG-1", replace(config, target_language="es"), es_runner)
+    assert not result.skipped  # the digest changed, so the English brief is not reused
+    assert "## Registro de decisiones abiertas - Open decisions log" in es_runner.prompts[0]
+    assert "Registro de decisiones" not in en_runner.prompts[0]
+
+
+async def test_build_stage_prompt_digest_depends_on_language(config: SisyphusConfig, tmp_path: Path) -> None:
+    template = knowledge_file(intake.PROMPT_FILE).read_text(encoding="utf-8")
+    brief = tmp_path / "b.md"
+    _, en_digest, _ = await intake._build_stage_prompt(config, "ENG-1", template, brief, None, None, None)
+    _, es_digest, _ = await intake._build_stage_prompt(config, "ENG-1", template, brief, None, None, None, "es")
+    assert en_digest != es_digest
+
+
+ES_HEADING = "## 6. Registro de decisiones abiertas - Open decisions log"
+ES_ENTRIES = "".join(f"{n}. Pregunta {n}?\n" for n in range(1, 8))
+
+
+def test_parse_open_decisions_es_bilingual_heading_lists_all_entries() -> None:
+    decisions = parse_open_decisions(f"# Brief\n\n{ES_HEADING}\n\n{ES_ENTRIES}\n## Next\n\nGo.\n", "es")
+    assert [d.number for d in decisions] == [1, 2, 3, 4, 5, 6, 7]
+
+
+def test_parse_open_decisions_es_translation_only_heading_is_sentinel() -> None:
+    decisions = parse_open_decisions(f"## 6. Registro de decisiones abiertas\n\n{ES_ENTRIES}", "es")
+    assert [d.number for d in decisions] == [0]
+
+
+def test_parse_open_decisions_es_bilingual_none_is_empty() -> None:
+    assert parse_open_decisions(f"{ES_HEADING}\n\nNone\n", "es") == ()
+
+
+def test_parse_open_decisions_es_rejects_plain_english_heading() -> None:
+    decisions = parse_open_decisions(f"## Open decisions log\n\n{ES_ENTRIES}", "es")
+    assert [d.number for d in decisions] == [0]
+
+
+def test_parse_open_decisions_en_rejects_bilingual_heading() -> None:
+    assert [d.number for d in parse_open_decisions(f"{ES_HEADING}\n\n{ES_ENTRIES}", "en")] == [0]
+    assert [d.number for d in parse_open_decisions(f"{ES_HEADING}\n\n{ES_ENTRIES}")] == [0]
+
+
+def test_parse_open_decisions_es_bold_bilingual_heading() -> None:
+    text = f"**Registro de decisiones abiertas - Open decisions log**\n\n{ES_ENTRIES}"
+    assert len(parse_open_decisions(text, "es")) == 7
+    assert [d.number for d in parse_open_decisions(text, "en")] == [0]
+
+
+def test_parse_open_decisions_es_is_case_insensitive_and_tolerates_trailing_text() -> None:
+    text = "## registro de decisiones abiertas - open decisions log (2)\n\n1. Q?\n2. Q2?\n"
+    assert [d.number for d in parse_open_decisions(text, "es")] == [1, 2]
+
+
+def test_parse_resolved_decisions_accepts_plain_and_bilingual_headings() -> None:
+    body = "1. Resolved: use main.\n2. Which base?\n3. Status: resolved - ok.\n"
+    for heading in ("## Open decisions log", ES_HEADING, "**Registro de decisiones abiertas - Open decisions log**"):
+        assert [d.number for d in parse_resolved_decisions(f"{heading}\n\n{body}")] == [1, 3]
+
+
+async def test_run_intake_uses_target_language_for_open_decisions(config: SisyphusConfig) -> None:
+    es_config = replace(config, target_language="es")
+    result = await run_intake("ENG-2", es_config, FakeRunner(f"# B\n\n{ES_HEADING}\n\n{ES_ENTRIES}"))
+    assert result.blocked
+    assert [d.number for d in result.open_decisions] == [1, 2, 3, 4, 5, 6, 7]

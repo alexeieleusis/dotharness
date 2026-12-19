@@ -46,7 +46,7 @@ KNOWLEDGE_SHA256 = {
     "pr-review/review-regret.md": "1dc074eb67feea4268ad4e40f9721b60a3acb4c2186d130eb643d77a86d0f5f1",
     "pr-review/review-summary.md": "a669eac0654de80ecd78fcc0815af0b39b0104a17bf0f9e77221f925f5205a46",
     "pr-review/review-traceability.md": "a63effd8d7249dff31b54edb4aabc25b96c5373ea09d43d44ab2b8ef5254fe76",
-    "sisyphus/intake-prompt.md": "a65c4f26170830379d935f865adfbafc0bc3bc5138b3639f5f5810669e1aad75",
+    "sisyphus/intake-prompt.md": "e9a0915dc6c03507b96faf47aa1eb0ce91f78a95363dc7387ca351fbc40b961c",
     "sisyphus/linear-feed-prompt.md": "ebbc00e88beabb3dbebf33cbf0ff20283d4109f785a306adb32ba799a1c8e0f0",
     "sisyphus/orchestration-prompt.md": "3640968e93515b1ee7bd064dfd57ee40b63db96873bcd14c278af2c210690201",
     "sisyphus/sizing-rules.md": "4356f33a6d2275bf20de29e1189e825b42910c72ef7de4081874dabbecc44750",

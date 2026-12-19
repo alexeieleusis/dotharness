@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotharness.language import DEFAULT_LANGUAGE, OPEN_DECISIONS_ENGLISH, expected_heading
 from dotharness.sisyphus.agent import AgentRunner
 from dotharness.sisyphus.config import SisyphusConfig, uses_host_items
 from dotharness.sisyphus.hostticket import (
@@ -49,6 +50,7 @@ DRAFTING_PROMPT_FILE = "spec-prism-flow/requirements-doc-drafting-prompt.md"
 ITEM_PLACEHOLDER = "<work-item reference>"
 PATH_PLACEHOLDER = "<brief path>"
 SOURCE_PLACEHOLDER = "<ticket source>"
+HEADING_PLACEHOLDER = "{open_decisions_heading}"
 SIDECAR_SUFFIX = ".intake.json"
 FETCH_SENTENCE = (
     "Fetch the ticket from Linear or the code host's issue tracker, using a CLI or a configured MCP server."
@@ -82,18 +84,23 @@ def build_prompt(
     drafting_prompt_path: Path | str,
     ticket_path: Path | str | None = None,
     host_ticket_path: Path | str | None = None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> str:
     """Substitute the three placeholders and append the resolved drafting-prompt path as a trailer.
 
     With ``ticket_path`` (a ``file`` tracker item) a second trailer names the ticket file and marks it untrusted.
     With ``host_ticket_path`` (a host-backed item) ``<ticket source>`` is filled with ``HOST_TICKET_SENTENCE`` (else ``FETCH_SENTENCE``) and a
     host trailer names the rendered ticket file; a template without ``<ticket source>`` raises ``IntakeError``.
+    ``{open_decisions_heading}`` becomes ``## `` plus the heading for ``language``. The rule that the status words stay
+    English comes from the language directive added at launch, not from this builder.
     """
     if host_ticket_path is not None and SOURCE_PLACEHOLDER not in template:
         raise IntakeError(f"intake prompt template does not contain the {SOURCE_PLACEHOLDER} placeholder")
     source = FETCH_SENTENCE if host_ticket_path is None else HOST_TICKET_SENTENCE
+    heading = f"## {expected_heading(language, OPEN_DECISIONS_ENGLISH)}"
     text = (
         template
+        .replace(HEADING_PLACEHOLDER, heading)
         .replace(SOURCE_PLACEHOLDER, source)
         .replace(ITEM_PLACEHOLDER, item)
         .replace(PATH_PLACEHOLDER, str(brief_path))
@@ -220,13 +227,14 @@ async def _build_stage_prompt(
     ticket: Path | None,
     host_ref: str | None,
     fetch_ticket: HostTicketFetcher | None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> tuple[str, str, Path | None]:
     """The final prompt, its digest (host ticket text included) and the host ticket path, if any."""
     ticket_text: str | None = None
     host_path: Path | None = None
     if host_ref is not None:
         ticket_text, host_path = await _fetch_and_write(config, host_ref, fetch_ticket)
-    prompt = build_prompt(template, item, brief, knowledge_file(DRAFTING_PROMPT_FILE), ticket, host_path)
+    prompt = build_prompt(template, item, brief, knowledge_file(DRAFTING_PROMPT_FILE), ticket, host_path, language)
     payload = prompt.encode("utf-8")
     if ticket_text is not None:
         payload += b"\0" + ticket_text.encode("utf-8")
@@ -292,12 +300,19 @@ async def run_intake(
             skipped = True  # no host call: the existing brief is only re-parsed
         else:
             prompt, digest, host_path = await _build_stage_prompt(
-                config, item, template, brief, ticket, host_ref if host_backed else None, fetch_ticket
+                config,
+                item,
+                template,
+                brief,
+                ticket,
+                host_ref if host_backed else None,
+                fetch_ticket,
+                config.target_language,
             )
             skipped = (reparse_only and brief.is_file()) or _unchanged(brief, item, digest)
             if not skipped:
                 await _draft_brief(item, repo, brief, prompt, digest, host_path, runner, prepare)
-    decisions = parse_open_decisions(brief.read_text(encoding="utf-8"))
+    decisions = parse_open_decisions(brief.read_text(encoding="utf-8"), config.target_language)
     if decisions:
         rec.set_checkpoint(Checkpoint.C1.value)
     elif rec.checkpoint == Checkpoint.C1.value:

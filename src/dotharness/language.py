@@ -3,7 +3,7 @@
 ``resolve_target_language`` turns any config value into a supported code and never raises (unlike
 ``parse_backend``). ``with_language_directive`` is the single function that adds the language text to a
 prompt; ``ai_backend.launch`` and ``spec_prism_flow.handoff.run_handoff`` both call it. Nothing here
-depends on a backend name. To add a language, add one ``SUPPORTED_LANGUAGES`` entry and its tests.
+depends on a backend name. To add a language, add one ``SUPPORTED_LANGUAGES`` entry, a ``LOCALIZED_HEADINGS`` translation per key, and its tests.
 """
 
 import logging
@@ -11,6 +11,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 DEFAULT_LANGUAGE = "en"
+
+# English heading of the open decisions section; the single definition the prompt builders and parsers share.
+OPEN_DECISIONS_ENGLISH = "Open decisions log"
 
 _PROTECTED_TOKENS = (
     "code, identifiers, file paths, shell commands, CLI flags, JSON keys, schema or heading markers the harness "
@@ -22,8 +25,15 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
     "en": "",
     "es": (
         "Write all human-readable prose in Spanish (comments, replies, explanations, summaries and document text). "
-        f"Leave these unchanged and untranslated: {_PROTECTED_TOKENS}."
+        f"Leave these unchanged and untranslated: {_PROTECTED_TOKENS}. "
+        "Where the prompt gives a heading verbatim, copy it exactly, character for character. "
+        "Keep `None`, `Status: resolved` and `Resolved` as untranslated English."
     ),
+}
+
+# English template heading -> {language code: translation}; ``en`` has no entries. Single source for prompt and validation.
+LOCALIZED_HEADINGS: dict[str, dict[str, str]] = {
+    OPEN_DECISIONS_ENGLISH: {"es": "Registro de decisiones abiertas"},
 }
 
 
@@ -55,6 +65,19 @@ def language_directive(code: str) -> str:
         return SUPPORTED_LANGUAGES[code]
     except KeyError:
         raise ValueError(f"Unsupported target language: {code!r}") from None  # noqa: TRY003
+
+
+def expected_heading(code: str, english_heading: str) -> str:
+    """Return the heading a brief must use for ``code``: ``english_heading`` for ``en``, else ``<translation> - <English>``."""
+    if code == DEFAULT_LANGUAGE:
+        return english_heading
+    if code not in SUPPORTED_LANGUAGES:
+        raise ValueError(f"Unsupported target language: {code!r}") from None  # noqa: TRY003
+    try:
+        translated = LOCALIZED_HEADINGS[english_heading][code]
+    except KeyError:
+        raise ValueError(f"No {code!r} translation for heading {english_heading!r}") from None  # noqa: TRY003
+    return f"{translated} - {english_heading}"
 
 
 def with_language_directive(prompt: str, code: str) -> str:
