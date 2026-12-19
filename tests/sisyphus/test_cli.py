@@ -2125,7 +2125,7 @@ def test_intake_git_failure_prints_doctor_hint(tmp_path: Path, monkeypatch: pyte
 
     monkeypatch.setattr(intake_module.subprocess, "run", fake_subprocess_run)
 
-    async def failing_intake(*_a: Any, **_k: Any) -> Any:
+    def failing_intake(*_a: Any, **_k: Any) -> Any:
         intake_module._git(tmp_path / "repo", "status")
         raise AssertionError("unreachable")
 
