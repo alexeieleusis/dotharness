@@ -23,13 +23,15 @@ from dotharness.sisyphus.hostticket import (
     normalise_host_ref,
     write_host_ticket,
 )
-from dotharness.sisyphus.intake_contracts import BoundaryViolation, IntakeError, OpenDecision  # noqa: F401  (BoundaryViolation: re-exported)
-from dotharness.sisyphus.intake_io import (  # noqa: F401  (snapshot_git_status, repo_unchanged: re-exported)
+
+# Re-exported for existing importers of this module.
+from dotharness.sisyphus.intake_contracts import BoundaryViolation, IntakeError, OpenDecision  # noqa: F401
+from dotharness.sisyphus.intake_io import (  # noqa: F401
     repo_unchanged,
     repo_unchanged_async,
     snapshot_git_status,
 )
-from dotharness.sisyphus.intake_rules import (  # noqa: F401  (MAX_LISTED_PATHS, parse_resolved_decisions, split_resolved_decision: re-exported)
+from dotharness.sisyphus.intake_rules import (  # noqa: F401
     MAX_LISTED_PATHS,
     _describe_difference,
     parse_open_decisions,
