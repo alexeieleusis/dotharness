@@ -138,7 +138,7 @@ async def _generate(
         return "", f"agent failed: {exc}"
     except Exception as exc:
         return "", f"agent step failed: {type(exc).__name__}"
-    validation = validate_refined_output(output)
+    validation = validate_refined_output(output, check_log_title=target_language == DEFAULT_LANGUAGE)
     if not validation.ok:
         return "", validation.reason
     new_body = refined_body(output)
