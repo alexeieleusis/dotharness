@@ -50,8 +50,11 @@ def clone(tmp_path: Path) -> Path:
 
 
 async def _real_runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
-    res = await asyncio.to_thread(subprocess.run, list(argv), cwd=cwd, capture_output=True, text=True, check=False)
-    return CommandResult(res.returncode, res.stdout, res.stderr)
+    proc = await asyncio.create_subprocess_exec(
+        *argv, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    out, err = await proc.communicate()
+    return CommandResult(proc.returncode or 0, out.decode(), err.decode())
 
 
 def _which(*found: str):
