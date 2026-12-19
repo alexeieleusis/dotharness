@@ -36,6 +36,7 @@ from dotharness.code_host import (
 from dotharness.code_host.testing import InMemoryCodeHost
 from dotharness.sisyphus import cli, doctor
 from dotharness.sisyphus import intake as intake_module
+from dotharness.sisyphus import intake_io as intake_io_module
 from dotharness.sisyphus.agent import AgentError, make_agent_runner
 from dotharness.sisyphus.cleanup import PrInfo
 from dotharness.sisyphus.cli import Services, app
@@ -2123,10 +2124,10 @@ def test_intake_git_failure_prints_doctor_hint(tmp_path: Path, monkeypatch: pyte
     def fake_subprocess_run(argv: Any, **_k: Any) -> Any:
         return SimpleNamespace(returncode=status, stdout=b"", stderr=SECRET_STDERR.encode())
 
-    monkeypatch.setattr(intake_module.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(intake_io_module.subprocess, "run", fake_subprocess_run)
 
     def failing_intake(*_a: Any, **_k: Any) -> Any:
-        intake_module._git(tmp_path / "repo", "status")
+        intake_io_module._git(tmp_path / "repo", "status")
         raise AssertionError("unreachable")
 
     monkeypatch.setattr(cli, "run_intake", failing_intake)
@@ -2143,10 +2144,10 @@ def test_intake_git_not_installed_prints_doctor_hint(tmp_path: Path, monkeypatch
     def missing_git(*_a: Any, **_k: Any) -> Any:
         raise FileNotFoundError("git")
 
-    monkeypatch.setattr(intake_module.subprocess, "run", missing_git)
+    monkeypatch.setattr(intake_io_module.subprocess, "run", missing_git)
 
     def failing_intake(*_a: Any, **_k: Any) -> Any:
-        intake_module._git(tmp_path / "repo", "status")
+        intake_io_module._git(tmp_path / "repo", "status")
 
     monkeypatch.setattr(cli, "run_intake", failing_intake)
     result = env.invoke("intake", "ENG-9", "--config", str(env.config))
