@@ -2145,7 +2145,7 @@ def test_intake_git_not_installed_prints_doctor_hint(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr(intake_module.subprocess, "run", missing_git)
 
-    async def failing_intake(*_a: Any, **_k: Any) -> Any:
+    def failing_intake(*_a: Any, **_k: Any) -> Any:
         intake_module._git(tmp_path / "repo", "status")
 
     monkeypatch.setattr(cli, "run_intake", failing_intake)
@@ -2157,7 +2157,7 @@ def test_intake_git_not_installed_prints_doctor_hint(tmp_path: Path, monkeypatch
 def test_intake_non_subprocess_error_prints_no_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env = make_env(tmp_path)
 
-    async def failing_intake(*_a: Any, **_k: Any) -> Any:
+    def failing_intake(*_a: Any, **_k: Any) -> Any:
         raise intake_module.IntakeError("the agent did not write the brief")
 
     monkeypatch.setattr(cli, "run_intake", failing_intake)
