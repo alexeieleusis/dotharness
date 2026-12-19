@@ -2179,6 +2179,7 @@ def _bare_orchestrator(results: list[CommandResult]) -> _Run:
     queue = list(results)
 
     async def sh(_argv: Sequence[str], _cwd: Path | None) -> CommandResult:
+        await asyncio.sleep(0)  # the orchestrator awaits `sh`, so yield to the loop like a real subprocess call
         return queue.pop(0)
 
     orch.sh = sh
