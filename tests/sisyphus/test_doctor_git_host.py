@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import time
 from pathlib import Path
@@ -92,7 +93,8 @@ async def test_remote_reachable_exit_two_passes(tmp_path: Path) -> None:
 
 
 async def test_remote_undefined_origin_fails_with_fix(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S607
+    proc = await asyncio.create_subprocess_exec("git", "init", "-q", str(tmp_path))
+    assert await proc.wait() == 0
     check = await remote_reachable_check(default_subprocess_runner, str(tmp_path))
     assert check.status == "fail"
     assert "git remote add origin" in check.fix
