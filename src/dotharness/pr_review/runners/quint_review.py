@@ -136,7 +136,7 @@ def git_path_exists(cwd: str, env: dict[str, str]) -> PathExists:
 # --- @source anchoring: read the annotation, resolve it to a line, validate (path, line) ---
 
 _SOURCE_RE = re.compile(r"^\s*//\s*@source:\s*(?P<path>\S+):(?P<ref>[^\s:]+)\s*$")
-_REF_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|\d+-\d+)$")
+_REF_RE = re.compile(r"^(?:[A-Za-z_]\w*|\d+|\d+-\d+)$", re.ASCII)
 _DEF_RE = re.compile(
     r"^\s*(?:(?:export|default|public|private|protected|static|async|abstract|final|pub)\s+)*"
     r"(?:function|def|class|fn|func|interface|struct|enum|trait|type)\s+(\w+)"
