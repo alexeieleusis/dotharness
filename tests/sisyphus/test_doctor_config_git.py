@@ -75,6 +75,7 @@ def _fake(returncode: int, stdout: str = "", stderr: str = ""):
     calls: list[list[str]] = []
 
     async def runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
+        await asyncio.sleep(0)
         calls.append(list(argv))
         return CommandResult(returncode, stdout, stderr)
 
@@ -194,6 +195,7 @@ async def test_c2_exactly_five_has_no_more(repo: Repo) -> None:
 
 async def test_c2_stderr_not_echoed(tmp_path: Path) -> None:
     async def runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
+        await asyncio.sleep(0)
         if "rev-parse" in argv:
             return CommandResult(0, "true\n")
         return CommandResult(128, "", "fatal: secret-stderr")
@@ -205,6 +207,7 @@ async def test_c2_stderr_not_echoed(tmp_path: Path) -> None:
 
 async def test_c2_stderr_not_echoed_on_dirty(tmp_path: Path) -> None:
     async def runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
+        await asyncio.sleep(0)
         if "rev-parse" in argv:
             return CommandResult(0, "true\n")
         return CommandResult(0, " M a.txt\n", "warning: secret-stderr")
@@ -219,6 +222,7 @@ async def test_c2_stderr_not_echoed_on_dirty(tmp_path: Path) -> None:
 )
 async def test_c2_status_timeout_and_missing_git(tmp_path: Path, code: int, detail: str) -> None:
     async def runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
+        await asyncio.sleep(0)
         if "rev-parse" in argv:
             return CommandResult(0, "true\n")
         return CommandResult(code)
@@ -294,6 +298,7 @@ async def test_c3_symbolic_ref_timeout_and_missing_git(tmp_path: Path) -> None:
     for code, detail in ((124, "git timed out after 10s"), (127, "git executable not found on PATH")):
 
         async def runner(argv: Sequence[str], cwd: Path | None, code: int = code) -> CommandResult:
+            await asyncio.sleep(0)
             if "rev-parse" in argv:
                 return CommandResult(0, "true\n")
             return CommandResult(code, "", "secret-stderr")
@@ -304,6 +309,7 @@ async def test_c3_symbolic_ref_timeout_and_missing_git(tmp_path: Path) -> None:
 
 async def test_c3_worktree_list_failure_has_fixed_detail(tmp_path: Path) -> None:
     async def runner(argv: Sequence[str], cwd: Path | None) -> CommandResult:
+        await asyncio.sleep(0)
         if "rev-parse" in argv:
             return CommandResult(0, "true\n")
         if "symbolic-ref" in argv:
