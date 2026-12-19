@@ -292,3 +292,11 @@ def test_out_of_order_sections_rejected():
 
     assert not result.ok
     assert result.reason == "sections are out of order"
+
+
+async def test_run_refine_agent_rejects_oversized_prompt_before_launch(monkeypatch):
+    launch = AsyncMock()
+    monkeypatch.setattr(rwi, "launch", launch)
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        await rwi.run_refine_agent("claude", "x" * (rwi.MAX_PROMPT_BYTES + 1), checkout_path=None)
+    launch.assert_not_called()

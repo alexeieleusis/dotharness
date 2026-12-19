@@ -45,6 +45,9 @@ OPEN_DECISIONS_TITLE = "Open decisions log"
 
 _SCRATCH_PREFIX = "refine-work-item-"
 
+# The prompt travels as one argv element (``prompt_via_file=False``); Linux caps a single argument at 128 KiB.
+MAX_PROMPT_BYTES = 100 * 1024
+
 
 class RefineAgentError(Exception):
     """The agent run failed (timeout, missing executable, non-zero exit, launch error). Carries no prompt or output."""
@@ -145,6 +148,11 @@ async def run_refine_agent(
 
     With a ``checkout_path`` the agent runs there with a read-only profile; without one it runs in a fresh empty
     scratch directory with no tools. The scratch directory is removed afterwards, also on failure."""
+    if len(prompt.encode()) > MAX_PROMPT_BYTES:
+        logger.warning("refine work item: prompt exceeds %d bytes, not run", MAX_PROMPT_BYTES)
+        raise RefineAgentError(  # noqa: TRY003
+            f"work item too large: the prompt exceeds {MAX_PROMPT_BYTES // 1024} KiB; shorten the item or its comments"
+        )
     scratch: Path | None = None
     try:
         if checkout_path is None:
