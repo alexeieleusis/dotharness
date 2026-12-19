@@ -77,8 +77,16 @@ the code. Make the block complete and easy to see. Do not shorten it.
 
 ## Source annotations
 
-Where it is easy, annotate a spec element with the code it comes from. Use a `// @source: <path>:<line>` comment. This is
-optional. Do it as best you can. Mark every spec element that does not come from the code with a
+Where it is easy, annotate a spec element with the code it comes from. Use a `// @source: <location>` comment. The
+location has one of these forms:
+
+- `// @source: <path>:<symbol>`, for example `// @source: src/billing/invoice.py:apply_discount`. Use the name of the
+  function, method or class that holds the code.
+- `// @source: <path>:<line>`, for example `// @source: src/billing/invoice.py:42`.
+- `// @source: <path>:<start>-<end>`, for example `// @source: src/billing/invoice.py:42-57`. The range points to
+  its first line, `<start>`.
+
+This is optional. Do it as best you can. Mark every spec element that does not come from the code with a
 `// NOT FROM CODE` comment. Examples of such elements are an invented environment action, a guessed bound and an added
 invariant.
 

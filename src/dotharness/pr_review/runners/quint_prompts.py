@@ -183,11 +183,13 @@ def _trim(text: str | None) -> str:
     return text if len(text) <= MAX_TRACE_CHARS else text[:MAX_TRACE_CHARS] + "\n[trace truncated]"
 
 
-def _describe_invariants(result: AnalysisResult) -> list[str]:
+def _describe_invariants(result: AnalysisResult, origins: Mapping[str, tuple[str, int]] | None = None) -> list[str]:
     lines = []
     for inv in result.invariants:
         if inv.violated:
-            lines.append(f"- {inv.name}: VIOLATED. Checker trace from this run:\n{_trim(inv.trace)}")
+            origin = (origins or {}).get(inv.name)
+            where = f" Validated origin (path, line): ({_one_line(origin[0])}, {origin[1]})." if origin else ""
+            lines.append(f"- {inv.name}: VIOLATED.{where} Checker trace from this run:\n{_trim(inv.trace)}")
         elif inv.error:
             lines.append(f"- {inv.name}: could not be checked")
         else:
@@ -226,8 +228,8 @@ def _describe_witnesses(result: AnalysisResult) -> list[str]:
     return lines or ["- (none checked)"]
 
 
-def _describe_result(result: AnalysisResult) -> list[str]:
-    out = ["Invariants (checked by random simulation):", *_describe_invariants(result)]
+def _describe_result(result: AnalysisResult, origins: Mapping[str, tuple[str, int]] | None = None) -> list[str]:
+    out = ["Invariants (checked by random simulation):", *_describe_invariants(result, origins)]
     out += ["", f"Model class: {result.model_class}", *_describe_model_class(result)]
     out += ["", "Witnesses (is the scenario reachable?):", *_describe_witnesses(result)]
     verify = result.verify or "not run"
@@ -243,11 +245,13 @@ def describe_analysis(
     result: AnalysisResult,
     model: Path,
     labels: Mapping[Path, str] | None = None,
+    origins: Mapping[str, tuple[str, int]] | None = None,
 ) -> str:
     """The analysis section of the report prompt. Traces appear only for violations found in this pass (D-4).
 
     With more than one analysed module (R-3.9) each gets its own block, named by ``labels`` (spec path -> source file
-    path, or the integration label) so no temporary path reaches the report.
+    path, or the integration label) so no temporary path reaches the report. ``origins`` maps a violated invariant
+    name to its validated ``(path, line)``; it is shown next to that violation and nowhere else.
     """
     out = ["## Analysis result", "", "Modelled files:"]
     out += [f"- {_one_line(f.path)}: {_one_line(f.behaviour)}" for f in files] or ["- (none)"]
@@ -258,12 +262,12 @@ def describe_analysis(
             name = (labels or {}).get(record.spec, "module")
             kind = "Integration model" if record.integration else "Module"
             out += ["", f"### {kind}: {name}", ""]
-            out += _describe_result(record.result)
+            out += _describe_result(record.result, origins)
             if record.limit:
                 out.append("The initial state stayed invalid after one repair: a limit of the model.")
     else:
         out.append("")
-        out += _describe_result(result)
+        out += _describe_result(result, origins)
     if result.timed_out:
         out.append("The analysis reached its time limit. The results above are partial. Say so in the comment.")
     out += ["", f"The model file (read-only, for your reference): {model}", ""]

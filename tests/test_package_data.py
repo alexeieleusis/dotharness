@@ -130,3 +130,48 @@ async def test_reference_host_provides_the_comments_script():
     assert await host.discussion.comments_script() == PR_COMMENTS_SCRIPT
     assert PR_COMMENTS_SCRIPT.parent == PACKAGE_DIR / "code_host" / "scripts"
     assert PR_COMMENTS_SCRIPT.is_file()
+
+
+def _knowledge_text(rel: str) -> str:
+    return (resources.files("dotharness") / "knowledge" / "pr-review" / rel).read_text(encoding="utf-8")
+
+
+def test_quint_report_template_is_packaged_and_declares_both_post_variables() -> None:
+    text = _knowledge_text("review-quint-report.md")
+    assert text.startswith("<!-- host-variables: host-post-inline-comment-cmd, host-post-comment-cmd -->\n\n")
+
+
+def test_quint_report_preamble_matches_the_body_variables() -> None:
+    import re
+
+    from dotharness.code_host.prompts import render_prompt
+    from dotharness.code_host.reference import PROMPT_VARIABLES
+
+    text = _knowledge_text("review-quint-report.md")
+    body = text.split("\n\n", 1)[1]
+    assert set(re.findall(r"<(host-[a-z-]+)>", body)) == {"host-post-inline-comment-cmd", "host-post-comment-cmd"}
+    rendered = render_prompt(text, PROMPT_VARIABLES)  # raises PromptVariableError on a mismatch
+    assert "<host-" not in rendered
+    assert "<!-- host-variables" not in rendered
+
+
+def test_quint_report_template_instructs_inline_comments_with_the_marker() -> None:
+    text = _knowledge_text("review-quint-report.md")
+    assert "Validated origin (path, line)" in text
+    assert "<PATH>" in text
+    assert "<N>" in text
+    assert "QUINT_INLINE_EOF" in text
+    assert "QUINT_REPORT_EOF" in text
+    assert text.count("<!-- dotharness-review-quint -->") >= 3
+
+
+def test_quint_spec_template_documents_source_forms_and_keeps_them_optional() -> None:
+    text = _knowledge_text("review-quint-spec.md")
+    section = text.split("## Source annotations", 1)[1].split("\n## ", 1)[0]
+    assert "<path>:<symbol>" in section
+    assert "<path>:<line>" in section
+    assert "<path>:<start>-<end>" in section
+    assert "This is optional. Do it as best you can." in section
+    assert "NOT FROM CODE" in section
+    assert "mandatory" not in section.lower()
+    assert "required" not in section.lower()

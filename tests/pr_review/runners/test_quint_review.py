@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import pytest
 
+from dotharness.code_host.errors import CodeHostError
 from dotharness.code_host.prompts import render_prompt
 from dotharness.pr_review.config import QuintConfig
 from dotharness.pr_review.runners import quint_analysis as qa
@@ -771,7 +772,7 @@ class PassEnv:
             "path_exists": self.exists,
             "post_comment": self.post,
             "has_comment": self.has_comment,
-            "host_variables": {"host-post-comment-cmd": "post-it"},
+            "host_variables": {"host-post-comment-cmd": "post-it", "host-post-inline-comment-cmd": "post-inline"},
         }
         hooks: dict[str, Any] = {
             "typecheck_fn": self.tc,
@@ -812,7 +813,10 @@ def pilot_lines(caplog):
 
 
 def test_report_template_requirements():
-    text = render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+    text = render_prompt(
+        (KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(),
+        {"host-post-comment-cmd": "post-it", "host-post-inline-comment-cmd": "post-inline"},
+    )
     assert QUINT_REVIEW_MARKER in text and DISCLOSURE in text and "post-it" in text
     assert 'Never write "proved"' in text
     for needle in ("assumptions", "Does not cover", "No Quint source", "checker trace"):
@@ -820,7 +824,10 @@ def test_report_template_requirements():
 
 
 def _rendered_report_template() -> str:
-    return render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+    return render_prompt(
+        (KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(),
+        {"host-post-comment-cmd": "post-it", "host-post-inline-comment-cmd": "post-inline"},
+    )
 
 
 def _example_body_lines() -> list[str]:
@@ -911,11 +918,15 @@ def test_pr_section_is_optional_and_capped(tmp_path):
     many = [f"f{i}" for i in range(qr.MAX_LISTED_FILES + 3)]
     assert qr.describe_pr(3, "t", "main", many).count("\n- f") == qr.MAX_LISTED_FILES
     assert "... and 3 more" in qr.describe_pr(3, "t", "main", many)
-    assert "## Pull request" not in qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "x"}, "ANALYSIS")
+    assert "## Pull request" not in qr.render_report_prompt(
+        KNOWLEDGE, {"host-post-comment-cmd": "x", "host-post-inline-comment-cmd": "y"}, "ANALYSIS"
+    )
 
 
 def test_report_example_heading_is_not_framed_in_terms_of_quint():
-    prompt = qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "post"}, "ANALYSIS")
+    prompt = qr.render_report_prompt(
+        KNOWLEDGE, {"host-post-comment-cmd": "post", "host-post-inline-comment-cmd": "inline"}, "ANALYSIS"
+    )
     lines = prompt.splitlines()
     start = next(i for i, line in enumerate(lines) if "<<'QUINT_REPORT_EOF'" in line)
     assert "quint" not in lines[start + 1].lower()
@@ -1816,3 +1827,271 @@ async def test_mutation_budget_exhausted_skips_the_check(tmp_path):
     out = await qr._mutation_check(cast(Any, p), modules, integration, analysis)
     assert out is not None and [(e.invariant, e.status) for e in out.entries] == [("inv1", "not checked")]
     assert env.calls == []
+
+
+# --- @source anchoring (read, resolve, validate) ---
+
+from dotharness.pr_review.runners.common.git_diff import commentable_lines  # noqa: E402
+
+_DIFF = """diff --git a/src/a.py b/src/a.py
+index 111..222 100644
+--- a/src/a.py
++++ b/src/a.py
+@@ -1,3 +1,4 @@
+ ctx
+-old
++new
++added
+ tail
+\\ No newline at end of file
+@@ -20,2 +21,2 @@
+ c2
++n2
+"""
+
+
+def test_commentable_lines_hunks_added_and_context():
+    assert commentable_lines(_DIFF) == {1, 2, 3, 4, 21, 22}
+
+
+def test_commentable_lines_ignores_non_newline_separators():
+    diff = "@@ -1,1 +1,4 @@\n+a\x0c\n+x = 1\x0c# sec\n+b\u2028 c\n+d\n"
+    assert commentable_lines(diff) == {1, 2, 3, 4}
+
+
+def test_commentable_lines_no_diff():
+    assert commentable_lines("") == set()
+
+
+def _model(tmp_path: Path, body: str) -> tuple[Path, tuple[list[str], list[str]]]:
+    model = tmp_path / "m.qnt"
+    model.write_text(body)
+    return model, qr.discover_names(model)
+
+
+def test_read_source_map_forms_and_blocks(tmp_path):
+    model, names = _model(
+        tmp_path,
+        "// @source: src/a.py:run\nval inv_one = true\n"
+        "// @source: src/a.py:10-20\n// NOT FROM CODE: x\nval inv_two = true\n"
+        "// NOT FROM CODE: y\n// @source: src/b.py:7\nobservation obs = 1\n"
+        "// @source: src/a.py:bad ref!\nval inv_bad = true\n"
+        "// @source: src/a.py:run\naction step = true\n"
+        "val inv_none = true\n"
+        "// @source: src/a.py:run\n\nval inv_gap = true\n",
+    )
+    assert qr.read_source_map(model, names) == {
+        "inv_one": "src/a.py:run",
+        "inv_two": "src/a.py:10-20",
+        "obs": "src/b.py:7",
+    }
+
+
+_PY = "import x\n\n\ndef f():\n    a = 1\n    return a\n\n\nclass C:\n    def g(self):\n        return 1\n\n\ndef dup():\n    pass\n\n\ndef dup():\n    pass\n"
+
+
+def test_resolve_symbol_commentable_and_outside_hunks():
+    assert qr.resolve_ref_line("a.py", "f", _PY, {4, 5}) == 4
+    # definition outside the hunks, body inside
+    assert qr.resolve_ref_line("a.py", "f", _PY, {6}) == 6
+    assert qr.resolve_ref_line("a.py", "g", _PY, {11}) == 11
+    assert qr.resolve_ref_line("a.py", "f", _PY, {1}) is None
+
+
+def test_resolve_missing_or_ambiguous_symbol():
+    assert qr.resolve_ref_line("a.py", "nope", _PY, {4, 5, 6}) is None
+    assert qr.resolve_ref_line("a.py", "dup", _PY, set(range(1, 30))) is None
+    assert qr.resolve_ref_line("a.py", "f", "def (:", {1}) is None
+
+
+def test_resolve_regex_language():
+    js = "function a() {\n  1\n}\nfunction b() {\n  2\n}\n"
+    assert qr.resolve_ref_line("x.js", "a", js, {2, 5}) == 2
+    assert qr.resolve_ref_line("x.js", "b", js, {2}) is None
+
+
+def test_resolve_regex_ignores_form_feed_and_unicode_separators():
+    go = "package x\n\x0c\nfunc Foo() {\n  1\n}\n\u2028\nfunc Bar() {\n  2\n}\n"
+    assert qr.resolve_ref_line("x.go", "Foo", go, {4}) == 4
+    assert qr.resolve_ref_line("x.go", "Foo", go, {8}) is None
+    assert qr.resolve_ref_line("x.go", "Bar", go, {8}) == 8
+
+
+def test_resolve_line_and_range():
+    assert qr.resolve_ref_line("a.py", "5", _PY, {5}) == 5
+    assert qr.resolve_ref_line("a.py", "6", _PY, {5}) is None
+    assert qr.resolve_ref_line("a.py", "5-9", _PY, {5, 7}) == 5
+    assert qr.resolve_ref_line("a.py", "6-9", _PY, {5, 7}) is None
+
+
+def test_validate_origin():
+    def exists(p):
+        return asyncio.sleep(0, p == "src/a.py")
+
+    def boom(p):
+        raise RuntimeError("git")
+
+    def run(path, line, pe=exists):
+        return asyncio.run(qr.validate_origin(path, line, path_exists=pe, changed_files=["src/a.py"], commentable={3}))
+
+    assert run("src/a.py", 3) == ("src/a.py", 3)
+    assert run("src/a.py", 4) is None
+    assert run("src/b.py", 3) is None
+    assert run("src/a.py", 3, boom) is None
+
+
+def test_resolve_origins_end_to_end(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)  # noqa: S607
+
+    git("init", "-b", "main")
+    git("config", "user.email", "a@b.c")
+    git("config", "user.name", "t")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("def f():\n    a = 1\n    b = 2\n    return a + b\n\n\ndef g():\n    return 1\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "src" / "a.py").write_text("def f():\n    a = 1\n    b = 3\n    return a + b\n\n\ndef g():\n    return 1\n")
+    git("commit", "-am", "change")
+
+    def exists(p):
+        return asyncio.sleep(0, p == "src/a.py")
+
+    a = SimpleNamespace(changed_files=["src/a.py"], path_exists=exists, clone_dir=str(repo), base_branch="main")
+    got = asyncio.run(
+        qr.resolve_origins(
+            {"i1": "src/a.py:f", "i2": "src/a.py:g", "i3": "src/a.py:3", "i4": "src/z.py:1", "i5": "src/a.py:8"},
+            cast(Any, a),
+            env,
+        )
+    )
+    assert got["i1"] == ("src/a.py", 1)
+    assert got["i3"] == ("src/a.py", 3)
+    assert set(got) == {"i1", "i3"}
+
+
+# --- inline anchoring wiring (#382 A.2) ---
+
+
+def _inline_pass(tmp_path, *, variables=None, flagged=None, env=None):
+    """A stand-in for ``_QuintPass`` with just what ``_inline_origins`` reads."""
+    model = tmp_path / "m.qnt"
+    model.write_text("// @source: src/a.py:3\nval inv1 = true\n// @source: src/b.py:4\nval inv2 = true\n")
+    args = SimpleNamespace(
+        host_variables={"host-post-inline-comment-cmd": "post-inline"} if variables is None else variables,
+        env=env or {},
+        clone_dir=str(tmp_path),
+        pr_number=7,
+        flagged_locations=flagged,
+    )
+    return SimpleNamespace(args=args, discover=qr.discover_names), model
+
+
+def _violations(*names):
+    return good_analysis(invariants=[InvariantOutcome(n, True, "trace") for n in names])
+
+
+@pytest.fixture
+def anchored(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(qr, "get_head_sha", AsyncMock(return_value="abc123"))
+    monkeypatch.setattr(
+        qr, "resolve_origins", AsyncMock(return_value={"inv1": ("src/a.py", 3), "inv2": ("src/b.py", 4)})
+    )
+
+
+async def test_inline_origins_empty_sha_means_everything_in_the_general_comment(tmp_path, monkeypatch, anchored):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(qr, "get_head_sha", AsyncMock(return_value=""))
+    p, model = _inline_pass(tmp_path)
+    assert await qr._inline_origins(p, [model], _violations("inv1")) == ({}, "")
+
+
+async def test_inline_origins_pass_validated_violations_with_the_sha(tmp_path, anchored):
+    p, model = _inline_pass(tmp_path)
+    origins, commit = await qr._inline_origins(p, [model], _violations("inv1"))
+    assert commit == "abc123" and origins == {"inv1": ("src/a.py", 3), "inv2": ("src/b.py", 4)}
+
+
+async def test_inline_origins_exclude_already_commented_locations(tmp_path, anchored):
+    from unittest.mock import AsyncMock
+
+    flagged = AsyncMock(return_value=[("src/a.py", 3)])
+    p, model = _inline_pass(tmp_path, flagged=flagged)
+    origins, _ = await qr._inline_origins(p, [model], _violations("inv1", "inv2"))
+    assert origins == {"inv2": ("src/b.py", 4)}
+
+
+async def test_inline_origins_unreadable_flagged_locations_do_not_block(tmp_path, anchored):
+    async def boom():
+        raise RuntimeError
+
+    p, model = _inline_pass(tmp_path, flagged=boom)
+    origins, _ = await qr._inline_origins(p, [model], _violations("inv1"))
+    assert "inv1" in origins
+
+
+async def test_get_pr_level_flagged_locations_failure_is_an_empty_list():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from dotharness.pr_review.runners.common import get_pr_level_flagged_locations
+
+    host = MagicMock()
+    host.discussion.review_threads = AsyncMock(side_effect=CodeHostError("rate limit"))
+    assert await get_pr_level_flagged_locations(host, MagicMock(), QUINT_REVIEW_MARKER, 7, "me") == []
+
+
+async def test_inline_origins_host_without_inline_variable(tmp_path, anchored):
+    p, model = _inline_pass(tmp_path, variables={"host-post-comment-cmd": "post-it"})
+    assert await qr._inline_origins(p, [model], _violations("inv1")) == ({}, "")
+
+
+async def test_inline_origins_only_for_violations(tmp_path, anchored):
+    p, model = _inline_pass(tmp_path)
+    assert await qr._inline_origins(p, [model], good_analysis()) == ({}, "")
+
+
+def test_fill_post_placeholders_fills_commit():
+    cmd = {
+        "host-post-inline-comment-cmd": 'gh api repos/{REPO}/pulls/{PR_NUMBER}/comments -f commit_id="{COMMIT}" -f path="<PATH>" -F line=<N>'
+    }
+    filled = qr._fill_post_placeholders(cmd, 7, "o/r", "abc123")["host-post-inline-comment-cmd"]
+    assert 'commit_id="abc123"' in filled and "repos/o/r/pulls/7" in filled
+    assert "<PATH>" in filled and "<N>" in filled
+    assert "{COMMIT}" in qr._fill_post_placeholders(cmd, 7, "o/r")["host-post-inline-comment-cmd"]
+
+
+async def test_inline_comment_does_not_close_the_pass():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from dotharness.pr_review.runners.common import check_pr_level_pass_comment_status
+
+    host = MagicMock()
+    host.discussion.comments = AsyncMock(return_value=[])
+    host.discussion.review_threads = AsyncMock(side_effect=AssertionError("inline threads must not be read"))
+    assert await check_pr_level_pass_comment_status(host, MagicMock(), QUINT_REVIEW_MARKER, 7, "me") is False
+
+
+def test_describe_analysis_shows_only_validated_origins_of_violations(tmp_path):
+    model = tmp_path / "m.qnt"
+    analysis = good_analysis(
+        invariants=[
+            InvariantOutcome("inv1", True, "t1"),
+            InvariantOutcome("inv2", True, "t2"),
+            InvariantOutcome("ok", False),
+        ]
+    )
+    text = qr.describe_analysis(
+        [sel("src/a.py")], [], analysis, model, None, {"inv1": ("src/a.py", 3), "ok": ("x.py", 9)}
+    )
+    assert "- inv1: VIOLATED. Validated origin (path, line): (src/a.py, 3)." in text
+    assert "- inv2: VIOLATED. Checker trace" in text
+    assert "x.py" not in text and "9)" not in text
+    assert "Validated origin" not in qr.describe_analysis([sel("src/a.py")], [], analysis, model)

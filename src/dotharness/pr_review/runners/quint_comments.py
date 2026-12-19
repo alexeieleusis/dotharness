@@ -32,10 +32,17 @@ _INVARIANT_RE = re.compile(r"^\s*(?:pure\s+)?val\s+(inv\w*)", re.IGNORECASE | re
 _OBSERVATION_RE = re.compile(r"^\s*(?:pure\s+)?observation\s+(\w+)", re.MULTILINE)
 
 
-def _fill_post_placeholders(variables: Mapping[str, str], pr_number: int, repo_name: str) -> dict[str, str]:
-    """Host command values with ``{PR_NUMBER}`` and ``{REPO}`` filled in. The report agent runs in a temp dir that
-    is not a clone, so it cannot find the repository by itself and would post nowhere."""
-    fill = {"{PR_NUMBER}": str(pr_number), "{REPO}": repo_name} if repo_name else {"{PR_NUMBER}": str(pr_number)}
+def _fill_post_placeholders(
+    variables: Mapping[str, str], pr_number: int, repo_name: str, commit: str = ""
+) -> dict[str, str]:
+    """Host command values with ``{PR_NUMBER}``, ``{REPO}`` and ``{COMMIT}`` filled in (each only when known). The
+    report agent runs in a temp dir that is not a clone, so it cannot find the repository by itself and would post
+    nowhere."""
+    fill = {"{PR_NUMBER}": str(pr_number)}
+    if repo_name:
+        fill["{REPO}"] = repo_name
+    if commit:
+        fill["{COMMIT}"] = commit
     out = dict(variables)
     for name, value in out.items():
         for placeholder, text in fill.items():
