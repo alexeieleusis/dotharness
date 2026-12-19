@@ -251,7 +251,8 @@ def validate_refined_output(output: str, *, language: str = DEFAULT_LANGUAGE) ->
 
     Each section is located by its title (English, the ``language`` translation, or ``Translation - English``), not by
     its number, so a shifted number is accepted. For a language without a full translation table the sections are
-    located by number 1..12 instead. Headings after section 12 are not checked."""
+    located by number 1..12 instead. Extra sections after section 12 (for example a ``## 13.`` self-check) are tolerated
+    and do not cause a failure; the written-back body keeps them."""
     if not output.strip():
         return ValidationResult(False, ("document",), "output is empty")
     headings = parse_numbered_headings(output)

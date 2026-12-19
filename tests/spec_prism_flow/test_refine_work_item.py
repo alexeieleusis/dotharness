@@ -270,6 +270,29 @@ def test_trailing_extra_section_is_allowed():
     assert rwi.validate_refined_output(_doc() + "\n## 13. Self-check\n\nok\n").ok
 
 
+def test_several_trailing_extra_sections_are_allowed():
+    text = _doc() + "\n## 13. Self-check\n\nok\n\n## 14. Notes\n\nmore\n"
+
+    assert rwi.validate_refined_output(text) == rwi.ValidationResult(True)
+    assert rwi.validate_refined_output(_doc(language="es") + "\n## 13. Extra\n", language="es").ok
+
+
+def test_missing_sections_still_fail_when_extras_present():
+    text = _doc(skip=(5,)) + "\n## 13. Self-check\n\nok\n\n## 14. Notes\n"
+    result = rwi.validate_refined_output(text)
+
+    assert not result.ok
+    assert result.missing == ("section 5",)
+    assert "SECRET-DOC-TEXT" not in result.reason
+
+
+def test_extras_still_fail_fence_and_preamble_rules():
+    extra = "\n## 13. Self-check\n"
+
+    assert rwi.validate_refined_output("intro\n\n" + _doc() + extra).reason == "text before section 1"
+    assert rwi.validate_refined_output("```\n" + _doc() + extra + "```").reason == "document is wrapped in a code fence"
+
+
 def test_translated_title_missing_is_reported_by_title():
     result = rwi.validate_refined_output(_doc(title11="Something else", language="es"), language="es")
 

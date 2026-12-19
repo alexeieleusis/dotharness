@@ -108,6 +108,17 @@ def test_named_item_backup_then_update_then_label(runner, env, host, agent):
     assert "ORIGINAL BODY" in backup
 
 
+def test_extra_sections_after_section_12_are_kept_in_written_body(runner, env, host, agent):
+    _item(host, 1, body="ORIGINAL BODY")
+    agent.output = _doc() + "\n## 13. Self-check\n\nextra text\n\n## 14. Notes\n\nmore\n"
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 0, result.output
+    assert _current(host, 1).body == rwi.refined_body(agent.output)
+    assert "## 13. Self-check" in _current(host, 1).body
+
+
 def test_empty_body_backup_says_so(runner, env, host, agent):
     _item(host, 1, body="")
     assert _run(runner, "1").exit_code == 0
