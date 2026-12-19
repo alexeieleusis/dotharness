@@ -1986,14 +1986,12 @@ def _violations(*names):
 
 @pytest.fixture
 def anchored(monkeypatch):
-    async def head_sha(wdir, env):
-        return "abc123"
+    from unittest.mock import AsyncMock
 
-    async def origins(source_map, a, env):
-        return {"inv1": ("src/a.py", 3), "inv2": ("src/b.py", 4)}
-
-    monkeypatch.setattr(qr, "get_head_sha", head_sha)
-    monkeypatch.setattr(qr, "resolve_origins", origins)
+    monkeypatch.setattr(qr, "get_head_sha", AsyncMock(return_value="abc123"))
+    monkeypatch.setattr(
+        qr, "resolve_origins", AsyncMock(return_value={"inv1": ("src/a.py", 3), "inv2": ("src/b.py", 4)})
+    )
 
 
 async def test_inline_origins_empty_sha_means_everything_in_the_general_comment(tmp_path, monkeypatch, anchored):
