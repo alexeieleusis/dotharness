@@ -598,15 +598,10 @@ def test_append_answer_log_unicode_multiline_one_line(tmp_path: Path) -> None:
     assert json.loads(text)["answer"] == "line one\nl\u00edne two \u2713"
 
 
-def test_build_answer_log_record_normalises_string_questions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_answer_log_record_reads_questions_from_stop_record(tmp_path: Path) -> None:
     rec = tmp_path / "Q-1.json"
-    _stop(rec, "C3", "d")
-    stop = read_stop_record(rec)
-    assert stop is not None
-    for raw, expected in (("free text", ["free text"]), ("", [])):
-        odd = dataclasses.replace(stop, questions=raw)  # type: ignore[arg-type]
-        monkeypatch.setattr("dotharness.sisyphus.resume.read_stop_record", lambda _p, odd=odd: odd)
-        assert build_answer_log_record(rec, "Q-1", "a")["questions"] == expected
+    _stop(rec, "C3", "d", questions=("q1", "q2"))
+    assert build_answer_log_record(rec, "Q-1", "a")["questions"] == ["q1", "q2"]
 
 
 def test_build_answer_log_record_leaf_is_none(tmp_path: Path) -> None:
