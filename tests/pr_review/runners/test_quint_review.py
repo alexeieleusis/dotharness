@@ -1995,10 +1995,9 @@ def anchored(monkeypatch):
 
 
 async def test_inline_origins_empty_sha_means_everything_in_the_general_comment(tmp_path, monkeypatch, anchored):
-    async def no_sha(wdir, env):
-        return ""
+    from unittest.mock import AsyncMock
 
-    monkeypatch.setattr(qr, "get_head_sha", no_sha)
+    monkeypatch.setattr(qr, "get_head_sha", AsyncMock(return_value=""))
     p, model = _inline_pass(tmp_path)
     assert await qr._inline_origins(p, [model], _violations("inv1")) == ({}, "")
 
