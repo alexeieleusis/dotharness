@@ -10,11 +10,14 @@ from typer.testing import CliRunner
 from dotharness.code_host import CodeHostError, UnsupportedCapabilityError
 from dotharness.code_host.declarations import REMOVE_LABEL, UPDATE_BODY
 from dotharness.code_host.testing import InMemoryCodeHost
+from dotharness.language import TEMPLATE_SECTION_TITLES
 from dotharness.lock import keyed_lock
 from dotharness.spec_prism_flow import cli as cli_module
+from dotharness.spec_prism_flow import refine_agent as refine_agent_module
 from dotharness.spec_prism_flow import refine_work_item as rwi
 from dotharness.spec_prism_flow.cli import cli
 from dotharness.spec_prism_flow.requirements_stage import TEMPLATE_FILENAME
+from dotharness.subprocess_runner import RunResult
 
 LABEL = "refine"
 REPO = "owner/repo"
@@ -22,7 +25,7 @@ WRITE_OPS = ("WorkItems.post_comment", "WorkItems.update_body", "WorkItems.remov
 
 
 def _doc() -> str:
-    return "\n".join(f"## {n}. {'Open decisions log' if n == 11 else f'Section {n}'}\n\ntext\n" for n in range(1, 13))
+    return "\n".join(f"## {n}. {title}\n\ntext\n" for n, title in enumerate(TEMPLATE_SECTION_TITLES, start=1))
 
 
 @pytest.fixture
@@ -105,6 +108,17 @@ def test_named_item_backup_then_update_then_label(runner, env, host, agent):
     backup = _comments(host, 1)[0].body
     assert rwi.BACKUP_MARKER in backup
     assert "ORIGINAL BODY" in backup
+
+
+def test_extra_sections_after_section_12_are_kept_in_written_body(runner, env, host, agent):
+    _item(host, 1, body="ORIGINAL BODY")
+    agent.output = _doc() + "\n## 13. Self-check\n\nextra text\n\n## 14. Notes\n\nmore\n"
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 0, result.output
+    assert _current(host, 1).body == rwi.refined_body(agent.output)
+    assert "## 13. Self-check" in _current(host, 1).body
 
 
 def test_empty_body_backup_says_so(runner, env, host, agent):
@@ -297,7 +311,7 @@ def test_label_removal_failure_does_not_fail_item(runner, env, host, agent):
 
 
 def test_one_failure_does_not_stop_others(runner, env, host, agent, monkeypatch):
-    outputs = iter(["bad", _doc()])
+    outputs = iter(["bad", "bad", _doc()])  # item 1 fails both attempts (one retry), item 2 succeeds
 
     async def fake(*_a, **_k):
         return next(outputs)
@@ -402,3 +416,145 @@ def test_log_lines_have_no_prompt_text(runner, env, host, agent, caplog):
         _run(runner, "1")
     assert "refine work item #1: refined" in caplog.text
     assert "SECRET-BODY-TEXT" not in caplog.text
+
+
+# --- retry once on validation failure (#383, area D) ---
+
+
+def _sequence(monkeypatch, outputs):
+    """Replace the agent step with one that returns the given outputs in turn; returns the received prompts."""
+    prompts = []
+    queue = iter(outputs)
+
+    async def fake(backend, prompt, *, checkout_path, target_language="en", model=None, timeout=0):
+        prompts.append(prompt)
+        item = next(queue)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(rwi, "run_refine_agent", fake)
+    return prompts
+
+
+def test_invalid_then_valid_retries_with_same_prompt_and_writes_second_output(runner, env, host, agent, monkeypatch):
+    prompts = _sequence(monkeypatch, ["bad", _doc()])
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 0, result.output
+    assert len(prompts) == 2
+    assert prompts[0] == prompts[1]
+    assert all(rwi.FAILURE_MARKER not in c.body for c in _comments(host, 1))
+    assert _current(host, 1).body.startswith("## 1.")
+    assert rwi.PROCESSED_MARKER in _current(host, 1).body
+
+
+def test_invalid_then_invalid_posts_exactly_one_failure_comment(runner, env, host, agent, monkeypatch):
+    prompts = _sequence(monkeypatch, ["bad", "bad", "never used"])
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == cli_module.REFINE_EXIT_FAILED
+    assert len(prompts) == 2
+    comments = _comments(host, 1)
+    assert len(comments) == 1
+    assert rwi.FAILURE_MARKER in comments[0].body
+    assert _current(host, 1).body == "orig"
+
+
+def test_agent_error_is_not_retried(runner, env, host, agent, monkeypatch):
+    prompts = _sequence(monkeypatch, [rwi.RefineAgentError("timed out"), _doc()])
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == cli_module.REFINE_EXIT_FAILED
+    assert len(prompts) == 1
+    assert len(_comments(host, 1)) == 1
+    assert "agent failed: timed out" in _comments(host, 1)[0].body
+
+
+def test_over_limit_output_is_not_retried(runner, env, host, agent, monkeypatch):
+    limit = host.declaration.limits.max_work_item_body_chars
+    prompts = _sequence(monkeypatch, [_doc() + "x" * limit, _doc()])
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == cli_module.REFINE_EXIT_FAILED
+    assert len(prompts) == 1
+    assert "over the host limit" in result.output
+
+
+def test_generic_agent_exception_is_not_retried(runner, env, host, agent, monkeypatch):
+    prompts = _sequence(monkeypatch, [RuntimeError("boom"), _doc()])
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == cli_module.REFINE_EXIT_FAILED
+    assert len(prompts) == 1
+    assert "agent step failed: RuntimeError" in result.output
+
+
+def test_retry_log_has_counts_only(runner, env, host, agent, monkeypatch, caplog):
+    _sequence(monkeypatch, ["bad PROMPT-LEAK-OUTPUT", _doc()])
+    _item(host, 1, body="SECRET-BODY-TEXT")
+    _seed_comment(host, 1, "SECRET-COMMENT-TEXT")
+
+    with caplog.at_level(logging.INFO):
+        _run(runner, "1")
+
+    assert "refine work item #1: validation failed, retrying (attempt 2 of 2)" in caplog.text
+    for secret in ("SECRET-BODY-TEXT", "SECRET-COMMENT-TEXT", "PROMPT-LEAK-OUTPUT", "TEMPLATE"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("outputs", [["bad", _doc()], ["bad", "bad"]])
+def test_dry_run_retries_and_posts_nothing(runner, env, host, agent, monkeypatch, outputs):
+    prompts = _sequence(monkeypatch, outputs)
+    _item(host, 1, body="orig")
+
+    _run(runner, "1", "--dry-run")
+
+    assert len(prompts) == 2
+    assert host.writes == []
+    assert not any(c.operation in WRITE_OPS for c in host.calls)
+
+
+def test_failure_marker_reason_is_from_the_second_attempt(runner, env, host, agent, monkeypatch):
+    first, second = "FIRST-ATTEMPT-OUTPUT", _doc().split("## 2.")[0]  # second is missing sections 2..12
+    from dotharness.spec_prism_flow.refine_agent import validate_refined_output
+
+    reason_first = validate_refined_output(first).reason
+    reason_second = validate_refined_output(second).reason
+    assert reason_first != reason_second
+    _sequence(monkeypatch, [first, second])
+    _item(host, 1, body="orig")
+
+    _run(runner, "1")
+
+    body = _comments(host, 1)[0].body
+    assert reason_second in body
+    assert reason_first not in body
+
+
+def test_each_attempt_gets_the_full_timeout(runner, env, host, agent, monkeypatch):
+    timeouts = []
+    outputs = iter(["bad", _doc()])
+
+    async def fake_launch(backend, prompt, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        return RunResult(returncode=0, stdout=next(outputs), stderr="")
+
+    monkeypatch.setattr(rwi, "run_refine_agent", refine_agent_module.run_refine_agent)
+    monkeypatch.setattr(refine_agent_module, "launch", fake_launch)
+    _item(host, 1, body="orig")
+
+    result = _run(runner, "1")
+
+    assert result.exit_code == 0, result.output
+    assert timeouts == [refine_agent_module.REFINE_TIMEOUT_SECONDS] * 2

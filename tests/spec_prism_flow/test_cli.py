@@ -86,7 +86,7 @@ def test_plan_commands_fail_cleanly_without_plan_section(tmp_path, monkeypatch, 
     result = runner.invoke(cli, args)
 
     assert result.exit_code == 1
-    assert "plan.workspace_dir is required" in result.output
+    assert "[plan] section is required" in result.output
     assert not isinstance(result.exception, Exception) or isinstance(result.exception, SystemExit)
 
 
@@ -638,7 +638,7 @@ def test_refine_label_removal_outcomes(runner: CliRunner, env, host, agent, erro
 
 
 def test_refine_one_item_failure_does_not_stop_others(runner: CliRunner, env, host, agent, monkeypatch) -> None:  # noqa: F811
-    outputs = iter(["bad", _doc()])
+    outputs = iter(["bad", "bad", _doc()])  # item 1 fails both attempts (one retry), item 2 succeeds
 
     async def fake(*_a, **_k):
         return next(outputs)

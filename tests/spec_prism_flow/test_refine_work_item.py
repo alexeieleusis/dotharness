@@ -1,4 +1,5 @@
 import logging
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -7,6 +8,7 @@ import pytest
 from dotharness.backends.claude import ClaudeOptions
 from dotharness.backends.opencode import OpencodeOptions
 from dotharness.backends.pi import PiOptions
+from dotharness.language import LOCALIZED_HEADINGS, TEMPLATE_SECTION_TITLES
 from dotharness.spec_prism_flow import refine_agent as rwi
 from dotharness.subprocess_runner import RunResult
 
@@ -14,12 +16,17 @@ TEMPLATE = "TEMPLATE TEXT\n\n## Required structure\n"
 TITLES = {"11": "Open decisions log"}
 
 
-def _doc(skip=(), title11="Open decisions log"):
+def _doc(skip=(), title11="Open decisions log", *, language="en", numbers=None):
     lines = []
     for n in range(1, 13):
         if n in skip:
             continue
-        lines.append(f"## {n}. {title11 if n == 11 else f'Section {n}'}\n\ntext SECRET-DOC-TEXT\n")
+        english = TEMPLATE_SECTION_TITLES[n - 1]
+        title = english if language == "en" else LOCALIZED_HEADINGS[english][language]
+        if n == 11 and title11 != "Open decisions log":
+            title = title11
+        number = numbers[n - 1] if numbers else n
+        lines.append(f"## {number}. {title}\n\ntext SECRET-DOC-TEXT\n")
     return "\n".join(lines)
 
 
@@ -221,10 +228,103 @@ def test_title_match_is_case_insensitive_whole_title():
     assert rwi.validate_refined_output(_doc(title11="**Open decisions log**")).ok
 
 
-def test_translated_log_title_is_accepted_when_the_title_check_is_off():
+def test_translated_log_title_is_rejected_for_english_and_accepted_for_es():
     text = _doc(title11="Registro de decisiones abiertas")
     assert not rwi.validate_refined_output(text).ok
-    assert rwi.validate_refined_output(text, check_log_title=False).ok
+    assert rwi.validate_refined_output(text, language="es").ok
+
+
+def test_spanish_document_passes():
+    assert rwi.validate_refined_output(_doc(language="es"), language="es") == rwi.ValidationResult(True)
+
+
+def test_spanish_accepts_english_titles_and_combined_form():
+    text = _doc(language="es")
+    combined = text.replace(
+        "## 11. Registro de decisiones abiertas", "## 11. Registro de decisiones abiertas - Open decisions log"
+    )
+    english = combined.replace("## 3. Objetivos", "## 3. Goals")
+    assert rwi.validate_refined_output(combined, language="es").ok
+    assert rwi.validate_refined_output(english, language="es").ok
+
+
+def test_matching_ignores_accents_case_punctuation_and_qualifier():
+    text = _doc(language="es")
+    text = text.replace("## 1. Propósito / origen", "## 1. **PROPOSITO / ORIGEN.**")
+    text = text.replace("## 5. Glosario", "## 5. Glosario (si el dominio tiene términos ambiguos)")
+    assert rwi.validate_refined_output(text, language="es").ok
+
+
+def test_english_doc_with_qualifier_passes():
+    text = _doc().replace("## 5. Glossary", "## 5. Glossary (if the domain has any term that could be misread)")
+    assert rwi.validate_refined_output(text).ok
+
+
+def test_shifted_numbers_are_accepted():
+    numbers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13]
+    assert rwi.validate_refined_output(_doc(numbers=numbers)).ok
+    assert rwi.validate_refined_output(_doc(language="es", numbers=numbers), language="es").ok
+
+
+def test_trailing_extra_section_is_allowed():
+    assert rwi.validate_refined_output(_doc() + "\n## 13. Self-check\n\nok\n").ok
+
+
+def test_several_trailing_extra_sections_are_allowed():
+    text = _doc() + "\n## 13. Self-check\n\nok\n\n## 14. Notes\n\nmore\n"
+
+    assert rwi.validate_refined_output(text) == rwi.ValidationResult(True)
+    assert rwi.validate_refined_output(_doc(language="es") + "\n## 13. Extra\n", language="es").ok
+
+
+def test_missing_sections_still_fail_when_extras_present():
+    text = _doc(skip=(5,)) + "\n## 13. Self-check\n\nok\n\n## 14. Notes\n"
+    result = rwi.validate_refined_output(text)
+
+    assert not result.ok
+    assert result.missing == ("section 5",)
+    assert "SECRET-DOC-TEXT" not in result.reason
+
+
+def test_extras_still_fail_fence_and_preamble_rules():
+    extra = "\n## 13. Self-check\n"
+
+    assert rwi.validate_refined_output("intro\n\n" + _doc() + extra).reason == "text before section 1"
+    assert rwi.validate_refined_output("```\n" + _doc() + extra + "```").reason == "document is wrapped in a code fence"
+
+
+def test_translated_title_missing_is_reported_by_title():
+    result = rwi.validate_refined_output(_doc(title11="Something else", language="es"), language="es")
+
+    assert result.missing == ("11. Open decisions log",)
+    assert "SECRET-DOC-TEXT" not in result.reason
+
+
+def test_language_without_table_entry_falls_back_to_numbers(monkeypatch):
+    monkeypatch.setattr(rwi, "LOCALIZED_HEADINGS", {})
+    text = "\n".join(f"## {n}. Anything {n}\n" for n in range(1, 13))
+
+    assert rwi.validate_refined_output(text, language="es").ok
+    assert rwi.validate_refined_output(text, language="xx").ok
+    assert rwi.validate_refined_output("\n".join(text.splitlines()[:-2]), language="es").missing == ("section 12",)
+    assert rwi.validate_refined_output("intro\n\n" + text, language="es").reason == "text before section 1"
+
+
+def test_first_heading_must_be_section_one_by_title():
+    text = _doc(numbers=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    text = "## 1. Something else\n\n" + text
+
+    assert rwi.validate_refined_output(text).reason == "text before section 1"
+
+
+def test_template_titles_match_the_template_file():
+    template = (
+        Path(rwi.__file__).parents[1] / "knowledge" / "spec-prism-flow" / "requirements-doc-drafting-prompt.md"
+    ).read_text()
+    structure = template.split("## Required structure", 1)[1]
+    found = re.findall(r"^\d+\. \*\*(.+?)\*\*", structure, flags=re.MULTILINE)
+
+    assert tuple(title.rstrip(".") for title in found) == TEMPLATE_SECTION_TITLES
 
 
 @pytest.mark.parametrize("title", ["Open decisions", "Open decisions log and more"])
@@ -285,8 +385,9 @@ def test_preamble_and_fence_rejected(text, reason):
 
 
 def test_out_of_order_sections_rejected():
-    text = _doc()
-    text = text.replace("## 2.", "## 99.", 1).replace("## 3.", "## 2.", 1).replace("## 99.", "## 3.", 1)
+    blocks = _doc().split("\n## ")
+    blocks[1], blocks[2] = blocks[2], blocks[1]
+    text = "\n## ".join(blocks)
 
     result = rwi.validate_refined_output(text)
 
@@ -299,4 +400,109 @@ async def test_run_refine_agent_rejects_oversized_prompt_before_launch(monkeypat
     monkeypatch.setattr(rwi, "launch", launch)
     with pytest.raises(rwi.RefineAgentError, match="work item too large"):
         await rwi.run_refine_agent("claude", "x" * (rwi.MAX_PROMPT_BYTES + 1), checkout_path=None)
+    launch.assert_not_called()
+
+
+# --- prompt trimming of the oldest comments (FR-8..FR-11) ---
+
+PARTIAL = "comment history of the work item is partial"
+
+
+def _comments(n, size=1000):
+    return tuple(f"COMMENT-{i:03d} " + "x" * size for i in range(n))
+
+
+def _fit(item, language="en"):
+    return rwi.fit_refine_prompt(TEMPLATE, item, grounded=False, target_language=language)
+
+
+def test_fit_keeps_everything_and_no_partial_sentence_when_it_fits():
+    item = _item()
+    prompt = _fit(item)
+
+    assert "c1" in prompt and "c2" in prompt
+    assert PARTIAL not in prompt
+    assert PARTIAL not in rwi.build_refine_prompt(TEMPLATE, item, grounded=False)
+
+
+def test_fit_drops_oldest_comments_until_it_fits(caplog):
+    comments = _comments(150)  # ~150 KB, over the limit
+    item = _item(body="BODY-UNCHANGED", comments=comments)
+    with caplog.at_level(logging.INFO):
+        prompt = _fit(item)
+
+    assert len(prompt.encode()) <= rwi.MAX_PROMPT_BYTES
+    kept = [i for i in range(150) if f"COMMENT-{i:03d} " in prompt]
+    assert 0 < len(kept) < 150
+    assert kept == list(range(150 - len(kept), 150))  # only the newest K, contiguous
+    assert prompt.startswith(TEMPLATE)
+    assert "T-title" in prompt and "BODY-UNCHANGED" in prompt
+    assert PARTIAL in prompt
+    assert prompt.index(PARTIAL) > prompt.index("Unattended run")
+    records = [r.getMessage() for r in caplog.records if "trimmed" in r.getMessage()]
+    assert records == [f"refine work item: comment history trimmed, {150 - len(kept)} dropped, {len(kept)} kept"]
+    assert "COMMENT-" not in caplog.text and "BODY-UNCHANGED" not in caplog.text
+
+
+def test_fit_is_maximal_one_more_comment_would_not_fit():
+    comments = _comments(150)
+    prompt = _fit(_item(comments=comments))
+    kept = sum(f"COMMENT-{i:03d} " in prompt for i in range(150))
+    more = rwi.build_refine_prompt(
+        TEMPLATE, _item(comments=comments[150 - kept - 1 :]), grounded=False, history_partial=True
+    )
+
+    assert len(more.encode()) > rwi.MAX_PROMPT_BYTES
+
+
+def test_fit_counts_the_language_directive_bytes():
+    from dotharness.language import language_directive
+
+    comments = _comments(150)
+    directive = len(f"\n\n{language_directive('es')}".encode())
+    prompt_es = _fit(_item(comments=comments), "es")
+
+    assert len(prompt_es.encode()) + directive <= rwi.MAX_PROMPT_BYTES
+    assert len(prompt_es.encode()) <= rwi.MAX_PROMPT_BYTES - directive
+
+
+def test_fit_single_oversized_comment_is_dropped_whole():
+    prompt = _fit(_item(comments=("OLDCOMMENT", "HUGECOMMENT " + "y" * rwi.MAX_PROMPT_BYTES)))
+
+    assert "HUGECOMMENT" not in prompt
+    assert "OLDCOMMENT" not in prompt
+    assert PARTIAL in prompt
+    assert len(prompt.encode()) <= rwi.MAX_PROMPT_BYTES
+
+
+def test_fit_zero_comments_still_over_limit_is_rejected_unchanged(launch):
+    item = _item(body="z" * (rwi.MAX_PROMPT_BYTES + 1), comments=())
+    prompt = _fit(item)
+
+    assert PARTIAL not in prompt
+    import asyncio
+
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        asyncio.run(rwi.run_refine_agent("claude", prompt, checkout_path=None))
+    launch.assert_not_called()
+
+
+def test_fit_body_too_large_even_with_comments_dropped_is_rejected(launch):
+    import asyncio
+
+    prompt = _fit(_item(body="z" * (rwi.MAX_PROMPT_BYTES + 1), comments=_comments(3)))
+
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        asyncio.run(rwi.run_refine_agent("claude", prompt, checkout_path=None))
+    launch.assert_not_called()
+
+
+async def test_run_refine_agent_guard_counts_the_directive_before_launch(launch):
+    from dotharness.language import language_directive
+
+    directive = len(f"\n\n{language_directive('es')}".encode())
+    prompt = "x" * (rwi.MAX_PROMPT_BYTES - directive + 1)
+
+    with pytest.raises(rwi.RefineAgentError, match="work item too large"):
+        await rwi.run_refine_agent("claude", prompt, checkout_path=None, target_language="es")
     launch.assert_not_called()

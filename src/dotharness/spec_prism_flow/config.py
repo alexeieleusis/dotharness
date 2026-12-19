@@ -197,9 +197,11 @@ def _parse_target_language(data: dict) -> str:
 
 
 def _config_from_data(data: dict) -> SpecPrismFlowConfig:
+    if "plan" not in data and "work_items" not in data:
+        raise ConfigError(_WORK_ITEMS_REQUIRED)
     return SpecPrismFlowConfig(
         agent=_parse_agent(data),
-        plan=_parse_plan(data),
+        plan=_parse_plan(data) if "plan" in data else None,
         work_items=_parse_work_items(data) if "work_items" in data else None,
         harness=_parse_harness(data),
         prose_review=_parse_prose_review(data),

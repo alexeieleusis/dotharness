@@ -18,12 +18,14 @@ from dotharness.language import DEFAULT_LANGUAGE
 from dotharness.spec_prism_flow.refine_agent import (
     RefineAgentError,
     UntrustedItemText,
-    build_refine_prompt,
+    fit_refine_prompt,
     run_refine_agent,
     validate_refined_output,
 )
 
 logger = logging.getLogger(__name__)
+
+REFINE_ATTEMPTS = 2  # one retry, only for a validation failure; each attempt gets the full agent timeout
 
 PROCESSED_MARKER = "<!-- spec-prism-flow:refine-work-item:processed -->"
 BACKUP_MARKER = "<!-- spec-prism-flow:refine-work-item:backup -->"
@@ -126,21 +128,41 @@ async def _generate(
     checkout_path: Path | None,
     target_language: str,
 ) -> tuple[str, str | None]:
-    """Steps 2-4 plus the limit check (FR-30): the new body and ``None``, or ``""`` and the failure reason."""
+    """Steps 2-4 plus the limit check (FR-30): the new body and ``None``, or ``""`` and the failure reason.
+
+    A validation failure is retried once with the same prompt (built once); the reason comes from the last attempt.
+    Agent errors, other exceptions and the host-limit check are never retried."""
     try:
-        prompt = build_refine_prompt(
+        prompt = fit_refine_prompt(
             template_text,
             UntrustedItemText(item.title, item.body, _render_comments(comments)),
             grounded=checkout_path is not None,
+            target_language=target_language,
         )
-        output = await run_refine_agent(backend, prompt, checkout_path=checkout_path, target_language=target_language)
-    except RefineAgentError as exc:
-        return "", f"agent failed: {exc}"
     except Exception as exc:
         return "", f"agent step failed: {type(exc).__name__}"
-    validation = validate_refined_output(output, check_log_title=target_language == DEFAULT_LANGUAGE)
-    if not validation.ok:
-        return "", validation.reason
+    output = ""
+    for attempt in range(1, REFINE_ATTEMPTS + 1):
+        if attempt > 1:
+            logger.info(
+                "refine work item #%d: validation failed, retrying (attempt %d of %d)",
+                item.number,
+                attempt,
+                REFINE_ATTEMPTS,
+            )
+        try:
+            output = await run_refine_agent(
+                backend, prompt, checkout_path=checkout_path, target_language=target_language
+            )
+        except RefineAgentError as exc:
+            return "", f"agent failed: {exc}"
+        except Exception as exc:
+            return "", f"agent step failed: {type(exc).__name__}"
+        validation = validate_refined_output(output, language=target_language)
+        if validation.ok:
+            break
+        if attempt == REFINE_ATTEMPTS:
+            return "", validation.reason
     new_body = refined_body(output)
     limit = host.declaration.limits.max_work_item_body_chars
     if len(new_body) > limit:
