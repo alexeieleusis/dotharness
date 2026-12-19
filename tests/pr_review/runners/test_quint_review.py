@@ -772,7 +772,7 @@ class PassEnv:
             "path_exists": self.exists,
             "post_comment": self.post,
             "has_comment": self.has_comment,
-            "host_variables": {"host-post-comment-cmd": "post-it"},
+            "host_variables": {"host-post-comment-cmd": "post-it", "host-post-inline-comment-cmd": "post-inline"},
         }
         hooks: dict[str, Any] = {
             "typecheck_fn": self.tc,
@@ -813,7 +813,10 @@ def pilot_lines(caplog):
 
 
 def test_report_template_requirements():
-    text = render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+    text = render_prompt(
+        (KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(),
+        {"host-post-comment-cmd": "post-it", "host-post-inline-comment-cmd": "post-inline"},
+    )
     assert QUINT_REVIEW_MARKER in text and DISCLOSURE in text and "post-it" in text
     assert 'Never write "proved"' in text
     for needle in ("assumptions", "Does not cover", "No Quint source", "checker trace"):
@@ -821,7 +824,10 @@ def test_report_template_requirements():
 
 
 def _rendered_report_template() -> str:
-    return render_prompt((KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(), {"host-post-comment-cmd": "post-it"})
+    return render_prompt(
+        (KNOWLEDGE / qr.REPORT_TEMPLATE).read_text(),
+        {"host-post-comment-cmd": "post-it", "host-post-inline-comment-cmd": "post-inline"},
+    )
 
 
 def _example_body_lines() -> list[str]:
@@ -912,11 +918,15 @@ def test_pr_section_is_optional_and_capped(tmp_path):
     many = [f"f{i}" for i in range(qr.MAX_LISTED_FILES + 3)]
     assert qr.describe_pr(3, "t", "main", many).count("\n- f") == qr.MAX_LISTED_FILES
     assert "... and 3 more" in qr.describe_pr(3, "t", "main", many)
-    assert "## Pull request" not in qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "x"}, "ANALYSIS")
+    assert "## Pull request" not in qr.render_report_prompt(
+        KNOWLEDGE, {"host-post-comment-cmd": "x", "host-post-inline-comment-cmd": "y"}, "ANALYSIS"
+    )
 
 
 def test_report_example_heading_is_not_framed_in_terms_of_quint():
-    prompt = qr.render_report_prompt(KNOWLEDGE, {"host-post-comment-cmd": "post"}, "ANALYSIS")
+    prompt = qr.render_report_prompt(
+        KNOWLEDGE, {"host-post-comment-cmd": "post", "host-post-inline-comment-cmd": "inline"}, "ANALYSIS"
+    )
     lines = prompt.splitlines()
     start = next(i for i, line in enumerate(lines) if "<<'QUINT_REPORT_EOF'" in line)
     assert "quint" not in lines[start + 1].lower()
