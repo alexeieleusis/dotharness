@@ -44,13 +44,25 @@ def snapshot_git_status(
     raw = _git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored")
     kept: list[bytes] = []
     hashes: dict[str, str] = {}
-    for entry in raw.split(b"\0"):
+    tokens = raw.split(b"\0")
+    index = 0
+    while index < len(tokens):
+        entry = tokens[index]
+        index += 1
         if len(entry) <= 3:
             continue
         name = entry[3:].decode("utf-8", "surrogateescape")
-        if (root / name).resolve() in skip:
+        # A rename/copy (``R  new\0old\0``) is followed by the origin path, which has no ``XY `` prefix.
+        origin: bytes | None = None
+        if (b"R" in entry[:2] or b"C" in entry[:2]) and index < len(tokens):
+            origin = tokens[index]
+            index += 1
+        origin_name = origin.decode("utf-8", "surrogateescape") if origin else None
+        if (root / name).resolve() in skip or (origin_name and (root / origin_name).resolve() in skip):
             continue
         kept.append(entry)
+        if origin is not None:
+            kept.append(origin)
         target = repo / name
         if target.is_file():
             hashes[name] = hashlib.sha256(target.read_bytes()).hexdigest()
