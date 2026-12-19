@@ -293,6 +293,7 @@ class FakeHost:
         return self.user
 
     async def _current(self) -> str:
+        await asyncio.sleep(0)
         return "repo-ref"
 
     async def _default_branch(self, ref: Any) -> str:
