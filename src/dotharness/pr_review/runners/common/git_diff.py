@@ -1,4 +1,5 @@
 import logging
+import re
 
 from dotharness.pr_review.runners.common.process import TIMEOUT_GIT, run_cmd
 
@@ -64,3 +65,40 @@ async def get_file_diff(file_path: str, base_branch: str, wdir: str, env: dict, 
     if result.returncode != 0:
         return ""
     return result.stdout.decode("utf-8")
+
+
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def commentable_lines(diff: str) -> set[int]:
+    """New-side line numbers of a single-file diff: added and context lines of every hunk. Removed lines and
+    anything outside a hunk (file headers, "\\ No newline" markers) are not commentable. Empty diff gives an empty set."""
+    lines: set[int] = set()
+    new_line = 0
+    in_hunk = False
+    for raw in diff.splitlines():
+        if raw.startswith("diff --git "):
+            in_hunk = False
+            continue
+        match = _HUNK_RE.match(raw)
+        if match:
+            new_line = int(match.group(1))
+            in_hunk = True
+            continue
+        if not in_hunk or not raw:
+            if in_hunk and not raw:  # a context line whose leading space was stripped
+                lines.add(new_line)
+                new_line += 1
+            continue
+        marker = raw[0]
+        if marker in "+ ":
+            lines.add(new_line)
+            new_line += 1
+    return lines
+
+
+async def get_commentable_lines(
+    file_path: str, base_branch: str, wdir: str, env: dict, *, rev_range: str | None = None
+) -> set[int]:
+    """Commentable new-side lines of ``file_path`` in the review range; empty when there is no diff."""
+    return commentable_lines(await get_file_diff(file_path, base_branch, wdir, env, rev_range=rev_range))

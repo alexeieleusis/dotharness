@@ -20,6 +20,7 @@ ending posts a harness comment too: a non-final one (``QUINT_INCOMPLETE_MARKER``
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import re
@@ -42,11 +43,14 @@ from dotharness.pr_review.runners.common import (
     run_cmd,
     run_pr_level_pass,
 )
+from dotharness.pr_review.runners.common.git_diff import get_commentable_lines
 from dotharness.pr_review.runners.common.markers import QUINT_INCOMPLETE_MARKER
 from dotharness.pr_review.runners.phase_backend import build_backend
 from dotharness.pr_review.runners.pr_context import PrContext
 from dotharness.pr_review.runners.quint_analysis import AnalysisResult, TypecheckResult
 from dotharness.pr_review.runners.quint_comments import (  # noqa: F401  (re-exported: tests and callers use these via this module)
+    _INVARIANT_RE,
+    _OBSERVATION_RE,
     FAILURE_COMMENT,
     MAX_ATTEMPTS,
     MUTATION_HEADING,
@@ -125,6 +129,136 @@ def git_path_exists(cwd: str, env: dict[str, str]) -> PathExists:
         return result.returncode == 0
 
     return exists
+
+
+# --- @source anchoring: read the annotation, resolve it to a line, validate (path, line) ---
+
+_SOURCE_RE = re.compile(r"^\s*//\s*@source:\s*(?P<path>\S+):(?P<ref>[^\s:]+)\s*$")
+_REF_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|\d+-\d+)$")
+_DEF_RE = re.compile(
+    r"^\s*(?:(?:export|default|public|private|protected|static|async|abstract|final|pub)\s+)*"
+    r"(?:function|def|class|fn|func|interface|struct|enum|trait|type)\s+(\w+)"
+)
+
+
+def read_source_map(model: Path, names: tuple[list[str], list[str]]) -> dict[str, str]:
+    """Element name to ``path:<ref>`` for the ``val inv*`` and ``observation`` elements of ``model`` that carry a
+    ``// @source: <path>:<ref>`` line in the contiguous comment block right above their definition. ``<ref>`` is a
+    symbol, a line number or ``start-end``; any other form, and elements without a result, are left out."""
+    wanted = set(names[0]) | set(names[1])
+    try:
+        lines = model.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for index, line in enumerate(lines):
+        match = _INVARIANT_RE.match(line) or _OBSERVATION_RE.match(line)
+        if not match or match.group(1) not in wanted or match.group(1) in out:
+            continue
+        above = index - 1
+        while above >= 0 and lines[above].strip().startswith("//"):
+            found = _SOURCE_RE.match(lines[above])
+            if found and _REF_RE.match(found.group("ref")):
+                out[match.group(1)] = f"{found.group('path')}:{found.group('ref')}"
+                break
+            above -= 1
+    return out
+
+
+def _python_symbol_range(content: str, symbol: str) -> tuple[int, int] | None:
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return None
+    found = [
+        (n.lineno, n.end_lineno or n.lineno)
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == symbol
+    ]
+    return found[0] if len(found) == 1 else None
+
+
+def _regex_symbol_range(content: str, symbol: str) -> tuple[int, int] | None:
+    lines = content.splitlines()
+    defs = [(i + 1, m.group(1)) for i, ln in enumerate(lines) if (m := _DEF_RE.match(ln))]
+    starts = [n for n, name in defs if name == symbol]
+    if len(starts) != 1:
+        return None
+    later = [n for n, _ in defs if n > starts[0]]
+    return starts[0], (later[0] - 1 if later else len(lines))
+
+
+def resolve_ref_line(path: str, ref: str, content: str, commentable: set[int]) -> int | None:
+    """Candidate line for ``ref`` in ``content`` (the file at HEAD), or None to drop the annotation.
+
+    A line number must itself be commentable; a range uses its start. A symbol anchors on the first commentable
+    line inside its range (its definition line is often outside the hunks); an unknown or ambiguous symbol drops."""
+    if re.fullmatch(r"\d+(?:-\d+)?", ref):
+        line = int(ref.split("-")[0])
+        return line if line in commentable else None
+    if not _REF_RE.match(ref):
+        return None
+    span = (_python_symbol_range if path.endswith(".py") else _regex_symbol_range)(content, ref)
+    if span is None:
+        return None
+    return next((n for n in sorted(commentable) if span[0] <= n <= span[1]), None)
+
+
+async def validate_origin(
+    path: str,
+    line: int,
+    *,
+    path_exists: PathExists,
+    changed_files: Sequence[str],
+    commentable: set[int],
+) -> tuple[str, int] | None:
+    """The validated ``(path, line)``, or None. The path must exist at HEAD and be in the PR, the line commentable.
+    Never raises."""
+    try:
+        ok = path in changed_files and await path_exists(path) and line in commentable
+    except Exception:
+        logger.warning("quint origin validation failed for %s:%s", path, line, exc_info=True)
+        return None
+    return (path, line) if ok else None
+
+
+async def _head_content(path: str, cwd: str, env: dict[str, str]) -> str | None:
+    result = await run_cmd(["git", "show", f"HEAD:{path}"], cwd=cwd, env=env, timeout=_TIMEOUT_GIT, check=False)
+    return result.stdout.decode("utf-8", errors="replace") if result.returncode == 0 else None
+
+
+async def resolve_origins(
+    source_map: Mapping[str, str], a: PassArgs, env: dict[str, str]
+) -> dict[str, tuple[str, int]]:
+    """Validated ``(path, line)`` per element of ``source_map``; elements that fail any step are omitted.
+    Never raises, so a bad annotation never changes the pass result."""
+    out: dict[str, tuple[str, int]] = {}
+    cache: dict[str, tuple[str, set[int]] | None] = {}
+    for name, source in source_map.items():
+        try:
+            path, _, ref = source.rpartition(":")
+            if not path or path.startswith(("/", "-")) or ".." in path.split("/"):
+                continue
+            if path not in a.changed_files or not await a.path_exists(path):
+                continue
+            if path not in cache:
+                content = await _head_content(path, a.clone_dir, env)
+                lines = await get_commentable_lines(path, a.base_branch, a.clone_dir, env)
+                cache[path] = None if content is None else (content, lines)
+            entry = cache[path]
+            if entry is None:
+                continue
+            line = resolve_ref_line(path, ref, *entry)
+            if line is None:
+                continue
+            origin = await validate_origin(
+                path, line, path_exists=a.path_exists, changed_files=a.changed_files, commentable=entry[1]
+            )
+            if origin is not None:
+                out[name] = origin
+        except Exception:
+            logger.warning("quint origin for %s could not be resolved", name, exc_info=True)
+    return out
 
 
 async def triage(

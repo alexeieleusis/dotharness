@@ -1816,3 +1816,137 @@ async def test_mutation_budget_exhausted_skips_the_check(tmp_path):
     out = await qr._mutation_check(cast(Any, p), modules, integration, analysis)
     assert out is not None and [(e.invariant, e.status) for e in out.entries] == [("inv1", "not checked")]
     assert env.calls == []
+
+
+# --- @source anchoring (read, resolve, validate) ---
+
+from dotharness.pr_review.runners.common.git_diff import commentable_lines  # noqa: E402
+
+_DIFF = """diff --git a/src/a.py b/src/a.py
+index 111..222 100644
+--- a/src/a.py
++++ b/src/a.py
+@@ -1,3 +1,4 @@
+ ctx
+-old
++new
++added
+ tail
+\\ No newline at end of file
+@@ -20,2 +21,2 @@
+ c2
++n2
+"""
+
+
+def test_commentable_lines_hunks_added_and_context():
+    assert commentable_lines(_DIFF) == {1, 2, 3, 4, 21, 22}
+
+
+def test_commentable_lines_no_diff():
+    assert commentable_lines("") == set()
+
+
+def _model(tmp_path: Path, body: str) -> tuple[Path, tuple[list[str], list[str]]]:
+    model = tmp_path / "m.qnt"
+    model.write_text(body)
+    return model, qr.discover_names(model)
+
+
+def test_read_source_map_forms_and_blocks(tmp_path):
+    model, names = _model(
+        tmp_path,
+        "// @source: src/a.py:run\nval inv_one = true\n"
+        "// @source: src/a.py:10-20\n// NOT FROM CODE: x\nval inv_two = true\n"
+        "// NOT FROM CODE: y\n// @source: src/b.py:7\nobservation obs = 1\n"
+        "// @source: src/a.py:bad ref!\nval inv_bad = true\n"
+        "// @source: src/a.py:run\naction step = true\n"
+        "val inv_none = true\n"
+        "// @source: src/a.py:run\n\nval inv_gap = true\n",
+    )
+    assert qr.read_source_map(model, names) == {
+        "inv_one": "src/a.py:run",
+        "inv_two": "src/a.py:10-20",
+        "obs": "src/b.py:7",
+    }
+
+
+_PY = "import x\n\n\ndef f():\n    a = 1\n    return a\n\n\nclass C:\n    def g(self):\n        return 1\n\n\ndef dup():\n    pass\n\n\ndef dup():\n    pass\n"
+
+
+def test_resolve_symbol_commentable_and_outside_hunks():
+    assert qr.resolve_ref_line("a.py", "f", _PY, {4, 5}) == 4
+    # definition outside the hunks, body inside
+    assert qr.resolve_ref_line("a.py", "f", _PY, {6}) == 6
+    assert qr.resolve_ref_line("a.py", "g", _PY, {11}) == 11
+    assert qr.resolve_ref_line("a.py", "f", _PY, {1}) is None
+
+
+def test_resolve_missing_or_ambiguous_symbol():
+    assert qr.resolve_ref_line("a.py", "nope", _PY, {4, 5, 6}) is None
+    assert qr.resolve_ref_line("a.py", "dup", _PY, set(range(1, 30))) is None
+    assert qr.resolve_ref_line("a.py", "f", "def (:", {1}) is None
+
+
+def test_resolve_regex_language():
+    js = "function a() {\n  1\n}\nfunction b() {\n  2\n}\n"
+    assert qr.resolve_ref_line("x.js", "a", js, {2, 5}) == 2
+    assert qr.resolve_ref_line("x.js", "b", js, {2}) is None
+
+
+def test_resolve_line_and_range():
+    assert qr.resolve_ref_line("a.py", "5", _PY, {5}) == 5
+    assert qr.resolve_ref_line("a.py", "6", _PY, {5}) is None
+    assert qr.resolve_ref_line("a.py", "5-9", _PY, {5, 7}) == 5
+    assert qr.resolve_ref_line("a.py", "6-9", _PY, {5, 7}) is None
+
+
+def test_validate_origin():
+    async def exists(p):
+        return p == "src/a.py"
+
+    async def boom(p):
+        raise RuntimeError("git")
+
+    def run(path, line, pe=exists):
+        return asyncio.run(qr.validate_origin(path, line, path_exists=pe, changed_files=["src/a.py"], commentable={3}))
+
+    assert run("src/a.py", 3) == ("src/a.py", 3)
+    assert run("src/a.py", 4) is None
+    assert run("src/b.py", 3) is None
+    assert run("src/a.py", 3, boom) is None
+
+
+def test_resolve_origins_end_to_end(tmp_path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)  # noqa: S607
+
+    git("init", "-b", "main")
+    git("config", "user.email", "a@b.c")
+    git("config", "user.name", "t")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("def f():\n    a = 1\n    b = 2\n    return a + b\n\n\ndef g():\n    return 1\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    (repo / "src" / "a.py").write_text("def f():\n    a = 1\n    b = 3\n    return a + b\n\n\ndef g():\n    return 1\n")
+    git("commit", "-am", "change")
+
+    async def exists(p):
+        return p == "src/a.py"
+
+    a = SimpleNamespace(changed_files=["src/a.py"], path_exists=exists, clone_dir=str(repo), base_branch="main")
+    got = asyncio.run(
+        qr.resolve_origins(
+            {"i1": "src/a.py:f", "i2": "src/a.py:g", "i3": "src/a.py:3", "i4": "src/z.py:1", "i5": "src/a.py:8"},
+            cast(Any, a),
+            env,
+        )
+    )
+    assert got["i1"] == ("src/a.py", 1)
+    assert got["i3"] == ("src/a.py", 3)
+    assert set(got) == {"i1", "i3"}
