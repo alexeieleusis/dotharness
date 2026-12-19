@@ -188,7 +188,10 @@ def _python_symbol_range(content: str, symbol: str) -> tuple[int, int] | None:
 
 
 def _regex_symbol_range(content: str, symbol: str) -> tuple[int, int] | None:
-    lines = content.splitlines()
+    # Split only on "\n" like git does; str.splitlines() also breaks on \x0c, \x85, \u2028, etc.
+    lines = content.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
     defs = [(i + 1, m.group(1)) for i, ln in enumerate(lines) if (m := _DEF_RE.match(ln))]
     starts = [n for n, name in defs if name == symbol]
     if len(starts) != 1:

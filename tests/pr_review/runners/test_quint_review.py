@@ -1910,6 +1910,13 @@ def test_resolve_regex_language():
     assert qr.resolve_ref_line("x.js", "b", js, {2}) is None
 
 
+def test_resolve_regex_ignores_form_feed_and_unicode_separators():
+    go = "package x\n\x0c\nfunc Foo() {\n  1\n}\n\u2028\nfunc Bar() {\n  2\n}\n"
+    assert qr.resolve_ref_line("x.go", "Foo", go, {4}) == 4
+    assert qr.resolve_ref_line("x.go", "Foo", go, {8}) is None
+    assert qr.resolve_ref_line("x.go", "Bar", go, {8}) == 8
+
+
 def test_resolve_line_and_range():
     assert qr.resolve_ref_line("a.py", "5", _PY, {5}) == 5
     assert qr.resolve_ref_line("a.py", "6", _PY, {5}) is None
