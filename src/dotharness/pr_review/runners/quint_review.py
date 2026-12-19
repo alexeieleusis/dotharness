@@ -157,14 +157,21 @@ def read_source_map(model: Path, names: tuple[list[str], list[str]]) -> dict[str
         match = _INVARIANT_RE.match(line) or _OBSERVATION_RE.match(line)
         if not match or match.group(1) not in wanted or match.group(1) in out:
             continue
-        above = index - 1
-        while above >= 0 and lines[above].strip().startswith("//"):
-            found = _SOURCE_RE.match(lines[above])
-            if found and _REF_RE.match(found.group("ref")):
-                out[match.group(1)] = f"{found.group('path')}:{found.group('ref')}"
-                break
-            above -= 1
+        source = _source_above(lines, index)
+        if source:
+            out[match.group(1)] = source
     return out
+
+
+def _source_above(lines: list[str], index: int) -> str | None:
+    """The ``path:<ref>`` of the nearest valid ``@source`` line in the comment block right above ``lines[index]``."""
+    above = index - 1
+    while above >= 0 and lines[above].strip().startswith("//"):
+        found = _SOURCE_RE.match(lines[above])
+        if found and _REF_RE.match(found.group("ref")):
+            return f"{found.group('path')}:{found.group('ref')}"
+        above -= 1
+    return None
 
 
 def _python_symbol_range(content: str, symbol: str) -> tuple[int, int] | None:
