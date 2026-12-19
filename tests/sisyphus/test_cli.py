@@ -1956,7 +1956,7 @@ def test_doctor_leaves_free_lock_free(tmp_path: Path, doctor_registry: list[Any]
     assert env.invoke("doctor", "--config", str(env.config)).exit_code == 0
     assert len(doctor_registry) == 1
     with clone_lock(tmp_path / "repo", tmp_path / "locks"):
-        pass
+        pass  # acquiring without error proves doctor released the lock
 
 
 def test_doctor_passes_base_and_services_to_checks(tmp_path: Path, doctor_registry: list[Any]) -> None:
