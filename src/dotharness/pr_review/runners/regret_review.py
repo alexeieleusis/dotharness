@@ -28,6 +28,7 @@ from dotharness.pr_review.runners.common import (
     get_pr_base_branch,
     run_cmd,
 )
+from dotharness.pr_review.runners.common.git_diff import HUNK_HEADER_RE
 
 logger = logging.getLogger(__name__)
 
@@ -88,11 +89,6 @@ def build_regret_comment_body(findings: list[RegretFinding]) -> str:
     ]
     return "# Previously flagged review comments\n\n" + "\n\n".join(sections) + f"\n\n{REGRET_REVIEW_MARKER}"
 
-
-# A unified-diff hunk header. git omits a side's line count when it is 1, so each count
-# is optional and defaults to 1 (e.g. `@@ -5 +5,2 @@` means old line 5 only, new lines
-# 5-6).
-_HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 # The opening tokens of a `git blame` default-format line: an optional `^` (git marks
 # the file's boundary — first — commit with it) followed by the commit SHA.
@@ -218,7 +214,7 @@ def _removed_modified_ranges(diff: str) -> list[tuple[int, int, int, int]]:
     merging."""
     ranges: list[tuple[int, int, int, int]] = []
     for line in diff.splitlines():
-        match = _HUNK_HEADER_RE.match(line)
+        match = HUNK_HEADER_RE.match(line)
         if match is None:
             continue
         old_start = int(match.group(1))
@@ -253,7 +249,7 @@ def _hunk_line_ranges(diff: str) -> list[tuple[int, int, int, int]]:
     before it starts (end < start), so no line can fall within it."""
     ranges: list[tuple[int, int, int, int]] = []
     for line in diff.splitlines():
-        match = _HUNK_HEADER_RE.match(line)
+        match = HUNK_HEADER_RE.match(line)
         if match is None:
             continue
         old_start = int(match.group(1))

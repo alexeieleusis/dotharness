@@ -67,7 +67,9 @@ async def get_file_diff(file_path: str, base_branch: str, wdir: str, env: dict, 
     return result.stdout.decode("utf-8")
 
 
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# A unified-diff hunk header. git omits a side's line count when it is 1, so each count
+# is optional (e.g. `@@ -5 +5,2 @@` means old line 5 only, new lines 5-6).
+HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def commentable_lines(diff: str) -> set[int]:
@@ -84,9 +86,9 @@ def commentable_lines(diff: str) -> set[int]:
         if raw.startswith("diff --git "):
             in_hunk = False
             continue
-        match = _HUNK_RE.match(raw)
+        match = HUNK_HEADER_RE.match(raw)
         if match:
-            new_line = int(match.group(1))
+            new_line = int(match.group(3))
             in_hunk = True
             continue
         if not in_hunk or not raw:
