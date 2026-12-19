@@ -288,6 +288,7 @@ class FakeHost:
         self.work_items = SimpleNamespace(list_open=self._list_open)
 
     async def _current_user(self) -> str:
+        await asyncio.sleep(0)
         if isinstance(self.user, BaseException):
             raise self.user
         return self.user
@@ -297,11 +298,13 @@ class FakeHost:
         return "repo-ref"
 
     async def _default_branch(self, ref: Any) -> str:
+        await asyncio.sleep(0)
         if isinstance(self.default, BaseException):
             raise self.default
         return self.default
 
     async def _list_open(self, ref: Any, **kwargs: str) -> Any:
+        await asyncio.sleep(0)
         self.list_calls.append(kwargs)
         if isinstance(self.listing, BaseException):
             raise self.listing
