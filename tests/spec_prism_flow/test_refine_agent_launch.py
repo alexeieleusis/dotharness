@@ -13,7 +13,7 @@ from dotharness.ai_backend import TMP_DIR
 from dotharness.backends import BackendName
 from dotharness.backends.opencode import OpencodeOptions, build_opencode_command
 from dotharness.backends.pi import PiOptions, build_pi_command
-from dotharness.language import TEMPLATE_SECTION_TITLES
+from dotharness.language import TEMPLATE_SECTION_TITLES, language_directive, with_language_directive
 from dotharness.spec_prism_flow.prose_review import NO_TOOLS_PROFILES, READ_ONLY_PROFILES
 from dotharness.spec_prism_flow.refine_agent import run_refine_agent, validate_refined_output
 
@@ -186,3 +186,44 @@ async def test_ungrounded_run_passes_prompt_inline_with_no_tools_profile_in_scra
     assert not scratch.exists()
     assert validate_refined_output(out).ok
     assert out == _stub_document()
+
+
+_ALL_BACKENDS = [BackendName.CLAUDE, BackendName.OPENCODE, BackendName.PI]
+
+
+@pytest.mark.parametrize("backend", _ALL_BACKENDS)
+async def test_spanish_directive_reaches_argv_exactly_once(backend, stub_backend, tmp_path):
+    """FR-28 / FR-26: ``target_language="es"`` through the real ``launch``, on claude, opencode and pi alike."""
+    record = stub_backend(str(backend))
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    directive = language_directive("es")
+    assert directive
+    assert directive not in PROMPT
+
+    out = await run_refine_agent(str(backend), PROMPT, checkout_path=checkout, target_language="es", timeout=30)
+
+    argv, _ = _read(record)
+    expected = with_language_directive(PROMPT, "es")
+    assert argv.count(expected) == 1, "argv does not carry exactly one prompt plus directive element"
+    prompt_element = argv[argv.index(expected)]
+    assert prompt_element.count(directive) == 1, "the directive does not occur exactly once in the prompt element"
+    assert sum(element.count(directive) for element in argv) == 1, "the directive occurs outside the prompt element"
+    assert validate_refined_output(out).ok
+
+
+@pytest.mark.parametrize("backend", _ALL_BACKENDS)
+@pytest.mark.parametrize("language_kwargs", [{"target_language": "en"}, {}], ids=["en", "default"])
+async def test_english_and_default_leave_prompt_unchanged(backend, language_kwargs, stub_backend, tmp_path):
+    """FR-26: for ``en`` and for the omitted argument the argv prompt equals the input prompt, no directive."""
+    record = stub_backend(str(backend))
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    spanish = language_directive("es")
+
+    out = await run_refine_agent(str(backend), PROMPT, checkout_path=checkout, timeout=30, **language_kwargs)
+
+    argv, _ = _read(record)
+    assert argv.count(PROMPT) == 1, "argv does not carry the unchanged prompt as exactly one element"
+    assert not any(spanish in element for element in argv), "a language directive was added"
+    assert validate_refined_output(out).ok
