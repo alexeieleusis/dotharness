@@ -52,7 +52,7 @@ class Repo:
 
     async def runner(self, argv: Sequence[str], cwd: Path | None) -> CommandResult:
         self.calls.append(list(argv))
-        res = subprocess.run(list(argv), cwd=cwd, capture_output=True, text=True, check=False)
+        res = await asyncio.to_thread(subprocess.run, list(argv), cwd=cwd, capture_output=True, text=True, check=False)
         return CommandResult(res.returncode, res.stdout, res.stderr)
 
 
