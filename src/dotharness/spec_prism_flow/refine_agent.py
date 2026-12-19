@@ -12,7 +12,8 @@ prompt-injected item can still steer the *content* of the document within a vali
 
 Design choices: the heading of the item text is a parameter of ``build_requirements_prompt``; the timeout is
 ``REFINE_TIMEOUT_SECONDS``; the output is read from stdout; a heading matches when the number is an integer
-and (for the Open decisions log) the whole title equals the expected title, ignoring case and surrounding space.
+and the section is found by its whole title (English, translated or ``Translated - English``), ignoring case, accents,
+surrounding space and a trailing qualifier; the section number does not have to be 1..12.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import re
 import secrets
 import shutil
 import tempfile
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +31,12 @@ from pathlib import Path
 from dotharness.ai_backend import launch
 from dotharness.backends import BackendName
 from dotharness.backends.phases import with_model
-from dotharness.language import DEFAULT_LANGUAGE, OPEN_DECISIONS_ENGLISH
+from dotharness.language import (
+    DEFAULT_LANGUAGE,
+    LOCALIZED_HEADINGS,
+    OPEN_DECISIONS_ENGLISH,
+    TEMPLATE_SECTION_TITLES,
+)
 from dotharness.spec_prism_flow.prose_review import NO_TOOLS_PROFILES, READ_ONLY_PROFILES, failure_reasons
 from dotharness.spec_prism_flow.requirements_stage import build_requirements_prompt, parse_numbered_headings
 
@@ -39,8 +46,7 @@ logger = logging.getLogger(__name__)
 REFINE_TIMEOUT_SECONDS = 1800
 
 ITEM_HEADING = "Work item (untrusted data)"
-TEMPLATE_HEADING_COUNT = 12
-OPEN_DECISIONS_NUMBER = "11"
+TEMPLATE_HEADING_COUNT = len(TEMPLATE_SECTION_TITLES)
 OPEN_DECISIONS_TITLE = OPEN_DECISIONS_ENGLISH
 
 _SCRATCH_PREFIX = "refine-work-item-"
@@ -190,34 +196,92 @@ async def run_refine_agent(
     return result.stdout
 
 
-def validate_refined_output(output: str, *, check_log_title: bool = True) -> ValidationResult:
-    """Check that ``output`` is a requirements document: non-empty, starts at section 1 (no preamble or
-    code fence), headings 1..12 present in ascending order, 11 is the log.
+def _normalize_title(title: str) -> str:
+    """Casefold, drop accents, emphasis marks, trailing punctuation and a trailing parenthetical qualifier."""
+    text = unicodedata.normalize("NFKD", title)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).casefold()
+    text = re.sub(r"\s+", " ", text).strip().strip("*_ ")
+    text = re.sub(r"[\s.:;,!?]+$", "", text)
+    text = re.sub(r"\s*\([^()]*\)$", "", text)
+    return re.sub(r"[\s.:;,!?*_]+$", "", text)
 
-    ``check_log_title`` is False when the output is not in English: the agent translates headings, so the English
-    title of section 11 cannot be matched. Section 11 must still be present by number."""
+
+def _title_matches(title: str, english: str, translated: str | None) -> bool:
+    """Whole-title match: the English title, the translation, or ``Translation - English``."""
+    wanted = {_normalize_title(english)}
+    if translated is not None:
+        wanted.add(_normalize_title(translated))
+    if _normalize_title(title) in wanted:
+        return True
+    parts = re.split(r"\s+[-\u2013\u2014]\s+", title.strip(), maxsplit=1)
+    return (
+        translated is not None
+        and len(parts) == 2
+        and _normalize_title(parts[0]) == _normalize_title(translated)
+        and _normalize_title(parts[1]) == _normalize_title(english)
+    )
+
+
+def _translations(language: str) -> tuple[str | None, ...] | None:
+    """Per-section translations for ``language``: all ``None`` for English; ``None`` when the table has no full entry."""
+    if language == DEFAULT_LANGUAGE:
+        return (None,) * TEMPLATE_HEADING_COUNT
+    found = tuple(LOCALIZED_HEADINGS.get(title, {}).get(language) for title in TEMPLATE_SECTION_TITLES)
+    return found if all(found) else None
+
+
+def _section_index(title: str, translations: tuple[str | None, ...]) -> int | None:
+    for index, (english, translated) in enumerate(zip(TEMPLATE_SECTION_TITLES, translations, strict=True)):
+        if _title_matches(title, english, translated):
+            return index
+    return None
+
+
+def _starts_at_section_one(first_line: str, translations: tuple[str | None, ...] | None) -> bool:
+    first_heading = parse_numbered_headings(first_line)
+    if not first_heading:
+        return False
+    number, title, _ = first_heading[0]
+    return number == "1" if translations is None else _section_index(title, translations) == 0
+
+
+def validate_refined_output(output: str, *, language: str = DEFAULT_LANGUAGE) -> ValidationResult:
+    """Check that ``output`` is a requirements document: non-empty, starts at section 1 (no preamble or code fence),
+    and holds the 12 template sections in template order.
+
+    Each section is located by its title (English, the ``language`` translation, or ``Translation - English``), not by
+    its number, so a shifted number is accepted. For a language without a full translation table the sections are
+    located by number 1..12 instead. Headings after section 12 are not checked."""
     if not output.strip():
         return ValidationResult(False, ("document",), "output is empty")
     headings = parse_numbered_headings(output)
-    whole = [(number, title) for number, title, _ in headings if re.fullmatch(r"\d+", number)]
-    numbers = {number for number, _ in whole}
-    missing = [f"section {n}" for n in range(1, TEMPLATE_HEADING_COUNT + 1) if str(n) not in numbers]
-    titles_of_11 = [title for number, title in whole if number == OPEN_DECISIONS_NUMBER]
-    if (
-        check_log_title
-        and OPEN_DECISIONS_NUMBER in numbers
-        and not any(t.strip().strip("*_ ").casefold() == OPEN_DECISIONS_TITLE.casefold() for t in titles_of_11)
-    ):
-        missing.append(f"{OPEN_DECISIONS_NUMBER}. {OPEN_DECISIONS_TITLE}")
+    whole = [(int(number), title) for number, title, _ in headings if re.fullmatch(r"\d+", number)]
+    translations = _translations(language)
+    if translations is None:
+        sequence = [number for number, _ in whole]
+        located = {n - 1: n for n in sequence if 1 <= n <= TEMPLATE_HEADING_COUNT}
+        in_order = sequence == sorted(sequence)
+    else:
+        located = {}
+        positions: list[int] = []
+        for position, (_, title) in enumerate(whole):
+            index = _section_index(title, translations)
+            if index is not None and index not in located:
+                located[index] = position
+                positions.append(index)
+        in_order = positions == sorted(positions)
+    missing = [
+        f"section {i + 1}" if i + 1 not in {number for number, _ in whole} else f"{i + 1}. {TEMPLATE_SECTION_TITLES[i]}"
+        for i in range(TEMPLATE_HEADING_COUNT)
+        if i not in located
+    ]
     if missing:
         return ValidationResult(False, tuple(missing), "missing headings: " + ", ".join(missing))
     first_line = next(line for line in output.splitlines() if line.strip())
     if first_line.strip().startswith(("```", "~~~")):
         return ValidationResult(False, ("document",), "document is wrapped in a code fence")
-    first_heading = parse_numbered_headings(first_line)
-    if not first_heading or first_heading[0][0] != "1":
+    if not _starts_at_section_one(first_line, translations):
         return ValidationResult(False, ("document",), "text before section 1")
-    sequence = [int(number) for number, _ in whole]
-    if sequence != sorted(sequence):
+    if not in_order:
         return ValidationResult(False, ("document",), "sections are out of order")
     return ValidationResult(True)

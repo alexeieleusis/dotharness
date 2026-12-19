@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from dotharness.code_host import CodeHostError, UnsupportedCapabilityError
 from dotharness.code_host.declarations import REMOVE_LABEL, UPDATE_BODY
 from dotharness.code_host.testing import InMemoryCodeHost
+from dotharness.language import TEMPLATE_SECTION_TITLES
 from dotharness.lock import keyed_lock
 from dotharness.spec_prism_flow import cli as cli_module
 from dotharness.spec_prism_flow import refine_work_item as rwi
@@ -22,7 +23,7 @@ WRITE_OPS = ("WorkItems.post_comment", "WorkItems.update_body", "WorkItems.remov
 
 
 def _doc() -> str:
-    return "\n".join(f"## {n}. {'Open decisions log' if n == 11 else f'Section {n}'}\n\ntext\n" for n in range(1, 13))
+    return "\n".join(f"## {n}. {title}\n\ntext\n" for n, title in enumerate(TEMPLATE_SECTION_TITLES, start=1))
 
 
 @pytest.fixture

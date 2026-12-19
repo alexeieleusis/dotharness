@@ -33,8 +33,25 @@ SUPPORTED_LANGUAGES: dict[str, str] = {
 
 # English template heading -> {language code: translation}; ``en`` has no entries. Single source for prompt and validation.
 LOCALIZED_HEADINGS: dict[str, dict[str, str]] = {
+    "Purpose / origin": {"es": "Propósito / origen"},
+    "Problem statement": {"es": "Planteamiento del problema"},
+    "Goals": {"es": "Objetivos"},
+    "Non-goals": {"es": "No objetivos"},
+    "Glossary": {"es": "Glosario"},
+    "Feature/component breakdown": {"es": "Desglose de funcionalidades/componentes"},
+    "Detailed functional requirements, section by section": {
+        "es": "Requisitos funcionales detallados, sección por sección"
+    },
+    "Non-functional requirements": {"es": "Requisitos no funcionales"},
+    "Out-of-scope / explicit exclusions": {"es": "Fuera de alcance / exclusiones explícitas"},
+    "System/tool shape": {"es": "Forma del sistema/herramienta"},
     OPEN_DECISIONS_ENGLISH: {"es": "Registro de decisiones abiertas"},
+    "Next step": {"es": "Siguiente paso"},
 }
+
+# The 12 English section titles of the requirements template, in template order (a test compares them with the
+# template's "Required structure" list). Keys of ``LOCALIZED_HEADINGS``.
+TEMPLATE_SECTION_TITLES: tuple[str, ...] = tuple(LOCALIZED_HEADINGS)
 
 
 def _supported_text() -> str:

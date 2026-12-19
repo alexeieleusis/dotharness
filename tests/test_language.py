@@ -6,6 +6,7 @@ from dotharness.language import (
     DEFAULT_LANGUAGE,
     LOCALIZED_HEADINGS,
     SUPPORTED_LANGUAGES,
+    TEMPLATE_SECTION_TITLES,
     expected_heading,
     language_directive,
     resolve_target_language,
@@ -136,3 +137,15 @@ def test_es_directive_keeps_status_words_and_heading_verbatim() -> None:
 def test_en_directive_is_empty_and_prompt_unchanged() -> None:
     assert language_directive("en") == ""
     assert with_language_directive("some prompt", "en") == "some prompt"
+
+
+def test_template_section_titles_are_the_twelve_table_keys() -> None:
+    assert len(TEMPLATE_SECTION_TITLES) == 12
+    assert len(set(TEMPLATE_SECTION_TITLES)) == 12
+    assert TEMPLATE_SECTION_TITLES[10] == "Open decisions log"
+    assert set(TEMPLATE_SECTION_TITLES) == set(LOCALIZED_HEADINGS)
+
+
+def test_expected_heading_es_for_every_template_section() -> None:
+    for title in TEMPLATE_SECTION_TITLES:
+        assert expected_heading("es", title) == f"{LOCALIZED_HEADINGS[title]['es']} - {title}"
