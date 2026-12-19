@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dotharness.sisyphus.config import SisyphusConfig
+from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER, SisyphusConfig
 from dotharness.sisyphus.digest_contracts import DeclinedEntry as DeclinedEntry  # re-exported
 from dotharness.sisyphus.digest_contracts import DigestReport, NeedsYou
 from dotharness.sisyphus.digest_contracts import DoneEntry as DoneEntry  # re-exported
@@ -98,17 +98,24 @@ def render_digest(records: Sequence[RunRecord], report: DigestReport | None = No
     return assemble_digest(_needs_you(records, report), _abandoned(records), records, report)
 
 
+DATE_PLACEHOLDER = "<date>"
+# Placeholders supported in `[digest].path_template`.
+DIGEST_PATH_PLACEHOLDERS = (DATE_PLACEHOLDER, WORKSPACE_DIR_PLACEHOLDER)
+
+
 def resolve_digest_path(config: SisyphusConfig, today: datetime | None = None) -> Path:
     """Expand ``[digest].path_template`` (placeholders ``<date>`` and ``<workspace_dir>``)."""
     template = config.digest.path_template
     if not template:  # defensive: the loader defaults the template and rejects ""
         raise DigestWriteError("[digest].path_template is not set")
     date = (today or datetime.now(UTC)).strftime("%Y-%m-%d")
-    path = template.replace("<date>", date)
-    if "<workspace_dir>" in path:
+    path = template.replace(DATE_PLACEHOLDER, date)
+    if WORKSPACE_DIR_PLACEHOLDER in path:
         if not config.project.workspace_dir:
-            raise DigestWriteError("path_template uses <workspace_dir> but [project].workspace_dir is not set")
-        path = path.replace("<workspace_dir>", config.project.workspace_dir)
+            raise DigestWriteError(
+                f"path_template uses {WORKSPACE_DIR_PLACEHOLDER} but [project].workspace_dir is not set"
+            )
+        path = path.replace(WORKSPACE_DIR_PLACEHOLDER, config.project.workspace_dir)
     return Path(path).expanduser()
 
 

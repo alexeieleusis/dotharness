@@ -19,9 +19,10 @@ from dotharness.backends.opencode import OpencodeOptions
 from dotharness.backends.phases import with_model
 from dotharness.backends.pi import PiOptions
 from dotharness.sisyphus.config import ConfigError
+from dotharness.sisyphus.subproc import CommandFailed
 
 
-class AgentError(Exception):
+class AgentError(CommandFailed):
     """The agent backend exited non-zero, timed out or could not be started."""
 
 

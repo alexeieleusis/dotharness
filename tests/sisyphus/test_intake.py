@@ -886,3 +886,23 @@ async def test_run_intake_uses_target_language_for_open_decisions(config: Sisyph
     result = await run_intake("ENG-2", es_config, FakeRunner(f"# B\n\n{ES_HEADING}\n\n{ES_ENTRIES}"))
     assert result.blocked
     assert [d.number for d in result.open_decisions] == [1, 2, 3, 4, 5, 6, 7]
+
+
+def test_brief_path_placeholder_constants() -> None:
+    from dotharness.sisyphus.config import WORKSPACE_DIR_PLACEHOLDER
+    from dotharness.sisyphus.intake import BRIEF_PATH_PLACEHOLDERS
+
+    assert set(BRIEF_PATH_PLACEHOLDERS) == {"<item-id>", "<workspace_dir>"}
+    assert WORKSPACE_DIR_PLACEHOLDER == "<workspace_dir>"
+    assert WORKSPACE_DIR_PLACEHOLDER in BRIEF_PATH_PLACEHOLDERS
+
+
+def test_resolve_brief_path_tokens_and_error_text_unchanged() -> None:
+    cfg = SisyphusConfig(project=ProjectConfig(brief_path_template="<workspace_dir>/<item-id>.md", workspace_dir="/ws"))
+    assert resolve_brief_path(cfg, "ENG-1") == Path("/ws/eng-1.md")
+    bad = SisyphusConfig(project=ProjectConfig(brief_path_template="<workspace_dir>/b.md"))
+    with pytest.raises(
+        intake.IntakeError,
+        match=re.escape("brief_path_template uses <workspace_dir> but [project].workspace_dir is not set"),
+    ):
+        resolve_brief_path(bad, "X")
